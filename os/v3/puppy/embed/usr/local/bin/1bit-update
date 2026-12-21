@@ -473,13 +473,43 @@ shadow_restore() {
 # holds now: the pick is named in the log, and NOTHING overwrites an upper path holding different content - the walk
 # keeps it (the KEPT line in shadow_restore_walk) and so does the manifest path (shadow_restore), so a wrong pick can
 # add nothing silent, whatever it holds, and the choice is named in the log before it runs.
+# slot_puppy_sfs SLOT: prints the slot's puppy SFS. One match is it. More than one match (a slot can hold the old
+# set's SFS beside the new one: an update copies the new set's names in and does not delete the old names) is decided
+# by the slot's own SHA256SUMS - the record of the set it installed names its files, one of them a puppy_*.sfs; that
+# one wins. With more than one match and no record naming exactly one of them the slot's set cannot be told, so the
+# call is REFUSED (rc 1, reason on stderr) instead of taking `ls | head -1`. No puppy_*.sfs at all: prints nothing,
+# rc 0 (the caller's no-identity path).
+slot_puppy_sfs() {
+    _sp_sfs=$(ls "$1"/puppy_*.sfs 2> /dev/null)
+    case $(printf '%s\n' "$_sp_sfs" | grep -c .) in
+        0) return 0 ;;
+        1) printf '%s\n' "$_sp_sfs"; return 0 ;;
+    esac
+    _sp_rec_n=0 _sp_rec=
+    if [ -f "$1/SHA256SUMS" ]; then
+        while read -r _sp_h _sp_f; do
+            [ -n "${_sp_f:-}" ] || continue
+            _sp_b=${_sp_f#./}
+            case $_sp_b in puppy_*.sfs) _sp_rec_n=$((_sp_rec_n + 1)); _sp_rec=$_sp_b ;; esac
+        done < "$1/SHA256SUMS"
+    fi
+    if [ "$_sp_rec_n" = 1 ]; then
+        for _sp_c in $_sp_sfs; do
+            [ "${_sp_c##*/}" = "$_sp_rec" ] && { printf '%s\n' "$_sp_c"; return 0; }
+        done
+    fi
+    printf '   REFUSED: %s holds more than one puppy_*.sfs (%s) and its SHA256SUMS does not name exactly one of them: cannot tell which set this slot installed\n' \
+        "$1" "$(printf '%s\n' "$_sp_sfs" | tr '\n' ' ')" >&2
+    return 1
+}
 shadow_restore_for() {
     [ -n "$savename" ] && [ -d "$DATA/$save_slot/$savename/1bit-shadowed" ] || {
         echo "   no 1bit-shadowed directory in this machine's save layer: this update shadowed nothing"
         return 0; }
     sd="$DATA/$save_slot/$savename/1bit-shadowed"
     rslot=${RSLOT:-$1}   # which slot's release is being undone (tests drive both)
-    tsf=$(ls "$DATA/$rslot"/puppy_*.sfs 2> /dev/null | head -1)
+    tsf=
+    tsf=$(slot_puppy_sfs "$DATA/$rslot") || return 1   # >1 puppy_*.sfs and no record naming one: refused
     ttag=
     [ -n "$tsf" ] && ttag=$(unsquashfs -q -cat "$tsf" etc/1bit/release-identity 2> /dev/null | sed -n 's/^payload=lemonade-onebit-//p' | head -1)
     if [ -n "$ttag" ]; then

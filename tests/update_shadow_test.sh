@@ -477,5 +477,50 @@ shadow_scan "$UP1" 'etc/prog1k/*' > "$t/progk.out" 2> "$t/progk.err"
     grep -q '10000 entries checked, 10000 on release-owned paths' "$t/progk.err"
 check $? "shadow_scan: the default logs a progress line at 10000 entries (10001 upper entries -> one line)"
 
+# ── shadow_restore_for: which puppy_*.sfs of the undone slot decides the tag (was `ls | head -1`) ─────────────────
+# A slot can hold more than one puppy_*.sfs (an update copies the new set's names in and leaves old names behind).
+# The slot's SHA256SUMS records its set: the puppy_*.sfs it names is the one read. With more than one and no record
+# naming exactly one of them the restore is REFUSED, never picked by name order.
+tS=$t/sfs; mkdir -p "$tS/data/1bit/layer"
+US=$tS/data/1bit/layer/upper; SS=$tS/data/1bit/layer/1bit-shadowed; RS=$tS/data/ro2
+mkdir -p "$US" "$SS/v2026.49-20261201T000000Z/etc" "$SS/v2026.50-20261207T111409Z/etc" "$RS"
+printf 'old\n' > "$SS/v2026.49-20261201T000000Z/etc/old.conf"
+printf 'new\n' > "$SS/v2026.50-20261207T111409Z/etc/new.conf"
+: > "$RS/puppy_a.sfs"; : > "$RS/puppy_b.sfs"
+sfs_run() { ( set -- a b
+  ONEBIT_UPDATE_LIB=1 LOG=/dev/null savename=layer save_slot=1bit ONEBIT_UPDATE_DATA="$tS/data"
+  export ONEBIT_UPDATE_LIB LOG savename save_slot ONEBIT_UPDATE_DATA
+  . "$script"; upper="$US"
+  unsquashfs() { case "$*" in *puppy_a.sfs*) printf 'payload=lemonade-onebit-v2026.49\n';; *puppy_b.sfs*) printf 'payload=lemonade-onebit-v2026.50\n';; esac; }
+  RSLOT=ro2 shadow_restore_for ro2 ) > "$t/outS" 2>&1; echo $? > "$t/rcS"; }
+# (a) two SFS, the slot's SHA256SUMS names puppy_b.sfs -> b is read (v2026.50); ls | head -1 would take a (v2026.49)
+printf 'aa  ./puppy_b.sfs\nbb  vmlinuz\n' > "$RS/SHA256SUMS"
+sfs_run
+[ "$(cat "$t/rcS")" = 0 ] && grep -q "restoring what the v2026.50 update shadowed" "$t/outS" &&
+    [ -f "$US/etc/new.conf" ] && [ ! -e "$US/etc/old.conf" ]
+check $? "shadow_restore_for: with two puppy_*.sfs the one the slot's SHA256SUMS records wins (b, not ls head -1's a) (rc $(cat "$t/rcS"))"
+# (b) two SFS and no SHA256SUMS -> refused, nothing restored
+rm -f "$RS/SHA256SUMS" "$US/etc/new.conf" "$US/etc/old.conf"
+sfs_run
+[ "$(cat "$t/rcS")" != 0 ] && grep -q "REFUSED" "$t/outS" && [ ! -e "$US/etc/new.conf" ] && [ ! -e "$US/etc/old.conf" ]
+check $? "shadow_restore_for: two puppy_*.sfs and no SHA256SUMS -> REFUSED, nothing restored (rc $(cat "$t/rcS"))"
+# (c) two SFS, SHA256SUMS names a puppy file that is not there -> refused
+printf 'zz  ./puppy_gone.sfs\n' > "$RS/SHA256SUMS"
+sfs_run
+[ "$(cat "$t/rcS")" != 0 ] && grep -q "REFUSED" "$t/outS" && [ ! -e "$US/etc/new.conf" ]
+check $? "shadow_restore_for: two puppy_*.sfs and a SHA256SUMS naming a missing one -> REFUSED (rc $(cat "$t/rcS"))"
+# (d) one SFS and no SHA256SUMS -> used as before (a single match needs no record)
+rm -f "$RS/SHA256SUMS" "$RS/puppy_a.sfs"
+sfs_run
+[ "$(cat "$t/rcS")" = 0 ] && grep -q "restoring what the v2026.50 update shadowed" "$t/outS" && [ -f "$US/etc/new.conf" ]
+check $? "shadow_restore_for: one puppy_*.sfs needs no record and is used (rc $(cat "$t/rcS"))"
+# (e) two SFS, SHA256SUMS names puppy_a.sfs -> a (v2026.49) is read and its dirs restored
+: > "$RS/puppy_a.sfs"; rm -f "$US/etc/new.conf" "$US/etc/old.conf"
+printf 'aa  ./puppy_a.sfs\n' > "$RS/SHA256SUMS"
+sfs_run
+[ "$(cat "$t/rcS")" = 0 ] && grep -q "restoring what the v2026.49 update shadowed" "$t/outS" &&
+    [ -f "$US/etc/old.conf" ] && [ ! -e "$US/etc/new.conf" ]
+check $? "shadow_restore_for: SHA256SUMS naming puppy_a.sfs restores the v2026.49 dirs instead (rc $(cat "$t/rcS"))"
+
 echo "update_shadow_test: $([ $bad = 0 ] && echo ok || echo FAIL)"
 [ $bad = 0 ]

@@ -248,6 +248,14 @@ def main(argv):
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=30)
         check(r.returncode != 0 and "only one role per process" in r.stdout,
               f"role combination {' '.join(combo)} is refused by name", r.stdout[-300:])
+    # engine#3848 parallel row / outside review: --mem-check on the embedded route is priced from its real
+    # argv (-np N), so it must match the same-build child's estimate at the same slot count.
+    mc_cmd = [binary, "serve", "-m", model, "--device", "cpu", "--no-loom", "--parallel", "8", "--mem-check"]
+    mc_emb = subprocess.run(mc_cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=30)
+    mc_child = subprocess.run(mc_cmd + ["--llama-child"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                              text=True, timeout=30)
+    check(mc_emb.returncode == 0 and mc_emb.stdout == mc_child.stdout,
+          "--mem-check --parallel 8 embedded prices the same as the child", mc_emb.stdout[-300:])
     emb = Serve(binary, model, [], os.path.join(scratch, "embed.log"))
     ref = Serve(binary, model, ["--llama-child", "--llama-server", child], os.path.join(scratch, "child.log"))
     try:
@@ -353,6 +361,29 @@ def main(argv):
                 emb_lora.stop()
             with contextlib.suppress(Exception):
                 ref_lora.stop()
+        # engine#3848 parallel row: --parallel N allocates N slots in the embedded server (one process)
+        emb_par = Serve(binary, model, ["--parallel", "2"], os.path.join(scratch, "embed-par.log"))
+        ref_par = Serve(binary, model, ["--llama-child", "--llama-server", child, "--parallel", "2"],
+                        os.path.join(scratch, "child-par.log"))
+        try:
+            check(emb_par.ready and ref_par.ready, "--parallel 2 embedded + same-build child become ready",
+                  f"{emb_par.ready}/{ref_par.ready}")
+            if emb_par.ready and ref_par.ready:
+                ep = chat(emb_par.port, "hello world", False)
+                cp = chat(ref_par.port, "hello world", False)
+                check((ep[1], ep[2], ep[3]) == (cp[1], cp[2], cp[3]),
+                      "--parallel 2 embedded equals same-build child", f"embedded={ep[1:]!r} child={cp[1:]!r}")
+                plog = emb_par.log_text()
+                clog = ref_par.log_text()
+                check("embedded in this process" in plog, "--parallel 2 route is embedded")
+                check("on the llama-server child" not in plog, "--parallel 2 did not fall back to the child")
+                check("n_slots = 2" in plog and "n_slots = 2" in clog,
+                      "--parallel 2 allocates 2 slots in both", f"embedded={plog[-300:]!r}")
+        finally:
+            with contextlib.suppress(Exception):
+                emb_par.stop()
+            with contextlib.suppress(Exception):
+                ref_par.stop()
         rc_emb = emb.stop()
         rc_ref = ref.stop()
         check(rc_emb == 0, "embedded 1bit serve exits 0 on SIGTERM", f"rc {rc_emb}")

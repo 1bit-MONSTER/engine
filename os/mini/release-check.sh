@@ -2329,11 +2329,11 @@ if [ "${1:-}" = --self-test ]; then
     grab_rc() { awk -v f="$1" 'index($0, f "()")==1{p=1} p{print; if($0=="}")exit}' "$0"; }
     eval "$(grab_rc lemond_scan_cmdlines; grab_rc lemond_proc; grab_rc lemond_pid; grab_rc lemond_key; grab_rc lemond_environ)"
     _lp_fd=$(mktemp -d); mkdir -p "$_lp_fd/4211" "$_lp_fd/4212" "$_lp_fd/4213"
-    printf '/opt/1bit-package/bin/lemond\0/data/lemonade/cache\0/data/lemonade/config\0--port\x0013300\0--host\x000.0.0.0\0' > "$_lp_fd/4211/cmdline"
+    printf '/opt/1bit-package/bin/lemond\000/data/lemonade/cache\000/data/lemonade/config\000--port\00013300\000--host\0000.0.0.0\000' > "$_lp_fd/4211/cmdline"
     printf 'LEMONADE_HRX_HRX_BIN=/opt/1bit-package/1bit/lemonade-hrx\nLEMONADE_ONEBIT_BIN=/opt/1bit-package/1bit/1bit\nLEMONADE_API_KEY=k-two\n' > "$_lp_fd/4211/environ"
-    printf '/usr/bin/python3\0-m\x001bit_webapp_proxy\0--listen\x00127.0.0.1:13305\0\0' > "$_lp_fd/4212/cmdline"
+    printf '/usr/bin/python3\000-m\0001bit_webapp_proxy\000--listen\000127.0.0.1:13305\000\000' > "$_lp_fd/4212/cmdline"
     printf 'HOME=/root\n' > "$_lp_fd/4212/environ"                                          # the box: the proxy holds 13305
-    printf '/opt/1bit-package/bin/lemond\0/data/lemonade/cache\0--port\x0013305\0\0' > "$_lp_fd/4213/cmdline"
+    printf '/opt/1bit-package/bin/lemond\000/data/lemonade/cache\000--port\00013305\000\000' > "$_lp_fd/4213/cmdline"
     printf 'LEMONADE_HRX_HRX_BIN=/elsewhere\nLEMONADE_API_KEY=k-one\n' > "$_lp_fd/4213/environ"
     check "4213" "$(PORT=13305 LEMONADE_PROC=$_lp_fd lemond_pid)"          # the --port 13305 lemond wins
     check '/elsewhere' "$(PORT=13305 LEMONADE_PROC=$_lp_fd lemond_environ | sed -n 's/^LEMONADE_HRX_HRX_BIN=//p')"
@@ -2350,11 +2350,11 @@ if [ "${1:-}" = --self-test ]; then
     # T23 caveat 1: a process that merely MENTIONS lemond in its arguments (or is a different program with lemond
     # in its name) is not the server - argv[0]'s basename is the identity, so nothing is judged as lemond here
     _lp_fd=$(mktemp -d); mkdir -p "$_lp_fd/4301" "$_lp_fd/4302" "$_lp_fd/4303"
-    printf 'vim\0/tmp/notes-about-lemond.txt\0' > "$_lp_fd/4301/cmdline"
+    printf 'vim\000/tmp/notes-about-lemond.txt\000' > "$_lp_fd/4301/cmdline"
     printf 'LEMONADE_HRX_HRX_BIN=/wrong\n' > "$_lp_fd/4301/environ"
-    printf '/usr/local/bin/lemond-helper\0--verbose\0' > "$_lp_fd/4302/cmdline"
+    printf '/usr/local/bin/lemond-helper\000--verbose\000' > "$_lp_fd/4302/cmdline"
     printf 'LEMONADE_HRX_HRX_BIN=/also-wrong\n' > "$_lp_fd/4302/environ"
-    printf '/usr/bin/python3\0-m\x001bit_webapp_proxy\0--listen\x00127.0.0.1:13305\0' > "$_lp_fd/4303/cmdline"
+    printf '/usr/bin/python3\000-m\0001bit_webapp_proxy\000--listen\000127.0.0.1:13305\000' > "$_lp_fd/4303/cmdline"
     printf 'LEMONADE_HRX_HRX_BIN=/proxy-env\n' > "$_lp_fd/4303/environ"
     check 'NONE' "$(_lp_v=$(PORT=13305 LEMONADE_PROC=$_lp_fd lemond_pid); printf '%s' "${_lp_v:-NONE}")"   # no lemond: vim/lemond-helper/proxy are not it
     check 'NONE' "$(_lp_v=$(PORT=13305 LEMONADE_PROC=$_lp_fd lemond_environ); printf '%s' "${_lp_v:-NONE}")"   # and none of their environments is judged

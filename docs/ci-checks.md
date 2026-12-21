@@ -66,7 +66,7 @@ carries `archlist=tools/ci/test_llama_archs_known_fail.json`: every measured arc
 filename), and every declared entry must still fail — a declared arch that now passes is an **unexpected pass** and
 fails the gate too, the contract of pytest's `xfail(strict=True)` XPASS, LLVM lit's XPASS and IREE CTS's
 `IREE_CTS_VERIFY_XFAILS` (stale entries are flagged so they get removed). Each entry pins arch + flavour + failing
-node/op + reason. The entries in the JSON are declared for the `static` flavour at 004fa33c4 (the measured set: one entry, minimax-01 Roundtrip FAIL; the five L2_NORM archs now pass; nemochonk is NOT listed because its HRX0 NMSE failure was intermittent - FAIL 6.34e-01 in run 50671227759, OK 6.18e-07 in rerun 50677050639 - and needs triage on engine#3847/#3866); the
+node/op + reason. The entries in the JSON are declared for the `static` flavour; at pin `ae4097881324` the measured set is empty (the earlier 004fa33c4 entry, minimax-01 Roundtrip FAIL, was cleared by #756; the five L2_NORM archs now pass; nemochonk's intermittent HRX0 NMSE was fixed by #758); the
 DL row (`tools/ci/ctest_known_fail_dl.txt`) does not carry `archlist=` until the DL tree's arch set has been measured
 through the parser too (then add `dl` to the flavours and the pointer to that row). The check needs `--outputs`
 (the row's `LastTest.log` block); without it the tool answers "cannot tell" (exit 2), never a pass.

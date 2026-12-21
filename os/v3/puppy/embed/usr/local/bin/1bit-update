@@ -317,7 +317,40 @@ shadow_move() {
     rel=${4:-}
     chk=${5:-}
     shadow_scan "$1" "$2" > "$list"
+    # shadow move batching: the per-entry cost was one shadow_kind call per scanned entry - a subshell each with its
+    # own release_list read, awk, mktemp and, for an .sfs base, unsquashfs -cat + cmp (~3 forks per path; the wait on
+    # a big save layer). The move asks shadow_kind ONE question - is the path "not in the release" - so it is answered
+    # here for every scanned line in batch: the release listing is read ONCE (release_list already returns the path of
+    # its cache file) and ONE awk pass marks each scanned line "1" (the release ships the path) or "-" (it does not);
+    # the loop reads the marks in lockstep with the scan list. The decisions are shadow_kind's: a base that does not
+    # exist, or whose listing cannot be made, is "unknown" - which is NOT "not in the release", so the entry is moved;
+    # an existing base with an EMPTY listing ships nothing, so every candidate is a local addition. Same lockstep
+    # shape as shadow_report above; the scan line is <kind> + the rest of the line as the path, so a TAB in a path
+    # name keeps its full path (as the scan's own read does).
+    _sm_ok=0 _sm_j=
+    if [ -n "$rel" ]; then
+        _sm_rl=
+        if [ -e "$rel" ] && _sm_rl=$(release_list "$rel" 2> /dev/null) && [ -f "$_sm_rl" ]; then _sm_ok=1; fi
+        _sm_j=$(mktemp) || { rm -f "$list"; return 1; }
+        if [ "$_sm_ok" = 1 ] && [ -s "$_sm_rl" ]; then
+            # the path is taken the way the loop's `IFS='<TAB>' read -r kind p` takes it (tested in dash and bash:
+            # no TAB in the line -> empty; the separator run after the kind is skipped; trailing TABs are stripped;
+            # TABs inside the path are kept verbatim), so a name with a leading or trailing TAB is looked up exactly
+            # as the per-entry shadow_kind call saw it
+            awk -F'	' 'NR == FNR { seen[$1] = 1; next }
+                { i = index($0, "	"); p = i ? substr($0, i + 1) : ""
+                  sub(/^	+/, "", p); sub(/	+$/, "", p)
+                  print (p in seen ? "1" : "-") }' "$_sm_rl" "$list" > "$_sm_j"
+        elif [ "$_sm_ok" = 1 ]; then
+            awk '{ print "-" }' "$list" > "$_sm_j"
+        else
+            awk '{ print "1" }' "$list" > "$_sm_j"
+        fi
+        exec 9< "$_sm_j"
+    fi
     while IFS='	' read -r kind p; do
+        mk=
+        [ -n "$rel" ] && { IFS= read -r mk <&9 || :; }
         if [ "$kind" = unchecked ]; then
             echo "   could NOT check for opaque directories (no getfattr/setfattr): one under /$p would hide the release's files"
             rc=1
@@ -335,7 +368,7 @@ shadow_move() {
                 rm -f "$1/$p" && echo "   dropped the whiteout that hid /$p" ||
                 { echo "   FAILED to drop the whiteout on /$p"; rc=1; }
         else
-            if [ -n "$rel" ] && [ "$(shadow_kind "$rel" "$p" "$1")" = "not in the release" ]; then
+            if [ -n "$rel" ] && [ "$mk" = "-" ]; then
                 [ -n "$chk" ] && { echo "   would leave /$p in place: the new release does not ship that path, so this is a local addition, not release code"; continue; }
                 echo "   left /$p in place: the new release does not ship that path, so this is a local addition, not release code"
                 continue
@@ -350,6 +383,7 @@ shadow_move() {
             echo "   moved /$p ($kind) out of the save layer"
         fi
     done < "$list"
+    [ -n "$rel" ] && { exec 9<&-; rm -f "$_sm_j"; }
     rm -f "$list"
     return $rc
 }

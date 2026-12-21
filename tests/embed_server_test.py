@@ -222,6 +222,13 @@ def main(argv):
     scratch = tempfile.mkdtemp(prefix="embed-server-")
     model = os.path.join(scratch, "tiny-inproc.gguf")
     write_model(model)
+    # engine#3848 RAG single-role row: one role per process; two role flags must be refused by name, not silently
+    # keep the last one (--embedding + --reranking / --systemone).
+    for combo in (["--embedding", "--reranking"], ["--reranking", "--systemone"], ["--systemone", "--embedding"]):
+        r = subprocess.run([binary, "serve", "-m", model, "--device", "cpu", *combo, "--port", "0"],
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=30)
+        check(r.returncode != 0 and "only one role per process" in r.stdout,
+              f"role combination {' '.join(combo)} is refused by name", r.stdout[-300:])
     emb = Serve(binary, model, [], os.path.join(scratch, "embed.log"))
     ref = Serve(binary, model, ["--llama-child", "--llama-server", child], os.path.join(scratch, "child.log"))
     try:

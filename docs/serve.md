@@ -26,7 +26,7 @@ names, one HTTP hop ([below](#one-hop-from-lemonade---print-backend)).
 > `--llama-child` restores the llama-server child for one release, and the features only the child
 > implements select it on their own, printing why:
 > a GGUF's own MTP head (it drafts by default on `hrx`), `--systemone`,
-> MoE streaming (`--moe-slots`/`--moe-prefetch`/`--moe-predict`), RAG beside a chat model (`--embed`/`--rerank`).
+> MoE streaming (`--moe-slots`/`--moe-prefetch`/`--moe-predict`).
 > PLE (`--ple`/`--ple-sidecar`) runs in the embedded
 > server: its extra GGUF shards and the CIRUPLE1 sidecar directory reach the server on the same argv
 > the child gets. LoRA adapters (`--lora`/`--lora-scaled`) also run in the embedded server: serve validates
@@ -35,7 +35,10 @@ names, one HTTP hop ([below](#one-hop-from-lemonade---print-backend)).
 > Linux), the older in-process route has no adapter support and keeps sending `--lora`/`--lora-scaled` to the
 > child. The single-model RAG roles (`--embedding`/`--reranking`) run in the embedded server too: the role
 > flag reaches the server on the same argv the child gets; RAG beside a chat model (`--embed`/`--rerank`)
-> needs up to three servers in one process and stays the child's until multi-instance support.
+> runs up to three servers in one process on `ONEBIT_LLAMA_EMBED` builds (the fork reference-counts the
+> backend and stream-session manager, llama.cpp #757): the chat server, the embedding server and the
+> reranking server each get the same argv the child gets and stop/join independently. The RAG
+> server follows the chat device, so `--device cpu` keeps all three on the CPU in this process.
 > `--parallel N` above 1 also runs in the embedded server: the fork's llama-server allocates the N slots
 > in this one process (`-np N`); the older in-process route on a build without `ONEBIT_LLAMA_EMBED`
 > carries one slot and keeps sending `--parallel` to the child. A vision/audio projector (`--mmproj`)
@@ -56,7 +59,9 @@ names, one HTTP hop ([below](#one-hop-from-lemonade---print-backend)).
 > **Since 12-20 (engine#3848 PR 0) the Linux default in-process route embeds the fork's own
 > `llama-server` in `1bit`** (`llama_server_run_with_handle`, reached over loopback from serve, so
 > the answering code is the child's code and a `--llama-child` request reaches the child process).
-> One embedded instance runs per process at a time; its stream-session manager is process-global.
+> Several embedded instances can run per process (chat plus `--embed` and `--rerank`); the fork
+> reference-counts the process-global backend and stream-session manager so stopping one server keeps
+> the others serving.
 > If the embedded instance dies, **serve exits non-zero** and Lemonade or systemd restarts it (the
 > child route's mid-run restart does not apply in-process); `--llama-child` still selects the child
 > process for one release. The embedded server uses the fork's vendored cpp-httplib 0.69 while 1bit's
@@ -1485,8 +1490,10 @@ which.
 
 `--embed MODEL.gguf` serves `/v1/embeddings` and `--rerank MODEL.gguf` serves `/v1/rerank`,
 each from its own llama-server beside the chat model (`--embedding`, `--reranking`, the whole input
-in one batch). In a build with HRX that server runs on `HRX0` with one slot and inputs of up to 2048
-tokens (HRX runs one sequence per batch); a build without HRX runs it on the CPU, 4 slots and 8192 tokens. `/v1/models` lists them with their
+in one batch). On Linux builds with the embedded server (`ONEBIT_LLAMA_EMBED`) all three servers run
+inside `1bit serve` (one process, no child). The RAG server follows `--device`: on an HRX build
+`hrx`/`auto` runs it on `HRX0` with one slot and inputs of up to 2048 tokens (HRX runs one sequence
+per batch), while `--device cpu` (and a build without HRX) runs it on the CPU, 4 slots and 8192 tokens. `/v1/models` lists them with their
 role. A RAG client embeds its documents, retrieves by cosine similarity, reranks the best
 few and asks the chat model with them as context, all against the one server:
 

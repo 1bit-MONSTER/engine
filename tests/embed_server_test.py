@@ -248,6 +248,14 @@ def main(argv):
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=30)
         check(r.returncode != 0 and "only one role per process" in r.stdout,
               f"role combination {' '.join(combo)} is refused by name", r.stdout[-300:])
+    # engine#3848 parallel row / outside review: --mem-check on the embedded route is priced from its real
+    # argv (-np N), so it must match the same-build child's estimate at the same slot count.
+    mc_cmd = [binary, "serve", "-m", model, "--device", "cpu", "--no-loom", "--parallel", "8", "--mem-check"]
+    mc_emb = subprocess.run(mc_cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=30)
+    mc_child = subprocess.run(mc_cmd + ["--llama-child"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                              text=True, timeout=30)
+    check(mc_emb.returncode == 0 and mc_emb.stdout == mc_child.stdout,
+          "--mem-check --parallel 8 embedded prices the same as the child", mc_emb.stdout[-300:])
     emb = Serve(binary, model, [], os.path.join(scratch, "embed.log"))
     ref = Serve(binary, model, ["--llama-child", "--llama-server", child], os.path.join(scratch, "child.log"))
     try:

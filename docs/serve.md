@@ -426,6 +426,15 @@ keeps the rule above: Qwen4-35B-A3B (1,048,576) on a 120 GiB box still gets 916,
   so serving ctx 65536 (28.02 GiB) by default - pass --ctx-size to choose
 ```
 
+**Nemotron-H on HRX.** A `nemotron_h` / `nemotron_h_moe` model served on an HRX vehicle (`--device hrx`,
+`--device hybrid`, or the in-process HRX route) defaults `-fa` to `off` — its FLASH_ATTN node is not
+supported there and llama.cpp disables it — so the rule above applies to it: its own 1,048,576-token
+context is priced with the non-flash-attention score term (measured 68.6 GiB of compute buffer at
+1,048,576, 0.0654 MiB/token) and it is served at **65,536 by default**, printed in one line
+(`no --ctx-size: the model's own ctx 1048576 (…) is above 262144 with no flash attention, so serving ctx
+65536 (…) by default - pass --ctx-size to choose`). `--ctx-size` overrides as usual; on the CPU the
+architecture keeps llama-server's own `-fa auto` and its own context.
+
 **No blanket default cap.** A default cap for every model was considered and rejected: the
 engine#2986 and engine#3905 rules above are the whole policy. Admission prices the launch and
 refuses with the number when it does not fit, and a model whose default context cannot be admitted
@@ -895,6 +904,16 @@ the answer and tool-call markup do not. A `/v1/completions` reply is raw text an
 backends apply the model's own chat template. The NPU route emits what Qwen3's
 template does: an empty think block after the assistant prefix. For Qwen3.6-35B-A3B it
 also opens `<think>\n` when thinking is on, as that model's template does.
+
+**Thinking budget (`reasoning_budget_tokens`).** A request field that closes the think block after N
+tokens (`0` = close at once, `N` > 0 = after N tokens, `-1`, `null` or absent = unrestricted; alias
+`thinking_budget_tokens`; optional `reasoning_budget_message`) is honoured on the llama.cpp/HRX route (the
+embedded llama-server), the NPU routes on `/v1/chat/completions`, and the in-process `1bit llama-serve`
+chat route: the closing tag is forced into the context and never returned as text. On the routes with no
+reasoning-budget sampler — Loom, `--pm`, raw `/v1/completions` and the private NPU route — a request that
+asks for a budget is refused with HTTP 400 naming the field and the route instead of being silently
+ignored; `-1`, `null` and an absent field are accepted everywhere. To switch thinking off instead, send
+`chat_template_kwargs.enable_thinking: false`. Measured detail: `clients.md` section 8.
 
 On the fused NPU route that empty block is only sent when the pack's own `chat_template` has the
 switch (engine#2135). The route reads the template at load and says what it decided:
@@ -1504,6 +1523,12 @@ They run on `hrx` or `cpu` (`auto`: HRX where the build has it). On Strix Halo (
 repeats each): Qwen3-Embedding-0.6B Q8_0 embeddings repeat bit for bit on HRX; bge-reranker-v2-m3
 Q8_0 scores repeat exactly (8.609 / -6.756 / -0.401 / -11.020). jina-reranker-v1-tiny still
 fails on HRX: its JIT can't link the fp32 matmul-with-bias kernel it needs.
+
+**One role per process.** A serve process fills one role: `--embedding`, `--reranking` or `--systemone`.
+Passing a second role flag is refused instead of quietly keeping the last one: serve exits with
+`--<flag>: only one role per process (already --<role>)`, naming the flag just given and the role already
+set. `--embed`/`--rerank` beside a chat model are the RAG servers of that one process (above), not a role
+flag.
 
 ```sh
 1bit serve -m Qwen3.8-27B-UD-Q4_K_XL.gguf --mtp mtp-Qwen3.8-27B-Q4_0.gguf \

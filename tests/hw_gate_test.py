@@ -210,13 +210,16 @@ def main():
             bad.append("good server should pass with no warning:\n" + out)
         # engine#3849/#4695: the hw-gate per-model JSON records /health's served_through, so a fallback row cannot
         # be read as a native row (null for a native /health, the object when 1bit serve went through Lemonade)
-        if json.load(open(gold)).get("served_through") is not None:
+        with open(gold) as f:
+            native_st = json.load(f).get("served_through")
+        if native_st is not None:
             bad.append("a native /health must record served_through as null in the kat report")
         STATE["served_through"] = {"recipe": "llamacpp", "backend": "vulkan", "version": "b0000-fake",
                                     "native": False, "reason": "test"}
         stgold = os.path.join(d, "st.json")
         rc, out = kat(url, "run", "--out", stgold)
-        rep = json.load(open(stgold))
+        with open(stgold) as f:
+            rep = json.load(f)
         if rep.get("served_through") != STATE["served_through"]:
             bad.append("a served-through /health must be recorded in the kat report:\n" + json.dumps(rep)[:400])
         if "served through Lemonade llamacpp/vulkan/b0000-fake" not in out:

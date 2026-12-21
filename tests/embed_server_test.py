@@ -30,7 +30,6 @@ usage: tests/embed_server_test.py path/to/1bit path/to/llama-server
 import contextlib
 import json
 import os
-import re
 import shutil
 import signal
 import socket

@@ -43,7 +43,9 @@ Public oracle API (numpy):
     unpack_legacy_scale(bitfield, n=None) -> float16 +/-1 signs
 
 Coverage of the self-test: all 3 codebook x 15 bitrate pairs (K=1..8 and half 1.5..7.5) are pinned as
-rotated fp16 digests and dense samples against ExLlamaV3's independent CPU reference. Real-tensor
+rotated fp16 digests and dense samples against ExLlamaV3's independent CPU reference, plus shape coverage
+(rotated 1x1/1x4/4x1/8x8/5x7 tile grids; dense 128x256 for every pair and 256x384/256x128 for K=4/2.5;
+legacy su/sv across all codebooks at 128x256). Real-tensor
 verification is separate and uses a checkpoint only when it is on disk (the current ZR1 checkpoint is
 mul1 K=4/K=6; real tensors of other codebooks/rates are not pulled without sizes first).
 
@@ -369,6 +371,22 @@ def _dense_fixture(codebook: str, k):
     return t, su, sv
 
 
+def _dense_fixture_shape(codebook: str, k, rows: int, cols: int):
+    """Deterministic dense fixture of `rows` x `cols` 16-wide tiles (rows/cols multiples of 8).
+
+    Used for the S3 shape coverage: non-square grids, and grids with more than one 128-block on
+    both axes. `rows` and `cols` count 16-wide tiles, so e.g. (8,16) -> 128x256, (16,24) -> 256x384.
+    """
+    if rows % 8 or cols % 8 or rows <= 0 or cols <= 0:
+        raise BadEXL3(f"dense shape fixture needs positive multiples of 8 tiles (128-wide blocks), got {rows}x{cols}")
+    seed = (zlib.crc32(f"dense-shape:{codebook}:{validate_k(k):g}:{rows}x{cols}".encode()) ^ 0x5A17) & 0xFFFFFFFF
+    rng = np.random.default_rng(seed)
+    t = rng.integers(-32768, 32768, size=(rows, cols, k_words(k)), dtype=np.int16)
+    su = (rng.standard_normal(rows * 16) * 0.2).astype(np.float16)
+    sv = (rng.standard_normal(cols * 16) * 0.2).astype(np.float16)
+    return t, su, sv
+
+
 def _golden_self_test() -> int:
     """Self-test: structure checks + golden digests pinned against the ExLlamaV3 CPU reference."""
     ok = 0
@@ -482,6 +500,38 @@ def _golden_self_test() -> int:
                 one(f"dense oracle {cb} K={k:g}: sample ({r},{c}) matches the reference within 1e-11",
                     abs(float(got[r, c]) - exp) <= 1e-11 * max(1.0, abs(exp)))
 
+    # 8b. S3 shape coverage: rotated golden digests on grids other than 2x3 -- single tile,
+    #     single-row/single-column, 128x128, non-square 80x112 -- across all 3 codebooks and
+    #     integer/half rates (1, 4, 7, 2.5, 5.5).
+    for shape in ((1, 1), (1, 4), (4, 1), (8, 8), (5, 7)):
+        r, c = shape
+        for cb in CODEBOOKS:
+            for k in (1, 4, 7, 2.5, 5.5):
+                tr = _fixture_trellis(cb, k, r, c)
+                got = _sha16(dequant_rotated(tr, k, cb).view(np.uint16))
+                want = _GOLDEN_ROTATED_SHAPE_SHA256[f"{cb}:{k:g}:{r}x{c}"]
+                one(f"dequant_rotated {cb} K={k:g} shape {r}x{c} tiles: matches the reference digest", got == want)
+
+    # 8c. S3 dense shape coverage: non-square 128x256 for every codebook x every rate; plus
+    #     256x384 and 256x128 (multiple 128-blocks on both axes) for K=4 and the half 2.5.
+    for cb in CODEBOOKS:
+        for k in _ALL_RATES:
+            tr, su, sv = _dense_fixture_shape(cb, k, 8, 16)
+            got = dequant(tr, su, sv, k, cb)
+            want = _GOLDEN_DENSE_SHAPE_SAMPLES[f"{cb}:{k:g}:8x16"]
+            for (r, c), exp in want.items():
+                one(f"dense oracle {cb} K={k:g} shape 128x256: sample ({r},{c}) matches reference within 1e-11",
+                    abs(float(got[r, c]) - exp) <= 1e-11 * max(1.0, abs(exp)))
+    for cb in CODEBOOKS:
+        for k in (4, 2.5):
+            for rows, cols in ((16, 24), (16, 8)):
+                tr, su, sv = _dense_fixture_shape(cb, k, rows, cols)
+                got = dequant(tr, su, sv, k, cb)
+                want = _GOLDEN_DENSE_SHAPE_SAMPLES[f"{cb}:{k:g}:{rows}x{cols}"]
+                for (r, c), exp in want.items():
+                    one(f"dense oracle {cb} K={k:g} shape {rows * 16}x{cols * 16}: sample ({r},{c}) matches reference within 1e-11",
+                        abs(float(got[r, c]) - exp) <= 1e-11 * max(1.0, abs(exp)))
+
     # 9. Error paths: bad codebook, wrong word count, non-128 dims, both markers, bad half step.
     def refuses(fn, what):
         try:
@@ -511,6 +561,13 @@ def _golden_self_test() -> int:
     w_explicit = dequant(t, unpack_legacy_scale(su_bf, 128), unpack_legacy_scale(sv_bf, 128), 4, "mul1")
     one("dequant accepts legacy int16 su/sv bitfields as +/-1 scales",
         np.array_equal(w_legacy, w_explicit))
+    for cb in CODEBOOKS:
+        t = _fixture_trellis(cb, 4, 8, 16)
+        su_bf = np.array([0x5555, -1, 0, 1] * 2, dtype=np.int16)  # 8 words -> 128 signs
+        sv_bf = np.array([0, -1, 0x5555, -32768] * 4, dtype=np.int16)  # 16 words -> 256 signs
+        wl = dequant(t, su_bf, sv_bf, 4, cb)
+        we = dequant(t, unpack_legacy_scale(su_bf, 128), unpack_legacy_scale(sv_bf, 256), 4, cb)
+        one(f"dequant accepts legacy int16 su/sv on {cb} K=4 128x256", np.array_equal(wl, we))
     one("codebook_from_markers: absence=3inst, mcg=MCG, mul1=MUL1",
         codebook_from_markers(False, False) == "3inst"
         and codebook_from_markers(True, False) == "mcg"
@@ -623,6 +680,142 @@ _GOLDEN_DENSE_SAMPLES = {
     ('mul1', 7.5): {(0,0): -0.01692887572033363, (1,17): 0.14142095962625234},
 }
 
+_GOLDEN_ROTATED_SHAPE_SHA256 = {
+    '3inst:1:1x1': 'f76cfb40167008292d005ecd35f398d1b16a57444f9d074290a1b6b03bd0fecf',
+    '3inst:1:1x4': '6040241e5ed72a2248e141834f947e41d817f60f3e8745d9a05acfdee89ed604',
+    '3inst:1:4x1': '065d2066b9bbd23eee2913d21cd0491e6d4058d8e981fa0fc590d309070e27a5',
+    '3inst:1:5x7': '2e023c3dc4921b9f5b167738e6ff290ef3475fd46c1e826528daa6a612a8a19a',
+    '3inst:1:8x8': '877bfa3c74401fddd9a0c2c48cd87aa91242a5001713eeafe83be13bbc1691a5',
+    '3inst:2.5:1x1': 'a8f41d97dc987fc5d370e568375ad54aad54967d2eaed9daaa26d2e16a46a550',
+    '3inst:2.5:1x4': '43165b784d6720638d7dcbc32b6afd3f212910ff9070ff4f41aa67b76e2512fd',
+    '3inst:2.5:4x1': '4b114d6f611f6b0c0eb338f373341e829b35225ba2af95ecd2205d1cddd869d2',
+    '3inst:2.5:5x7': '6a087547ae3fa73984ffbcb3dc76f50430bdd2efdb15426f016f1f3f8fe0393d',
+    '3inst:2.5:8x8': '688f3136f85211a602d7d3e9ba60ee9c954df7cc101510d4d4c8ed2a2c7762bd',
+    '3inst:4:1x1': '26c1c2797dbd6c0b8dba1feb317f726775cb2b25157d46ef69c3b625c9ccebd2',
+    '3inst:4:1x4': '3287ab507ed48a8c94ed3b0e05407ad22610077ef2c1168a16ba553e2bc32e15',
+    '3inst:4:4x1': 'ba74b9613dc40c766e6ca9cc644c7063c2aca3a393a8c180033d75c2e89cae38',
+    '3inst:4:5x7': '54a8accd78f1a26360eb69ae7220f9b71d50ce460271a8abda66dc7821a869fb',
+    '3inst:4:8x8': 'acc305ad275d5808becd6914dbed4464983dddfc24e9d54247a89a64bc67a460',
+    '3inst:5.5:1x1': '4d2e51651e67594506cac38441c22c5bba23336281c3bc442baf347ec75251a4',
+    '3inst:5.5:1x4': '00ec3b1597df7e3d0c3f1c48de3f7495d152554a8db626c7e9d05834d98b709f',
+    '3inst:5.5:4x1': '0501df1078d6b42c51c0e63a3a4d0218ea96e9ce73ae42aa9a038e6b1af964d5',
+    '3inst:5.5:5x7': '70da0466bf6f550ea93de12b26a4ca203a2a6075c779a420d7d4f6fb763d4232',
+    '3inst:5.5:8x8': '1d071f99c4f937c97ba378f84e2ed1612c8ab2971697b2268e7ac844d7782a82',
+    '3inst:7:1x1': 'e667f01f51883041835770168852380085997e74247cb7ccf424a60b8dbd23b4',
+    '3inst:7:1x4': 'c64a1456d5976c6191fda5685670c0a5310f2fc838d5ed3151183714c0e2c423',
+    '3inst:7:4x1': 'bcbe9c5b851df6f522b733fda950831ecc9abed3e97ee9e64d017ce1268365b4',
+    '3inst:7:5x7': 'fb62c5cd49408cf96dd8738a8349bd7e8381527f2c194c154c1f70012f0d0bb7',
+    '3inst:7:8x8': '578e949caf5437f34fa6c0fa293dd7d76f1ede06b223a0b4e79a0b7042e45f93',
+    'mcg:1:1x1': '34da707c3ab5e155c90fce537b4bc42199432c68521816202387c63c937e876a',
+    'mcg:1:1x4': 'd021c79f1ca7b9d3f9d612b71c5569408039e37807d94462dc885f1369d7df54',
+    'mcg:1:4x1': 'a8decff2f1c2c422a1e06a1ee039006b1824ca227e3cf3fae53ee6a4f080f12a',
+    'mcg:1:5x7': '71ad0644108f8a5e56a6bd676291588ca27a6c102a08bc9b1d12fe6db2413b67',
+    'mcg:1:8x8': '0d3399e5783a3d97e939d47329f317dc2addc529f01b852f0187031f2e7353a1',
+    'mcg:2.5:1x1': '7f8ceb72fac32ccc603b172c97bef85fd2cbb774c4bbd900e274d4c09137ec71',
+    'mcg:2.5:1x4': '7b5682075770c9adffbc1b468171799e46b9345d864c1f502e7d97204ba00175',
+    'mcg:2.5:4x1': '2daf73b16a744ab10c9d6dc24d02f93ddd4131fdcc3059131676854bdee267e2',
+    'mcg:2.5:5x7': '0162e3757b3435033d679fd44a79030ede6d28aec8ba9b153663aafb7c1a3380',
+    'mcg:2.5:8x8': '82383ba3e9cd03dfa48bfa7bf0f069ac62f53e73da0fa24eda19a942f301353b',
+    'mcg:4:1x1': 'ac5f3f3d0d85fd6f758129bc1228fe9069cd98d8299e97215755663ad150790d',
+    'mcg:4:1x4': '160fa25acd7b47fa754c7706a023a13cb44d5eb46de5a96d02e0a5dc4139240f',
+    'mcg:4:4x1': '79ad81f39313fe43be505fb544f1c13d079069156a9dfb81196d9b6ead02109a',
+    'mcg:4:5x7': '7d1da34312c2e3fab3fce438354b8a7ef66c77262fa7a9ee12a3c838ab5891cd',
+    'mcg:4:8x8': '6b06ba2e478b36e0c9ea3fa524e98917f788f3cd299094382f1f5c906f5b4424',
+    'mcg:5.5:1x1': '1c6283fbcc451a502e02e2dc09e6064b7ccb62d3146b44cd414906597c35303c',
+    'mcg:5.5:1x4': '88c659125b084691fdc671092a0816a5c9e55cc7b2ca9cfa497fde85f6f877bd',
+    'mcg:5.5:4x1': '876df633f6944f4b8053f86da144b1654194fab06d5f3918ea00b314377f6e0f',
+    'mcg:5.5:5x7': '9d222ce27efcd88b6a4b07256d538237a227a1bf4950df454252cebc3c903adb',
+    'mcg:5.5:8x8': '8b030af698fc1647f67b69f0c52af20b4f03b88485f6f03534b60b45f06ad350',
+    'mcg:7:1x1': '8a673322aca6c20e877db51572624dfa7888f8fab9b59abff5b14e6d8976ebd1',
+    'mcg:7:1x4': '2568186d219e7fbf9b279467a8e542819fe4a094e417c0dfeabaebda9adb11ad',
+    'mcg:7:4x1': 'add3a751431990e74deea36056f7cfcf28de6e2e6374fd74e2004f696711f0dd',
+    'mcg:7:5x7': '50e036f54b04a55c1d43feb1e044bec34c23baf006ba12add012f817851da597',
+    'mcg:7:8x8': '4512353c820cf34755947630c0252c95f19771cfb497fbefdcfa0dcd5c6b1a6b',
+    'mul1:1:1x1': '9c4d48906c45fc1f5973a3b73531bb7e841881c6f1bf62eca13c71e83c56e044',
+    'mul1:1:1x4': '8b3b71b528c171f696042126a519470ec285771709f7e4cdf2c59dbc9eb66eec',
+    'mul1:1:4x1': '41eb78fdbd4d79478727b100294633ab42e1ca3cba091188941a2e6e098eb84e',
+    'mul1:1:5x7': '23b4f07c2ec9192c71247334c531119916ecfa6093511da5ac4780cbaaa71d27',
+    'mul1:1:8x8': 'dc0bd1298ed82fe340604664c8d669d5877abe3d599e57f504d3119d9f0dc56a',
+    'mul1:2.5:1x1': 'e502f807e658d0fc325d6f438c7a64cdadb6c0fe339625c468fb03217d7888db',
+    'mul1:2.5:1x4': '422f649a3948e0fc905d84721ba69e3c5620fad4dff7c396161632347654241e',
+    'mul1:2.5:4x1': 'a1ab8ebb2c674986f5254fede6b5262894e45a6250b6101a0ceb06f2b675ea00',
+    'mul1:2.5:5x7': '7b606a771c96a047fdcadf8e44137442dd2604df1172fe75c72c5df99fbc3f13',
+    'mul1:2.5:8x8': '67e5609dd945ac4e8a1efb9ae5a306d50f9e240a3a87475291c9f6eeb84b6872',
+    'mul1:4:1x1': '196d9502e11a0f6a13deeed2df74f6ad7e4f1e5de2ce926d250f9df902e58001',
+    'mul1:4:1x4': 'bbb7aac3e53fb62e2a1068744950ea4ecd3e0bae0add5940271b816e7134c1ee',
+    'mul1:4:4x1': 'd1cae946690f62e5d0cab242cc884baa2e66094543389e114a6dfad71b3c80f3',
+    'mul1:4:5x7': 'cc4582a56100b99b1f0e0387916b9a17c39ea61d7b7ee7926249d3a586347b1b',
+    'mul1:4:8x8': 'c89f07249f859189fe74997dfb80d20f26803cf1654d55889d388e994cd07945',
+    'mul1:5.5:1x1': '8cd7fcb71fcaebfe36266196dfb2b8ac90a59cffc1b5e662a4350daf70578c1a',
+    'mul1:5.5:1x4': '2cbecc2a92f1755e4d2ba0d282816231352ce92a6fcd6c380e75b98f08781061',
+    'mul1:5.5:4x1': '55b9fb3692c5dcdae786767cad2978d3684c1791724aff3b40544e28527269f5',
+    'mul1:5.5:5x7': 'c136cd6b6860630903b41527ded0a90d7bba857e1df7fd641fdc452ff84b36b7',
+    'mul1:5.5:8x8': '918f113a12f2308a439dfe1010b8c09127d4dba58d71f719fe161cac32374a7c',
+    'mul1:7:1x1': 'dbe290c95f8ebd0c072835f9ab3ca2ebc06c2ffcd991b0f057639dd1b2714918',
+    'mul1:7:1x4': '614b529fe1301dfaffd23227dd4b524cfd225722741cc38956fdc6cf3bdb1498',
+    'mul1:7:4x1': 'f0578ffdd044d94a29c3ddafb04b506ec551dcadc830548d346788ecf53dbba5',
+    'mul1:7:5x7': '22ffaf17f9456a926df7bf30e266be0f8488637a8e87faae3190f007422792be',
+    'mul1:7:8x8': '6980f6d20905e8053edf2b84e92ca905b0cd5838bcf09eac5747f1760c844fc7',
+}
+_GOLDEN_DENSE_SHAPE_SAMPLES = {
+    '3inst:1.5:8x16': {(0, 0): 0.0015798047974158258, (127, 255): -0.004239633885827486},
+    '3inst:1:8x16': {(0, 0): -0.009818961806104224, (127, 255): -0.014569799143288261},
+    '3inst:2.5:16x24': {(0, 0): -6.228145401010445e-05, (129, 257): -0.09237010567858307, (255, 383): 0.0022305821518227025},
+    '3inst:2.5:16x8': {(0, 0): 0.19830210369775614, (129, 33): 0.003413244202832294, (255, 127): -0.003379062803096747},
+    '3inst:2.5:8x16': {(0, 0): 0.004110164823146094, (127, 255): -0.10542893477406776},
+    '3inst:2:8x16': {(0, 0): 0.002162691349951731, (127, 255): 0.07120174457668327},
+    '3inst:3.5:8x16': {(0, 0): 0.0018739242477749608, (127, 255): -0.0006616860372190571},
+    '3inst:3:8x16': {(0, 0): 0.0027630099177145036, (127, 255): -0.11820556262986769},
+    '3inst:4.5:8x16': {(0, 0): -0.0017829370282385056, (127, 255): -0.000523596557585826},
+    '3inst:4:16x24': {(0, 0): 0.0030000441499034008, (129, 257): 0.008672778360434544, (255, 383): -0.01740378235271578},
+    '3inst:4:16x8': {(0, 0): -0.003340214380127553, (129, 33): 0.06007106948291607, (255, 127): -0.09569696102175833},
+    '3inst:4:8x16': {(0, 0): 0.0005199442859833415, (127, 255): -1.4427193392451764e-06},
+    '3inst:5.5:8x16': {(0, 0): 0.008298228578951225, (127, 255): 0.0006981249476751836},
+    '3inst:5:8x16': {(0, 0): -0.00016697991631176018, (127, 255): -0.005355542330462975},
+    '3inst:6.5:8x16': {(0, 0): -0.010383618159096388, (127, 255): 0.1776768920535687},
+    '3inst:6:8x16': {(0, 0): -0.0073638970857281515, (127, 255): -0.016823798493533087},
+    '3inst:7.5:8x16': {(0, 0): 0.0786378809280563, (127, 255): -0.009729042451667167},
+    '3inst:7:8x16': {(0, 0): -0.0049737963573050865, (127, 255): 0.0237156038367061},
+    '3inst:8:8x16': {(0, 0): -0.026055094186403928, (127, 255): 0.0003727131908597411},
+    'mcg:1.5:8x16': {(0, 0): -0.006306042356243301, (127, 255): 0.07642834058788127},
+    'mcg:1:8x16': {(0, 0): -0.005532966923965428, (127, 255): 0.18893122941790352},
+    'mcg:2.5:16x24': {(0, 0): -0.00419904742830468, (129, 257): 0.020394955232774247, (255, 383): -0.002855720399548291},
+    'mcg:2.5:16x8': {(0, 0): -0.005576790658260221, (129, 33): -0.00018237878800442256, (255, 127): 0.04855301447156531},
+    'mcg:2.5:8x16': {(0, 0): -0.027294490323015435, (127, 255): -0.0500045805717377},
+    'mcg:2:8x16': {(0, 0): -0.028047697736838004, (127, 255): -0.010893241160019333},
+    'mcg:3.5:8x16': {(0, 0): 0.0021505610672907247, (127, 255): 0.0014424247097188925},
+    'mcg:3:8x16': {(0, 0): 0.06131336849284716, (127, 255): -0.10685964573053758},
+    'mcg:4.5:8x16': {(0, 0): 0.1279850243058718, (127, 255): 0.029176426035490963},
+    'mcg:4:16x24': {(0, 0): -0.008225588679096063, (129, 257): -0.0736112717963806, (255, 383): 0.059068371022590285},
+    'mcg:4:16x8': {(0, 0): -0.04229960050963655, (129, 33): 0.005510914096689135, (255, 127): -0.003563691089105701},
+    'mcg:4:8x16': {(0, 0): 0.01856260101362757, (127, 255): -0.0790187921633674},
+    'mcg:5.5:8x16': {(0, 0): -0.006725769711962918, (127, 255): -0.002901204697680626},
+    'mcg:5:8x16': {(0, 0): -0.012397610221945854, (127, 255): 0.004489462598030501},
+    'mcg:6.5:8x16': {(0, 0): 0.043968585720790425, (127, 255): 0.011587522953746536},
+    'mcg:6:8x16': {(0, 0): -0.006505741166051848, (127, 255): 0.00038458356668158574},
+    'mcg:7.5:8x16': {(0, 0): -0.008442080683920475, (127, 255): 0.023217018729567926},
+    'mcg:7:8x16': {(0, 0): 0.010186350272419993, (127, 255): 0.05759470044677073},
+    'mcg:8:8x16': {(0, 0): 0.0014980311359238422, (127, 255): -0.009160258402957309},
+    'mul1:1.5:8x16': {(0, 0): 0.007898371239442259, (127, 255): -0.05150420712540436},
+    'mul1:1:8x16': {(0, 0): -0.005116553364838957, (127, 255): 0.004061394956536906},
+    'mul1:2.5:16x24': {(0, 0): 0.01795243792562574, (129, 257): 0.004677199835994907, (255, 383): -0.0409079688641043},
+    'mul1:2.5:16x8': {(0, 0): -0.001084916065675621, (129, 33): -0.000969038400851822, (255, 127): 0.0097075506957243},
+    'mul1:2.5:8x16': {(0, 0): 0.006565501720615446, (127, 255): -0.020996059443557872},
+    'mul1:2:8x16': {(0, 0): 0.046028358330289613, (127, 255): -0.0366802848429444},
+    'mul1:3.5:8x16': {(0, 0): -0.0008712860848536477, (127, 255): 0.00017227219158399973},
+    'mul1:3:8x16': {(0, 0): -0.00802123805658539, (127, 255): 0.0018960731891423668},
+    'mul1:4.5:8x16': {(0, 0): -0.0035918484778962867, (127, 255): 0.005179005497488728},
+    'mul1:4:16x24': {(0, 0): 0.034231277748985725, (129, 257): -0.0025336725672309183, (255, 383): -0.00035932901727431243},
+    'mul1:4:16x8': {(0, 0): 4.332771345372257e-05, (129, 33): 0.016989165036278564, (255, 127): -0.02555887168060162},
+    'mul1:4:8x16': {(0, 0): 0.0003810717768159558, (127, 255): -0.010113229229284922},
+    'mul1:5.5:8x16': {(0, 0): -0.004062441982156884, (127, 255): -0.006438253799576631},
+    'mul1:5:8x16': {(0, 0): -0.03558256010552085, (127, 255): 0.004024136042390937},
+    'mul1:6.5:8x16': {(0, 0): -0.005897632025195776, (127, 255): -0.002612493514272174},
+    'mul1:6:8x16': {(0, 0): -1.354955369235817e-05, (127, 255): 0.003181017470792468},
+    'mul1:7.5:8x16': {(0, 0): -0.0975870085010513, (127, 255): 0.0051270050472624765},
+    'mul1:7:8x16': {(0, 0): -0.04641721554287414, (127, 255): 0.05143366500102786},
+    'mul1:8:8x16': {(0, 0): -0.04340468620388549, (127, 255): 0.032063451033716106},
+}
 
 def main(argv):
     if "--self-test" in argv[1:]:

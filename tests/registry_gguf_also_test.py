@@ -46,6 +46,12 @@ MODEL_ARCH_NAMES = {
     MODEL_ARCH.NEMOTRON_H_MOE: "nemotron_h_moe",
     MODEL_ARCH.DEEPSEEK2: "deepseek2",
     MODEL_ARCH.DEEPSEEK2OCR: "deepseek2-ocr",
+    MODEL_ARCH.BERT: "bert",
+    MODEL_ARCH.NOMIC_BERT: "nomic-bert",
+    MODEL_ARCH.NOMIC_BERT_MOE: "nomic-bert-moe",
+    MODEL_ARCH.GRANITE: "granite",
+    MODEL_ARCH.GRANITE_MOE: "granitemoe",
+    MODEL_ARCH.GRANITEHYBRID: "granitehybrid",
     MODEL_ARCH.MMPROJ: "clip",
 }
 '''
@@ -94,6 +100,34 @@ class DeepseekOCRModel(TextModel):
             self.model_arch = gguf.MODEL_ARCH.DEEPSEEK2OCR
 '''
 
+IFEXP = '''
+from .base import ModelBase, TextModel, gguf
+
+@ModelBase.register("NomicBertModel")
+class NomicBertModel(TextModel):
+    model_arch = gguf.MODEL_ARCH.BERT
+
+    def __init__(self, *args, **kwargs):
+        self.is_moe = bool(kwargs.get("moe_every_n_layers"))
+        self.model_arch = (gguf.MODEL_ARCH.NOMIC_BERT_MOE if self.is_moe
+                           else gguf.MODEL_ARCH.NOMIC_BERT)
+        super().__init__(*args, **kwargs)
+'''
+
+LOCALVAR = '''
+from .base import ModelBase, TextModel, gguf
+
+@ModelBase.register("BambaForCausalLM")
+class GraniteHybridModel(TextModel):
+    model_arch = gguf.MODEL_ARCH.GRANITEHYBRID
+
+    def __init__(self, *args, **kwargs):
+        has_experts = kwargs.get("num_experts_per_tok")
+        new_arch = (gguf.MODEL_ARCH.GRANITE_MOE if has_experts else gguf.MODEL_ARCH.GRANITE)
+        self.model_arch = new_arch
+        super().__init__(*args, **kwargs)
+'''
+
 ARCH_CPP = '''static const std::map<llm_arch, const char *> LLM_ARCH_NAMES = {
     { LLM_ARCH_LLAMA, "llama" },
     { LLM_ARCH_NEMOTRON_H, "nemotron_h" },
@@ -130,6 +164,8 @@ def tree():
     write(os.path.join(root, "conversion", "nemotron_transcribe.py"), SUB)
     write(os.path.join(root, "conversion", "llama.py"), LLAMA)
     write(os.path.join(root, "conversion", "deepseek.py"), HF_NAME_GUARD)
+    write(os.path.join(root, "conversion", "nomic_bert.py"), IFEXP)
+    write(os.path.join(root, "conversion", "granite.py"), LOCALVAR)
     write(os.path.join(root, "src", "llama-arch.cpp"), ARCH_CPP)
     write(os.path.join(root, "src", "llama-model.cpp"), MODEL_CPP)
     return root
@@ -153,6 +189,10 @@ def main():
               "the class-body model_arch assignment emits gguf_also: ['nemotron_h_moe']")
         check(also.get("Nemotron3_5TranscribeForConditionalGeneration") == ["nemotron_h_moe"],
               "a direct subclass with the same primary arch inherits the base's body alternates")
+        check(also.get("NomicBertModel") == ["nomic-bert", "nomic-bert-moe"],
+              "an IfExp (ternary) assignment yields both branches: nomic-bert + nomic-bert-moe")
+        check(also.get("BambaForCausalLM") == ["granite", "granitemoe"],
+              "a local variable bound to a ternary yields both branches: granite + granitemoe")
         check("LlamaForCausalLM" not in also, "a class with no body model_arch assignment gets no gguf_also")
         check("DeepseekOCRForCausalLM" not in also,
               "an origin_hf_arch-guarded switch is not claimed for the class's registered names")
@@ -178,6 +218,13 @@ def main():
     nm = archs.get("NemotronHForCausalLM", {})
     check(nm.get("gguf") == "nemotron_h" and nm.get("gguf_also") == ["nemotron_h_moe"],
           "committed registry: NemotronHForCausalLM -> nemotron_h, gguf_also [nemotron_h_moe]")
+    nb = archs.get("NomicBertModel", {})
+    check(nb.get("gguf") == "bert" and nb.get("gguf_also") == ["nomic-bert", "nomic-bert-moe"],
+          "committed registry: NomicBertModel -> bert (string), gguf_also both ternary branches")
+    for cls in ("GraniteMoeHybridForCausalLM", "BambaForCausalLM"):
+        ge = archs.get(cls, {})
+        check(ge.get("gguf") == "granitehybrid" and ge.get("gguf_also") == ["granite", "granitemoe"],
+              f"committed registry: {cls} -> granitehybrid, gguf_also [granite, granitemoe] (local var)")
     hrx = set(registry["gguf_architectures"]["hrx"])
     check({"nemotron_h", "nemotron_h_moe"} <= hrx,
           "both nemotron_h and nemotron_h_moe are in gguf_architectures.hrx")

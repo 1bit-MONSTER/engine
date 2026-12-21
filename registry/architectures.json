@@ -96,6 +96,10 @@
   },
   "BambaForCausalLM": {
    "gguf": "granitehybrid",
+   "gguf_also": [
+    "granite",
+    "granitemoe"
+   ],
    "backends": [
     "hrx"
    ]
@@ -818,6 +822,10 @@
   },
   "GraniteMoeHybridForCausalLM": {
    "gguf": "granitehybrid",
+   "gguf_also": [
+    "granite",
+    "granitemoe"
+   ],
    "backends": [
     "hrx"
    ]
@@ -1683,6 +1691,10 @@
   },
   "NomicBertModel": {
    "gguf": "bert",
+   "gguf_also": [
+    "nomic-bert",
+    "nomic-bert-moe"
+   ],
    "backends": [
     "hrx"
    ]

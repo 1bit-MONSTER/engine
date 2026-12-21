@@ -118,12 +118,29 @@ def model_arch_names(tree):
     return dict(re.findall(r"MODEL_ARCH\.([A-Z0-9_]+)\s*:\s*\"([^\"]+)\"", body))
 
 
+def _model_arch_refs(expr, locals_=None, seen=()):
+    """Every gguf.MODEL_ARCH.X name an assigned expression can yield.
+
+    Shapes the converter uses on the pin: a plain `gguf.MODEL_ARCH.X` attribute; both branches of a ternary
+    (`gguf.MODEL_ARCH.NOMIC_BERT_MOE if self.is_moe else gguf.MODEL_ARCH.NOMIC_BERT`, NomicBertModel); and a local
+    name bound earlier in the same function (`new_arch = ...; self.model_arch = new_arch`, GraniteHybridModel).
+    """
+    if isinstance(expr, ast.Attribute) and isinstance(expr.value, ast.Attribute) \
+            and expr.value.attr == "MODEL_ARCH":
+        return {expr.attr}
+    if isinstance(expr, ast.IfExp):
+        return _model_arch_refs(expr.body, locals_, seen) | _model_arch_refs(expr.orelse, locals_, seen)
+    if isinstance(expr, ast.Name) and locals_ and expr.id in locals_ and expr.id not in seen:
+        return _model_arch_refs(locals_[expr.id], locals_, seen + (expr.id,))
+    return set()
+
+
 def converter_classes(tree):
     """Converter classes: {name: (bases, class-level model_arch or None, registered HF names, body model_archs)}.
 
-    `body model_archs` are the `self.model_arch = gguf.MODEL_ARCH.X` assignments inside the class's own body
-    (methods, excluding nested classes): a class setting its architecture from the checkpoint's config, which is
-    the config-dependent case `gguf_also` records.
+    `body model_archs` are the architectures assigned to `self.model_arch` inside the class's own body (methods,
+    excluding nested classes), including both branches of a ternary and a local variable bound to one: a class
+    setting its architecture from the checkpoint's config, which is the config-dependent case `gguf_also` records.
     """
     classes = {}
     for path in converter_files(tree):
@@ -142,32 +159,57 @@ def converter_classes(tree):
                         arch = st.value.attr
             body_archs = set()
 
-            def visit(st, hf_name_guard):
+            def bound_names(fn):
+                """{local name: assigned expression} for one function/method body, nested scopes excluded."""
+                out = {}
+
+                def scan(st):
+                    if st is not fn and isinstance(st, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                        return
+                    if isinstance(st, ast.Assign):
+                        for t in st.targets:
+                            if isinstance(t, ast.Name):
+                                out[t.id] = st.value
+                    elif (isinstance(st, ast.AnnAssign) and isinstance(st.target, ast.Name)
+                          and st.value is not None):
+                        out[st.target.id] = st.value
+                    for c in ast.iter_child_nodes(st):
+                        scan(c)
+
+                for st in fn.body:
+                    scan(st)
+                return out
+
+            def visit(st, hf_name_guard, locals_):
                 # an assignment guarded by the HF class name (`origin_hf_arch in (...)`) is a per-registered-name
                 # switch, not a checkpoint-config one: without knowing which registered name triggered, the
                 # registry cannot attribute it, so it is left out rather than claimed for every name of the class
                 if isinstance(st, ast.ClassDef):
                     return  # a nested class's assignments belong to that class
+                if isinstance(st, ast.FunctionDef) or isinstance(st, ast.AsyncFunctionDef):
+                    fn_locals = bound_names(st)
+                    for c in st.body:
+                        visit(c, hf_name_guard, fn_locals)
+                    return
                 if isinstance(st, ast.If):
                     g = hf_name_guard or any(
                         (isinstance(n, ast.Name) and n.id in ("origin_hf_arch", "hf_arch"))
                         or (isinstance(n, ast.Attribute) and n.attr in ("origin_hf_arch", "hf_arch"))
                         for n in ast.walk(st.test))
                     for c in st.body + st.orelse:
-                        visit(c, g)
+                        visit(c, g, locals_)
                     return
-                if (isinstance(st, (ast.Assign, ast.AnnAssign)) and isinstance(st.value, ast.Attribute)
-                        and isinstance(st.value.value, ast.Attribute) and st.value.value.attr == "MODEL_ARCH"):
+                if isinstance(st, (ast.Assign, ast.AnnAssign)):
                     targets = st.targets if isinstance(st, ast.Assign) else [st.target]
                     if any(isinstance(t, ast.Attribute) and isinstance(t.value, ast.Name)
                            and t.value.id == "self" and t.attr == "model_arch" for t in targets):
                         if not hf_name_guard:
-                            body_archs.add(st.value.attr)
+                            body_archs.update(_model_arch_refs(st.value, locals_))
                 for c in ast.iter_child_nodes(st):
-                    visit(c, hf_name_guard)
+                    visit(c, hf_name_guard, locals_)
 
             for st in node.body:
-                visit(st, False)
+                visit(st, False, {})
             hf = []
             for d in node.decorator_list:
                 if (isinstance(d, ast.Call) and isinstance(d.func, ast.Attribute) and d.func.attr == "register"):

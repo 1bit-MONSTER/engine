@@ -34,8 +34,9 @@ such as `Qwen3ForCausalLM`) to its GGUF architecture and the backends that accep
 `tools/registry_build.py` generates it from the pinned sources. None of it is typed in by
 hand. `gguf` is always a string (the converter class's class-level `model_arch`, read by
 census and tooling); when a converter class's `model_arch` is config-dependent (a method sets
-`self.model_arch = gguf.MODEL_ARCH.X`), the other named architectures it can emit are listed
-beside it in the optional `gguf_also` array — e.g. `NemotronHForCausalLM` has
+`self.model_arch = gguf.MODEL_ARCH.X`, picks it with a ternary, or via a local variable bound
+in the method), the other named architectures it can emit are listed beside it in the optional
+`gguf_also` array — e.g. `NemotronHForCausalLM` has
 `"gguf": "nemotron_h"` and `"gguf_also": ["nemotron_h_moe"]` (`conversion/nemotron.py`
 switches on `num_experts_per_tok`), and `LlamaForCausalLM` lists `eagle3` for a draft
 checkpoint.

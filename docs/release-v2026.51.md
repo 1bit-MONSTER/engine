@@ -14,38 +14,42 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 -->
-# v2026.51: technical notes
+# v2026.51 release notes: llama-server in 1bit
+
+Technical notes for the v2026.51 release on the Ryzen AI MAX+ 395 (Strix Halo): what changed, measured results, known limits, update steps and assets.
 
 The detail behind the [v2026.51 release](https://github.com/1bit-MONSTER/engine/releases/tag/v2026.51)
 (engine `79315fb64965`, tagged 21 Dec 2026) and its [announcement](https://1bit.gg/blog-v2026.51-release.html):
 what changed, how it was tested on a Ryzen AI MAX+ 395 (Strix Halo, 128 GB), the known limits with their
-workarounds, and the release assets. The release history is in [releases.md](releases.md).
+workarounds, and the release assets. The release history is in [releases.md](releases.md); the previous release is
+[v2026.50](release-v2026.50.md), the serving flags are in [serve.md](serve.md) and the signing and update checks
+in [update-trust.md](update-trust.md).
 
 Cut from main at `79315fb64965` (610 commits since v2026.50). Signed with `release-v3` — the same key
 v2026.50 introduced, so no key step on update.
 
-## What changed
+## What changed in 1bit v2026.51
 
 - **The GGUF server runs inside `1bit`.** `1bit serve` embeds our llama.cpp server on the default in-process GGUF
-  route: one process, built from the same tree and flags as the HRX child (#4687, #4694). PLE runs there too (#4693).
+  route: one process, built from the same tree and flags as the HRX child ([#4687](https://github.com/1bit-MONSTER/engine/pull/4687), [#4694](https://github.com/1bit-MONSTER/engine/pull/4694)). PLE runs there too ([#4693](https://github.com/1bit-MONSTER/engine/pull/4693)).
 - **A Hugging Face safetensors directory is a served model kind.** Point `1bit serve` at the checkpoint directory;
-  it converts once into the model cache, then serves (#4683, #4690).
-- **Whisper transcription**: `POST /v1/audio/transcriptions` (#4158).
-- **onnx2gguf** writes higher-precision ORT GenAI packages (#4686).
-- **`/v1/route`** reports whether the Vulkan route has earned its place, and `--route-order` is documented (#4391).
+  it converts once into the model cache, then serves ([#4683](https://github.com/1bit-MONSTER/engine/pull/4683), [#4690](https://github.com/1bit-MONSTER/engine/pull/4690)).
+- **Whisper transcription**: `POST /v1/audio/transcriptions` ([#4158](https://github.com/1bit-MONSTER/engine/pull/4158)).
+- **onnx2gguf** writes higher-precision ORT GenAI packages ([#4686](https://github.com/1bit-MONSTER/engine/pull/4686)).
+- **`/v1/route`** reports whether the Vulkan route has earned its place, and `--route-order` is documented ([#4391](https://github.com/1bit-MONSTER/engine/pull/4391)).
 - **Lemonade 2026.51.5** shipped in-system (pin `bd89208b5ce9`); the catalogue now sends Qwen2.5-VL to our HRX
-  recipe (#4621).
+  recipe ([#4621](https://github.com/1bit-MONSTER/engine/pull/4621)).
 - **The distro packages carry the embedded server's libraries.** The first cut of this release did not: five of the
   six packages could not start `1bit`. The package proof caught it before release; the fix copies everything staged
   beside `1bit`, and a new test (`pack_needed_closure`) fails the build if a package ever lacks a library its
-  binaries need (#4696). The re-cut passes the proof 6 of 6.
-- **Rollback after an update made by an older updater** restores a shadow directory that has no manifest (#3960),
+  binaries need ([#4696](https://github.com/1bit-MONSTER/engine/pull/4696)). The re-cut passes the proof 6 of 6.
+- **Rollback after an update made by an older updater** restores a shadow directory that has no manifest ([#3960](https://github.com/1bit-MONSTER/engine/pull/3960)),
   which closes the v2026.50 known limit.
 - **llama.cpp** pinned at `cfb4600b72da`, **hrx-system** at `aa5d8466f50f`.
 - **21 Loom routes**, as in v2026.50. Nine of the cards ship as copies taken from the v2026.50 payload, each checked
   against its pinned sha256 and size, because their pinned revisions are no longer published.
 
-## The NPU engine
+## The NPU engine on XDNA 2: closed source
 
 The NPU engine and its models are closed source. The catalogue ships three NPU entries: `Qwen3-0.6B-NPU-1bit`,
 `Qwen3-1.7B-NPU-1bit` and `Qwen3-4B-NPU-1bit`. They are served through the same OpenAI-compatible API as every
@@ -88,7 +92,7 @@ box (`gguf`, `laya-auto`, `sealed-sig`); the fourth, `shadow`, we skipped by han
 `1bit-update --rollback` then returned the box to its previous slot (exit 0, 85 files put back, GRUB default
 restored).
 
-## Updating
+## How to update to v2026.51
 
 No key step this time: v2026.50 already carries `release-v3`, and this release is signed with the same key.
 
@@ -96,7 +100,7 @@ No key step this time: v2026.50 already carries `release-v3`, and this release i
 sudo 1bit-update --latest
 ```
 
-## Known limits
+## Known limits in v2026.51
 
 - **An in-place update is slow on a system with a large save layer, and silent while it scans.** On the development
   box above (several hundred release files changed in the save layer, plus many local additions) the update took
@@ -108,20 +112,20 @@ sudo 1bit-update --latest
 - **Nine Loom cards are copies** of the v2026.50 payload's files (verified against the pins), because their pinned
   revisions are no longer published. A clean rebuild of the image needs those pins moved.
 - **Six issues stay open:**
-  - #3723 — publishing-gate audit: some published quantised files measure below the 95 % same-top-1 bar; their cards
+  - [#3723](https://github.com/1bit-MONSTER/engine/issues/3723) — publishing-gate audit: some published quantised files measure below the 95 % same-top-1 bar; their cards
     say so. Prefer the file a card names as its pick.
-  - #3741 — not every catalogued model is proven on our routes yet.
-  - #3847 — one binary, every format: most third-party formats are not yet load-proven to our bar. Use GGUF, or a
+  - [#3741](https://github.com/1bit-MONSTER/engine/issues/3741) — not every catalogued model is proven on our routes yet.
+  - [#3847](https://github.com/1bit-MONSTER/engine/issues/3847) — one binary, every format: most third-party formats are not yet load-proven to our bar. Use GGUF, or a
     native safetensors or ONNX checkpoint, when fidelity matters.
-  - #3849 — Lemonade's container-only recipes are only partly proven natively.
-  - #3883 — CUDA and Metal: planned, not shipped.
-  - #4644 — Nemotron-Labs-Cascade-3-30B-A3B on day 0: an admission fix (#4692) merged after this cut and ships next
+  - [#3849](https://github.com/1bit-MONSTER/engine/issues/3849) — Lemonade's container-only recipes are only partly proven natively.
+  - [#3883](https://github.com/1bit-MONSTER/engine/issues/3883) — CUDA and Metal: planned, not shipped.
+  - [#4644](https://github.com/1bit-MONSTER/engine/issues/4644) — Nemotron-Labs-Cascade-3-30B-A3B on day 0: an admission fix ([#4692](https://github.com/1bit-MONSTER/engine/pull/4692)) merged after this cut and ships next
     week; until then pass an explicit `--ctx-size`.
 - **Landed after the cut, not in this release:** LoRA adapters and single-role embedding and reranking in the
-  embedded server (#4697, #4698, #4701), and llama.cpp `004fa33c4` (#4688).
+  embedded server ([#4697](https://github.com/1bit-MONSTER/engine/pull/4697), [#4698](https://github.com/1bit-MONSTER/engine/pull/4698), [#4701](https://github.com/1bit-MONSTER/engine/pull/4701)), and llama.cpp `004fa33c4` ([#4688](https://github.com/1bit-MONSTER/engine/pull/4688)).
 - **Secure Boot** needs a one-time key enrolment, as before. The full list is `KNOWN-ISSUES.md` on the image.
 
-## Assets
+## Release assets for v2026.51
 
 | file | sha256 |
 |---|---|
@@ -135,8 +139,37 @@ sudo 1bit-update --latest
 
 Unpacked, the image is exactly the `454700e2…` sha256, 9,128,902,656 bytes (`zstd -d` round-tripped).
 
-## Links
+## v2026.51 links
 
 - Release: https://github.com/1bit-MONSTER/engine/releases/tag/v2026.51
 - Announcement: https://1bit.gg/blog-v2026.51-release.html
 - Previous release: [release-v2026.50.md](release-v2026.50.md)
+
+## Frequently asked questions
+
+### What is new in 1bit v2026.51?
+
+The GGUF server runs inside `1bit serve` on the default in-process route, a Hugging Face safetensors directory is a served model kind, `POST /v1/audio/transcriptions` (Whisper) joins the OpenAI-compatible API, and the distro packages carry the embedded server's libraries.
+
+### How do I update to v2026.51?
+
+Run `sudo 1bit-update --latest` on an installed system. No key step is needed: v2026.50 already carries `release-v3` and this release is signed with the same key.
+
+### Is v2026.51 signed?
+
+Yes. The image and packages are signed with the `release-v3` key and `SHA256SUMS` ships with a detached signature `SHA256SUMS.sig`.
+
+### Is the NPU engine on Linux open source?
+
+No. The NPU engine and its models are closed source; the NPU packs for Qwen3-0.6B, Qwen3-1.7B and Qwen3-4B are served through the same OpenAI-compatible API as every other model.
+
+### What is NOT in v2026.51?
+
+LoRA adapters and single-role embedding and reranking in the embedded server, and llama.cpp `004fa33c4`, landed after the cut and ship next. CUDA and Metal are planned, not shipped.
+
+## See also
+
+- [v2026.51 release post](https://1bit.gg/blog-v2026.51-release.html)
+- [v2026.50 release post](https://1bit.gg/blog-v2026.50-release.html) and [blog index](https://1bit.gg/blog.html)
+- [Weekly milestones, 20 December](https://1bit-monster-weekly-milestones.static.hf.space/2026-12-20-v2026-51.html)
+- [serve](serve.md) and [update trust](update-trust.md)

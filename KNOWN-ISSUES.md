@@ -240,7 +240,7 @@ and [docs/PORTING.md](docs/PORTING.md) (step 2L) described the handover as comin
 landed. The dated records in [docs/releases.md](docs/releases.md) and the README keep their entries
 as the record of what was said then.
 
-## engine#3221 — deepseek2/MLA Loom ports: the private Loom kernel kit is the home; the public port starter has no MLA path
+## engine#3221 — deepseek2/MLA Loom ports: the Loom kernel kit is the home; the public port starter has no MLA path
 
 **Status: RECORDED 2026-11-24 — the port path is decided. No route entry and no card are created by this entry; the
 card + gate half stays open and the Lead closes #3221.**
@@ -248,7 +248,8 @@ card + gate half stays open and the Lead closes #3221.**
 The public Loom port starter (`loom-fun/loom-skills` main `e4dd46e1`) cannot port a `deepseek2` checkpoint
 (GLM-4.7-Flash, DeepSeek-Coder-V2-Lite): it has no MLA path and its attention takes head_dim 64, 128 or 256 only;
 `tools/loom_arch_probe.py` (CI row `loom_arch_probe --self-test`) says so from the GGUF header. These ports live in the
-private, out-of-tree Loom kernel kit, which nothing in this tree builds from; the evidence is on #3221.
+out-of-tree Loom kernel kit (public since 2026-11-29: [1bit-MONSTER/loom-kernels](https://github.com/1bit-MONSTER/loom-kernels), Apache-2.0; this entry was
+recorded 2026-11-24 while the kit was private), which nothing in this tree builds from; the evidence is on #3221.
 (`DeepSeek-R1-Distill-Qwen-1.5B/32B` are `qwen2` and port through the public starter unchanged.)
 
 Measured there (recorded on #3221, not re-run for this entry), at GLM-4.7-Flash's shapes against f64 oracles:

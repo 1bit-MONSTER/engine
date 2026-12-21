@@ -16,35 +16,17 @@
       "commit": "",
       "why": "the table's placeholder entry, which names no model and has no llama_model_mapping case"
     },
-    "aion": {
-      "class": "needs-pin-bump",
-      "since": "2026-12-17",
-      "commit": "77aef257b30c",
-      "why": "text decoder upstream builds: src/models/aion.cpp, conversion/aion.py and LLM_ARCH_AION \"aion\" in llama-arch.cpp, added upstream 2026-12-17 in 77aef257b30c (#34205 \"models: add Aion Instruct support\"); our pin e73d0230d predates it and registry/architectures.json has no aion, so it arrives with the next pin bump"
-    },
     "clip": {
       "class": "non-text",
       "since": "2025-10-15",
       "commit": "3e3cb19f6",
       "why": "vision/projector graph only (the LLM_ARCH_NAMES entry says so); runtime_archs() deliberately excludes it"
     },
-    "nemochonk": {
-      "class": "needs-pin-bump",
-      "since": "2026-12-17",
-      "commit": "80ca635e13fe",
-      "why": "text decoder upstream builds: src/models/nemochonk.cpp, conversion/nemochonk.py and LLM_ARCH_NEMOCHONK \"nemochonk\" in llama-arch.cpp, added upstream 2026-12-17 in 80ca635e13fe (#35028 \"model : add Mistral NemoChonk Nano and Flash support\"); our pin e73d0230d predates it and registry/architectures.json has no nemochonk, so it arrives with the next pin bump"
-    },
     "cohere_asr_v2": {
       "class": "non-text",
       "since": "2026-12-12",
       "commit": "a48159cd9903ccaaa585f393ec086a0a921d89b5",
       "why": "Cohere's ASR v2 speech-recognition graph (upstream llama-arch.cpp:102, grouped with T5/BITNET/GEMMA3N/CLEF in the non-decoder switches at :1626 and :1669): an audio transcription architecture, not a text decoder a chat route serves. The fork's upstream base predates it; accepting it is a pin move, serving it is an audio route, neither is a census refresh."
-    },
-    "clef2": {
-      "class": "needs-pin-bump",
-      "since": "2026-12-14",
-      "commit": "19e27494b7",
-      "why": "text decoder upstream builds: src/models/clef2.cpp (llama_model_clef2 loads qwen4exp hparams/tensors, plus a head) and llama-arch.cpp registers LLM_ARCH_CLEF2 \"clef2\" (llama_arch_supports_save returns false: the head tensors are not saved). Added upstream 2026-12-14 in 19e27494b7 (#34533 \"model: support clef-2\"); our pin 110e8b55 predates it and registry/architectures.json has no clef2, so it arrives with the next pin bump."
     }
   },
   "accepted_not_upstream": {

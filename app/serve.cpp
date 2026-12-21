@@ -2170,7 +2170,13 @@ static bool inproc_route_possible(const Options& o, const std::string& device, s
 #if !defined(ONEBIT_LLAMA_EMBED)
     if (!o.mmproj.empty()) { why_not = "a vision/audio projector is the child's (this in-process route carries no projector)"; return false; }
 #endif
-    if (!o.mtp.empty()) { why_not = "an MTP drafter is the child's (same tokens without it, but the operator asked for drafting)"; return false; }
+    // engine#3848 --mtp row: on ONEBIT_LLAMA_EMBED the embedded fork server gets the same explicit MTP
+    // drafter argv the child does (--spec-type draft-mtp -md HEAD.gguf -ngld 99) and drafts in this process.
+    // A GGUF carrying its own MTP head still takes the child's own_mtp_head rule above; the older inproc_cfg
+    // route on builds without ONEBIT_LLAMA_EMBED has no drafter and keeps the refusal.
+#if !defined(ONEBIT_LLAMA_EMBED)
+    if (!o.mtp.empty()) { why_not = "an MTP drafter is the child's (this in-process route carries no drafter)"; return false; }
+#endif
     // engine#3848 RAG single-role row: --embedding/--reranking serve the model itself in that role and run in
     // the embedded server (the role flag is appended to the same argv the child gets once launch_for returns).
     // RAG beside a chat model (--embed/--rerank, up to 3 servers per process) stays the child's until the
@@ -6329,7 +6335,7 @@ void usage(FILE* out) {
                  "                  it directly, one hop (docs/serve.md)\n"
                  "                  [--llama-child]   serve the GGUF route with the HRX llama-server child instead of\n"
                  "                  in this process. The default since 12-13: one process, one binary, no child;\n"
-                 "                  features only the child implements (--mtp, --systemone,\n"
+                 "                  features only the child implements (--systemone,\n"
                  "                  MoE streaming, RAG beside a chat model, a DFlash drafter) select it on their own\n"
                  "                  and say why. Kept for one release (engine#3847)\n"
                  "                  [--native-only]   refuse a GGUF this engine cannot load natively instead of\n"

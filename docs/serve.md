@@ -1323,6 +1323,8 @@ backend for that recipe instead of being refused. The full bar applies to native
 - **The label**:
   - The load line reads `1bit serve: <model> served through Lemonade llamacpp (vulkan <version>, <binary>): not native (<reason>)`.
   - `/health` answers `{"status": "ok", "served_through": {"recipe", "backend", "version", "binary", "native": false, "reason"}}`.
+    `tools/kat.py --out` and `tools/bench.py --json` record that object (`null` for a native load), so a
+    fallback row cannot be read as a native measurement.
   - The `--print-backend` JSON carries the same `served_through` object. Lemonade's one hop then starts Lemonade's own binary, without serve's HRX warm-up.
 - **The operator's choice wins**:
   - `--native-only` keeps the refusal and looks for nothing.

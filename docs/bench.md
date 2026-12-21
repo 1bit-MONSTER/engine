@@ -119,6 +119,11 @@ a box where the pool budget is the scarce resource (engine#1711), which is why t
 for each configuration goes to `--log-dir` (default `bench-logs/`), including the
 [recipes](recipes.md) it applied.
 
+Each configuration's record also carries `served_through`: `/health`'s object when `1bit serve` went
+through Lemonade's backend instead of loading natively (engine#3849 / #4695), or `null` for a native load.
+A served-through row also says so on stderr and is not a native measurement (docs/serve.md, "Served through
+Lemonade"). `tools/kat.py`'s report JSON carries the same field for the hw-gate per-model rows.
+
 `tests/bench_selftest.sh` (ctest `bench_selftest`) runs the tool against `1bit serve` with
 `tests/fake_backend.py` behind it, without a GPU.
 

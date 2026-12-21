@@ -119,12 +119,42 @@ def ask(port, content, max_tokens, timeout, want="prompt", source=None):
     return client_timings(port, content, max_tokens, timeout, want)
 
 
+def health_served_through(body):
+    """The `served_through` object from a /health body, or None for a native load (engine#3849 / #4695).
+
+    `1bit serve` answers {"status": "ok"} natively and adds `served_through` only when Lemonade's backend answers
+    instead. A row measured on such a serve is a fallback row, not a native one, so the bench JSON carries the
+    object (null when the /health body has none) and a reader cannot take it for native.
+    """
+    try:
+        d = json.loads(body or b"{}")
+    except (TypeError, ValueError):
+        return None
+    st = d.get("served_through") if isinstance(d, dict) else None
+    return st if isinstance(st, dict) else None
+
+
+def record_served_through(results, seen, name, served_through):
+    """Record one round's `/health` served_through for a config, refusing a change between rounds (engine#3849).
+
+    `None` is both "native load" and the initial value, so `seen` (the configs that have had a round) is what
+    tells a first round from a later one: round 1 native then round 2 served through must raise just like the
+    reverse, or the last round silently decides whether the row reads as native.
+    """
+    if name in seen and served_through != results[name]["served_through"]:
+        raise RuntimeError(f"{name}: served_through changed between rounds: "
+                           f"{results[name]['served_through']!r} then {served_through!r}")
+    seen.add(name)
+    results[name]["served_through"] = served_through
+
+
 @contextlib.contextmanager
 def serve(args, name, cfg_args, log_dir):
     port = free_port()
     cmd = [args.onebit, "serve", "-m", args.model, "--port", str(port)] + cfg_args
     log = open(log_dir / f"{name}.log", "ab")
     proc = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
+    served_through = None
     try:
         deadline = time.time() + args.load_timeout
         while True:
@@ -133,13 +163,14 @@ def serve(args, name, cfg_args, log_dir):
             try:
                 with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=5) as r:
                     if r.status == 200:
+                        served_through = health_served_through(r.read())
                         break
             except (urllib.error.URLError, OSError):
                 pass
             if time.time() > deadline:
                 raise RuntimeError(f"{name}: not healthy after {args.load_timeout} s")
             time.sleep(1)
-        yield port
+        yield port, served_through
     finally:
         with contextlib.suppress(ProcessLookupError):
             os.killpg(proc.pid, signal.SIGTERM)
@@ -424,8 +455,10 @@ def main():
         print(f"waiting for {args.lock} ...", file=sys.stderr)
         fcntl.flock(lock, fcntl.LOCK_EX)
 
-    results = {name: {"prompt": [], "witness": [], "timing": [], **{k: [] for k in DECODE_PROMPTS}}
+    results = {name: {"prompt": [], "witness": [], "timing": [], "served_through": None,
+                      **{k: [] for k in DECODE_PROMPTS}}
                for name, _ in configs}
+    served_seen = set()
     for rnd in range(args.rounds):
         for name, cfg_args in configs:
             print(f"round {rnd + 1}/{args.rounds}: {name} {shlex.join(cfg_args)}", file=sys.stderr)
@@ -435,7 +468,8 @@ def main():
             # runs on its own thread, so it costs the measurement nothing but a /proc scan every interval.
             watcher = RoundWitness(args.witness_interval)
             with watcher:
-                with serve(args, name, cfg_args, log_dir) as port:
+                with serve(args, name, cfg_args, log_dir) as (port, served_through):
+                    record_served_through(results, served_seen, name, served_through)
                     for k, v in measure(port, args, prompt).items():
                         results[name][k] += v
             results[name]["witness"].append({"round": rnd + 1, "before": before, "after": box_witness(),
@@ -455,6 +489,13 @@ def main():
             delta = "" if name == base else f" ({(med / bmed - 1) * 100:+.1f}%)"
             cells.append(f"{max(v):.1f} / {med:.1f}{delta}")
         print(f"| {name} | " + " | ".join(cells) + " |")
+    through = {n: results[n]["served_through"] for n, _ in configs if results[n].get("served_through")}
+    if through:
+        print("\n**served through Lemonade, not native** - the row is labelled `served_through` in the JSON and "
+              "must not be read as a native measurement:", file=sys.stderr)
+        for name, st in through.items():
+            print(f"  {name}: {st.get('recipe', '?')}/{st.get('backend', '?')}/{st.get('version', '?')}",
+                  file=sys.stderr)
     client = [n for n, _ in configs if "client" in results[n]["timing"]]
     if client:
         print(f"\ntimed by this client (the route reports no `timings`): {', '.join(client)}; prompt rates include "
@@ -568,6 +609,36 @@ def self_test():
     check(rec["sample_ms"] > 0.0, "the last sample's own cost is recorded: %r" % rec["sample_ms"])
     check(RoundWitness(interval=5, sampler=lambda: []).record()["max_sample_ms"] == 0.0,
           "a witness that never sampled reports 0 ms, not a missing key")
+
+    # 10. a serve-through fallback (engine#3849 / #4695) is recorded in the bench JSON; a native /health records null
+    check(health_served_through(b'{"status": "ok"}') is None,
+          "a native /health body (no served_through) records null")
+    st = {"recipe": "llamacpp", "backend": "vulkan", "version": "b123", "native": False}
+    got = health_served_through(json.dumps({"status": "ok", "served_through": st}).encode())
+    check(got == st, "a served_through object from /health is carried into the bench record")
+    check(health_served_through(b"not json") is None, "a non-JSON /health body is not a served_through")
+    # 11. native in round 1 then served through in round 2 must raise: None is both "native" and the initial
+    # value, so a `prev is not None` guard missed exactly this direction (review at eabcdfda)
+    res, seen = {"a": {"served_through": None}}, set()
+    record_served_through(res, seen, "a", None)
+    record_served_through(res, seen, "a", None)
+    check(res["a"]["served_through"] is None, "native in every round stays null without raising")
+    try:
+        record_served_through(res, seen, "a", st)
+        check(False, "native -> served through between rounds must raise")
+    except RuntimeError as e:
+        check("changed between rounds" in str(e), "native -> served through between rounds raises")
+    res2, seen2 = {"a": {"served_through": None}}, set()
+    record_served_through(res2, seen2, "a", st)
+    try:
+        record_served_through(res2, seen2, "a", None)
+        check(False, "served through -> native between rounds must raise")
+    except RuntimeError as e:
+        check("changed between rounds" in str(e), "served through -> native between rounds raises")
+    res3, seen3 = {"a": {"served_through": None}}, set()
+    record_served_through(res3, seen3, "a", st)
+    record_served_through(res3, seen3, "a", st)
+    check(res3["a"]["served_through"] == st, "served through in every round is recorded without raising")
 
     print(f"bench self-test: {sum(ok)}/{len(ok)} passed")
     return 0 if all(ok) else 1

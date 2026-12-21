@@ -162,6 +162,54 @@ check "the client-timed JSON carries timing=client and positive rates" \
     '[ "$(python3 -c "import json; r=json.load(open(\"$scratch/out2.json\"))[\"results\"][\"c\"]; print(r[\"timing\"] == [\"client\"] and r[\"prompt\"][0] > 0 and r[\"code\"][0] > 0)")" = True ]'
 check "a server-timed run keeps the server rates and says so" \
     '[ "$(python3 -c "import json; r=json.load(open(\"$scratch/out.json\"))[\"results\"][\"a\"]; print(r[\"timing\"] == [\"server\", \"server\"] and r[\"prompt\"][0] == 500.0)")" = True ]'
+# engine#3849 / #4695: a serve-through fallback answers /health with `served_through`; bench.py must record it in
+# the JSON (null for a native serve) so a fallback row can never be read as a native measurement. Hermetic fake
+# `1bit` here (no GPU, no real serve): one config served through Lemonade, one native.
+cat > "$scratch/fake-onebit" <<'PY'
+#!/usr/bin/env python3
+import json, sys
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+port = int(sys.argv[sys.argv.index("--port") + 1])
+through = "--fake-through" in sys.argv
+ST = {"recipe": "llamacpp", "backend": "vulkan", "version": "b0000-fake", "native": False, "reason": "test"}
+
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def _send(self, body, ctype="application/json"):
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        if self.path.rstrip("/") in ("/health", "/v1/health"):
+            d = {"status": "ok"}
+            if through:
+                d["served_through"] = ST
+            self._send(json.dumps(d).encode())
+        else:
+            self._send(b"{}")
+
+    def do_POST(self):
+        self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        self._send(json.dumps({"choices": [{"message": {"content": "Paris"}}],
+                               "timings": {"prompt_per_second": 100.0, "predicted_per_second": 10.0}}).encode())
+
+ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
+PY
+chmod +x "$scratch/fake-onebit"
+python3 "$here/../tools/bench.py" -m "$scratch/plain.gguf" --onebit "$scratch/fake-onebit" --rounds 2 --prompt-reps 1 \
+    --decode-reps 1 --decode-tokens 4 --prompt-chars 200 --log-dir "$scratch/logs3" --json "$scratch/through.json" \
+    --config "through=--fake-through" --config "native=" > /dev/null 2> "$scratch/through.err"
+check "a native serve records served_through as null" \
+    '[ "$(python3 -c "import json; print(json.load(open(\"$scratch/through.json\"))[\"results\"][\"native\"][\"served_through\"] is None)")" = True ]'
+check "a served-through serve carries /health's served_through in the JSON" \
+    '[ "$(python3 -c "import json; r=json.load(open(\"$scratch/through.json\"))[\"results\"][\"through\"][\"served_through\"]; print(r == {\"recipe\": \"llamacpp\", \"backend\": \"vulkan\", \"version\": \"b0000-fake\", \"native\": False, \"reason\": \"test\"})")" = True ]'
+check "a served-through row says so on stderr, not only in the JSON" \
+    'grep -q "served through Lemonade, not native" "$scratch/through.err" && grep -q "through: llamacpp/vulkan/b0000-fake" "$scratch/through.err"'
 check "no serve left running" '! pgrep -f "serve -m $scratch/plain.gguf" >/dev/null'
 
 if [ $fail -ne 0 ]; then cat "$scratch/err"; for f in "$scratch"/logs/*.log; do echo "--- $f"; cat "$f"; done; echo FAIL; exit 1; fi

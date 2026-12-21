@@ -40,6 +40,11 @@ Releases are tagged `v<ISO year>.<ISO week>` (`v2026.40`), like Lemonade's `2026
 release in the same week gets `.1`. A test build is a GitHub **pre-release** tagged `v<year>.<week>-rc<N>` (`v2026.49-rc1`); it is never
 marked latest, and `1bit-update --check --channel test` finds it.
 
+## v2026.51 (21 Dec 2026) — cut from main
+
+**Published 21 Dec 2026**, tag `v2026.51` on `79315fb64965`, 610 commits since v2026.50. What changed, the NPU
+section, the hardware test, the known limits and the release assets: [release-v2026.51.md](release-v2026.51.md).
+
 ## v2026.50 (6 Dec 2026) — cut from main, not from `release/v2026.50`
 
 **Published 7 Dec 2026**, tag `v2026.50` on `a4d4c5bba940`. What it loads, what changed, the security table, the known

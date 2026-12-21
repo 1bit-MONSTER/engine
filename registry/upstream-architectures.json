@@ -3,9 +3,9 @@
  "upstream": {
   "repo": "ggml-org/llama.cpp",
   "branch": "master",
-  "commit": "cd2112da81ab533ee19315bb1dc94c128f368a44",
+  "commit": "6a72ead8115d17ffe8d37bd32d49cd1135548f96",
   "source": "src/llama-arch.cpp",
-  "sampled": "2026-12-20"
+  "sampled": "2026-12-21"
  },
  "architectures": [
   "clip",
@@ -146,6 +146,7 @@
   "lfm2",
   "lfm2moe",
   "lfm3",
+  "quark",
   "zaya1",
   "dream",
   "smallthinker",

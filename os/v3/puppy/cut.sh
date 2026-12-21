@@ -39,7 +39,9 @@
 #      BASE=<osfiles dir> | WOOF=<woof-CE dir> KERNEL_DIR=<mk-huge-kernel out> [LIBHSA_DIR=<HSA runtime set>],
 #      LEMONADE=<an already-built lemonade dir> (skip step 2; its lemond must report this tree's lemonade pin),
 #      NODE_TARBALL=<the pinned Node.js tarball> (BASE cut: use a local copy instead of downloading pin.txt's node_url),
-#      LOOM_WHEEL=<the pinned hrx-loom wheel>, LOOM_CARDS_FROM=<dir of the pinned cards> (local copies for stage-loom.sh),
+#      LOOM_WHEEL=<the pinned hrx-loom wheel>, LOOM_CARDS_FROM=<dir of the pinned cards> (local copies for stage-loom.sh;
+#      when unset, cut.sh first preflights every pinned card revision over the network and fails early with the exact
+#      LOOM_CARDS_FROM=<dir> line if any revision is not HTTP 200),
 #      MESFW_FROM=<dir with gc_11_5_1_mes_2.bin, gc_11_5_1_mes1.bin, LICENSE.amdgpu and WHENCE> (local copies of
 #      pin.txt's mesfw_* at mesfw_commit, engine#3773),
 #      ONEBIT_IMAGE_ARCHIVE=<archive root>, NO_ARCHIVE=1 (a dry cut: probe, no archive),
@@ -77,6 +79,15 @@ else
     for f in vmlinuz initrd.gz; do [ -f "$BASE/$f" ] || die "BASE=$BASE has no $f"; done
     for l in puppy zdrv fdrv bdrv; do ls "$BASE"/${l}_*.sfs > /dev/null 2>&1 || die "BASE=$BASE has no ${l}_*.sfs"; done
     mode=base
+fi
+# Preflight the clean online Loom card fetch BEFORE any sudo/work step. A clean cut with unpublished card pins used to
+# stop at stage-loom (step 3, after packaging and the Lemonade build); check the pinned revisions now and print the
+# exact LOOM_CARDS_FROM=<dir> line to seed the previous release's copies instead.
+if [ -n "${LOOM_CARDS_FROM:-}" ]; then
+    [ -d "$LOOM_CARDS_FROM" ] || die "LOOM_CARDS_FROM=$LOOM_CARDS_FROM is not a directory"
+else
+    sh "$here/stage-loom.sh" --check-cards ||
+        die "Loom card preflight failed: seed the previous release's Loom card copies with the LOOM_CARDS_FROM=<dir> line above and re-run"
 fi
 sudo -n true 2> /dev/null || die "needs passwordless sudo (patch-sfs, base-modes, mkimage run as root)"
 # A cut unpacks and repacks gigabytes, part of it as root. Run it inside a memory-capped cgroup (5 Dec: an uncapped cut

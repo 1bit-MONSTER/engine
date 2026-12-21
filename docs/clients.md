@@ -274,14 +274,23 @@ field passes through Lemonade unchanged):
   `finish_reason: "length"` as before — the budget can only close the block **earlier**, never extend the
   answer;
 - `"reasoning_budget_tokens": 0` (measured on `1bit serve` directly): no `reasoning_content` at all, `content`
-  starts with the model's first token.
+  starts with the model's first token;
+- on the hard-maths prompt (`Find all positive integers n such that n^2 + 1 is divisible by exactly three
+  distinct primes, and prove your answer. Be thorough.`, Qwen3-0.6B Q4_K_M, CPU, `max_tokens` 1400): without
+  the field all 1400 completion tokens stay in `reasoning_content` (`content: ""`); with
+  `"reasoning_budget_tokens": 1024` the thinking block closes at the 1024-token budget and `content` follows
+  (374 tokens when `max_tokens` is 1400), with no closing tag leaked.
 
-**A default for every request.** On llama-server the flag is `--reasoning-budget N` (environment variable
-`LLAMA_ARG_THINK_BUDGET`). `1bit serve` has no `--reasoning-budget` option of its own (it answers `unknown
-option`), but its embedded llama-server reads the environment: starting `1bit serve` with
-`LLAMA_ARG_THINK_BUDGET=8` sets 8 as the default for requests that do not send `reasoning_budget_tokens`
-(measured: the same reply as the per-request field; `-1` unrestricted, `0` immediate end, `N > 0` tokens).
-The request field also answers to the alias `thinking_budget_tokens`.
+**A default for every request.** `1bit serve --reasoning-budget N` sets the thinking budget for chat requests
+that carry no `reasoning_budget_tokens` field (`-1` unrestricted, `0` close the block at once, `N > 0`
+tokens): on the llama.cpp routes it is passed to llama-server as `--reasoning-budget N` (the environment
+variable `LLAMA_ARG_THINK_BUDGET` still works there too), on the NPU routes the same option is the default.
+`1bit llama-serve --reasoning-budget N` is the same default on the in-process route. The request field
+overrides the CLI default (`0` and `N > 0`); `-1` in a request means "use the server default" (the vendored
+llama-server's own rule), so it is unrestricted only when no CLI default is set. Routes where a default cannot
+be honoured refuse the flag at startup instead of ignoring it: `--through llamacpp`, the Loom route, a RAG role
+(`--embed`/`--rerank`/`--embedding`/`--reranking`) and the private NPU route. The request field also answers
+to the alias `thinking_budget_tokens`.
 
 **Which rows.** The budget is enforced on `/v1/chat/completions` of this tree's engine builds:
 
@@ -294,10 +303,10 @@ The request field also answers to the alias `thinking_budget_tokens`.
 
 Routes with no place to force a token answer **400** naming the field instead of ignoring it: the private
 NPU route, the Loom route (where `-1`/null and an empty `reasoning_budget_message` are neutral and dropped)
-and the `--pm` loop; a budget on a raw `/v1/completions` request is refused on these routes too (there is no
-chat template or think block to budget). Engine builds from before this change (the 2026-12-20 package
-`abb4f8dc`) accept and ignore the field: on those, use `chat_template_kwargs.enable_thinking: false` to turn
-thinking off.
+and the `--pm` loop. A budget on a raw `/v1/completions` (or `/completion`) request is refused with 400 naming
+the field on every route here (there is no chat template or think block to budget). Engine builds from before
+this change (the 2026-12-20 package `abb4f8dc`) accept and ignore the field: on those, use
+`chat_template_kwargs.enable_thinking: false` to turn thinking off.
 
 ## Sources
 

@@ -119,6 +119,7 @@
 #include "serve_hybrid.h"
 #include "sysinfo.h"
 #include "template_pin.h"
+#include "reasoning_budget_field.h"
 
 #ifdef ONEBIT_MOE
 #include "gguf_index.h"
@@ -275,6 +276,10 @@ struct Options {
     std::string ctk;
     std::string ctv;
     int parallel = 0;
+    // --reasoning-budget N: default thinking budget for chat requests that carry no reasoning_budget_tokens field
+    // (-1 = none: unrestricted; 0 = close the block at once; N > 0 = close after N thinking tokens). Passed to the
+    // llama-server backend (embedded or child) and to the NPU routes; a request field other than -1 overrides it.
+    int reasoning_budget = -1;
     std::string embed, rerank;   // RAG: an embedding model and a reranker, served beside the chat model
     std::string role;            // "embedding" or "reranking": the model itself is served in that role
     std::vector<std::string> npu_opts;   // --npu-opt KEY=VALUE, for a private NPU route
@@ -1787,6 +1792,7 @@ Launch through_launch(const Options& o, const std::string& device, int child_por
     if (!o.llama_server.empty()) cannot.push_back("--llama-server (the fallback runs Lemonade's own binary)");
     if (!o.hrx_libhsa.empty()) cannot.push_back("--hrx-libhsa");
     if (o.precise) cannot.push_back("--precise");
+    if (o.reasoning_budget >= 0) cannot.push_back("--reasoning-budget");
     if (!cannot.empty()) {
         std::string names;
         for (const auto& c : cannot) names += (names.empty() ? "" : ", ") + c;
@@ -2148,6 +2154,11 @@ static bool inproc_route_possible(const Options& o, const std::string& device, s
     // ONEBIT_LLAMA_EMBED builds (up to 3 instances); the older inproc_cfg route has no RAG role and keeps the child.
 #if !defined(ONEBIT_LLAMA_EMBED)
     if (!o.embed.empty() || !o.rerank.empty()) { why_not = "RAG (--embed/--rerank) is the child's"; return false; }
+    // the older inproc_cfg route has no llama-common reasoning-budget sampler; the child llama-server has
+    if (o.reasoning_budget >= 0) {
+        why_not = "--reasoning-budget is the child's (this in-process route has no reasoning-budget sampler)";
+        return false;
+    }
 #endif
     // engine#3848 parallel row: on ONEBIT_LLAMA_EMBED the fork server allocates the N slots itself (-np N,
     // one process); the older inproc_cfg route (no ONEBIT_LLAMA_EMBED) carries one slot and keeps the refusal.
@@ -2333,6 +2344,8 @@ Launch launch_for(const Options& o, const std::string& device, int child_port) {
         argv = {self, "llama-serve", "--model", o.model, "--host", "127.0.0.1", "--port", std::to_string(child_port),
                 "--ngl", "999", "--ctx", std::to_string(o.ctx_size > 0 ? o.ctx_size : 4096)};
         if (!o.alias.empty()) argv.insert(argv.end(), {"--alias", o.alias});
+        if (o.reasoning_budget >= 0)
+            argv.insert(argv.end(), {"--reasoning-budget", std::to_string(o.reasoning_budget)});
         l.ready_path = "/health";
         return l;
     }
@@ -2352,6 +2365,8 @@ Launch launch_for(const Options& o, const std::string& device, int child_port) {
         argv = {self, "llama-serve", "--model", o.model, "--host", "127.0.0.1", "--port", std::to_string(child_port),
                 "--ngl", "999", "--ctx", std::to_string(o.ctx_size > 0 ? o.ctx_size : 4096)};
         if (!o.alias.empty()) argv.insert(argv.end(), {"--alias", o.alias});
+        if (o.reasoning_budget >= 0)
+            argv.insert(argv.end(), {"--reasoning-budget", std::to_string(o.reasoning_budget)});
         l.ready_path = "/health";
         return l;
     }
@@ -2364,6 +2379,8 @@ Launch launch_for(const Options& o, const std::string& device, int child_port) {
         argv.push_back("--metrics");   // its /metrics, appended to serve's own
         if (device == "cpu") argv.insert(argv.end(), {"-ngl", "0", "--jinja"});
         else argv.insert(argv.end(), {"--device", "HRX0", "-ngl", "99", "--jinja"});
+        if (o.reasoning_budget >= 0)
+            argv.insert(argv.end(), {"--reasoning-budget", std::to_string(o.reasoning_budget)});
         // engine#3590: an explicit --device cpu keeps the HRX runtime from starting (it opened /dev/kfd with nothing
         // offloaded). Only when asked for by name: auto's CPU fallback is unchanged. A value the caller set wins.
         if (device == "cpu" && o.device == "cpu") env.push_back("GGML_HRX_DISABLE=1");
@@ -2810,6 +2827,10 @@ std::optional<Launch> loom_launch_from_route(const Options& o, int child_port, c
             return std::nullopt;
         }
     }
+    if (o.reasoning_budget >= 0)
+        throw std::runtime_error("--reasoning-budget: the Loom route has no sampler that could force the closing "
+                                 "think tag, so a CLI default would be silently ignored; drop --reasoning-budget or "
+                                 "serve the model on the llama.cpp route");
     Launch l;
     l.device = "loom";
     l.loom = true;
@@ -3983,6 +4004,8 @@ int serve_models(const Options& o) {
         b.argv = {r.bin.empty() ? self : r.bin, "serve", "-m", r.model, "--device", r.device, "--port", std::to_string(b.port),
                   "--host", "127.0.0.1", "--alias", r.alias};
         b.argv.insert(b.argv.end(), r.args.begin(), r.args.end());
+        if (o.reasoning_budget >= 0)
+            b.argv.insert(b.argv.end(), {"--reasoning-budget", std::to_string(o.reasoning_budget)});
         backends.push_back(std::move(b));
     }
     std::fprintf(stderr, "1bit serve: laya-models: %zu classes, %zu backends (%s)\n", table.classes.size(), backends.size(),
@@ -4426,6 +4449,9 @@ int serve_child(const Options& given) {
         const bool card_ok = is_card && loom_embed_enabled() && (o.device == "auto" || o.device == "npu");
         if (card_ok) {
             if (o.print_backend) return serve_only("--embedding of a Loom card runs loom-serve behind serve");
+            if (o.reasoning_budget >= 0)
+                throw std::runtime_error("--reasoning-budget: --embedding of a Loom card has no thinking block to "
+                                         "budget; drop --reasoning-budget");
             Launch l;
             l.device = "npu embedding";
             l.loom = true;
@@ -4881,6 +4907,26 @@ int serve_child(const Options& given) {
             r.status = 503;
             r.set_content(R"({"error":{"message":"model is loading"}})", "application/json");
             return;
+        }
+        // A reasoning budget on a raw completion has no chat template or think block to budget, and the llama-server
+        // backend would accept the field and ignore it: refuse it here for /v1/completions and /completion with the
+        // same sentence the in-process and NPU routes give (the chat route above forwards the field).
+        if (q.path != "/v1/chat/completions" &&
+            (q.body.find("reasoning_budget_tokens") != std::string::npos ||
+             q.body.find("thinking_budget_tokens") != std::string::npos)) {
+            const json b = json::parse(q.body, nullptr, false);
+            const onebit::ReasoningBudgetRequest rb = onebit::parse_reasoning_budget(b);
+            if (rb.invalid) {
+                r.status = 400;
+                r.set_content(json{{"error", {{"message", rb.error}}}}.dump(), "application/json");
+                return;
+            }
+            if (rb.requested) {
+                r.status = 400;
+                r.set_content(json{{"error", {{"message", rb.key + " is only supported on /v1/chat/completions on this route (a raw completion has no chat template or think block to budget)"}}}}.dump(),
+                                "application/json");
+                return;
+            }
         }
         // A request carrying a plan is the executor's (app/pm_plan.cpp), and the executor runs under --pm
         // (docs/pm.md "Running a plan"). Without it the field used to be forwarded to llama-server and
@@ -5486,7 +5532,8 @@ int serve_child(const Options& given) {
                 if (!on_cpu) apply_hrx_placement_env(o.strict, o.placement_report);
                 // engine#4644: the default context default_ctx chose for this arm (0 = the model's own); --ctx-size wins.
                 const long long chosen_ctx = o.ctx_size > 0 ? o.ctx_size : b.ctx;
-                inproc_cfg cfg{ o.model.c_str(), id.c_str(), on_cpu ? 0 : 999, int(chosen_ctx), fa.c_str() };
+                inproc_cfg cfg{ o.model.c_str(), id.c_str(), on_cpu ? 0 : 999, int(chosen_ctx), fa.c_str(),
+                                o.reasoning_budget };
                 std::string err;
                 if (onebit_llama_inproc_open(cfg, err)) {
                     std::fprintf(stderr, "1bit serve: %s served in this process (no child; --llama-child asks for the "
@@ -6265,6 +6312,9 @@ void usage(FILE* out) {
                  "                                    SHA-256-checked 4 KiB page per lookup (engine#3853)\n"
                  "                  [--precise]             re-prefill each request in full: follow-up turns come out\n"
                  "                                          identical to a cold run, at the cost of the TTFT (ONEBIT_PRECISE=1)\n"
+                 "                  [--reasoning-budget N]  default thinking budget for chat requests that carry no\n"
+                 "                                          reasoning_budget_tokens field: -1 unrestricted, 0 close the think\n"
+                 "                                          block at once, N > 0 tokens (the request field overrides it)\n"
                  "                  [--no-mtp]   a GGUF with its own MTP head drafts with it on hrx by default;\n"
                  "                  this (or ONEBIT_NO_MTP=1) turns that off\n"
                  "                  [--dflash DRAFT.gguf]   DFlash draft model instead of --mtp; --mtp-max/--mtp-p-min apply\n"
@@ -6684,6 +6734,15 @@ int run_models(int argc, char** argv) {
 
 int run_serve(int argc, char** argv) {
     Options o;
+    auto parse_reasoning_budget = [](const std::string& v) -> int {
+        try {
+            size_t pos = 0;
+            const long long n = std::stoll(v, &pos);
+            if (pos == v.size() && n >= -1 && n <= 0x7fffffffLL) return int(n);
+        } catch (...) {}
+        throw std::runtime_error("--reasoning-budget takes -1 (unrestricted), 0 (close the thinking block at once) "
+                                 "or N > 0 tokens, not '" + v + "'");
+    };
     if (const char* e = std::getenv("ONEBIT_MEM_CHECK"); e && std::string(e) == "0") o.mem_check = false;
     // ONEBIT_PRECISE=1 is the same as --precise (every request re-prefills its conversation in full)
     if (const char* e = std::getenv("ONEBIT_PRECISE"); e && *e && std::string(e) != "0") o.precise = true;
@@ -6725,6 +6784,9 @@ int run_serve(int argc, char** argv) {
         else if (a == "--mtp") o.mtp = next();
         else if (a == "--no-mtp") o.no_mtp = true;
         else if (a == "--precise") o.precise = true;
+        else if (a == "--reasoning-budget") o.reasoning_budget = parse_reasoning_budget(next());
+        else if (a.rfind("--reasoning-budget=", 0) == 0)
+            o.reasoning_budget = parse_reasoning_budget(a.substr(std::string("--reasoning-budget=").size()));
         else if (a == "--dflash") o.dflash = next();
         else if (a == "--moe-slots") {
             const std::string v = next();
@@ -6898,6 +6960,11 @@ int run_serve(int argc, char** argv) {
         throw std::runtime_error("--watchdog and --watchdog-prompt-tps take a number >= 0 (0 turns it off)");
     if (o.strict == StrictDevice::On && (o.device == "cpu" || o.device == "npu"))
         throw std::runtime_error("--strict-device needs --device hrx or auto: it refuses a graph that is not all on HRX");
+    if (o.reasoning_budget >= 0 && (!o.role.empty() || !o.embed.empty() || !o.rerank.empty())) {
+        const std::string what = !o.role.empty() ? "--" + o.role : (!o.embed.empty() ? "--embed" : "--rerank");
+        throw std::runtime_error("--reasoning-budget: " + what + " runs a model in a RAG role, where there is no "
+                                 "thinking block to budget; drop --reasoning-budget");
+    }
     // BACKLOG 364 (hermes-review 12-12): this refusal used to live in launch_for(), which runs AFTER the caller
     // printed its route decision -- so a command that never ran still left `1bit serve: route order X -> Y` in the
     // log. Two knobs that answer the same question cannot both be honoured (--device names the route, --route-order
@@ -7225,6 +7292,7 @@ int run_serve(int argc, char** argv) {
                                                   "--kernels", kernels, "-p", std::to_string(o.port),
                                                   "--host", o.host};
                 if (!o.alias.empty()) { fargs.push_back("--alias"); fargs.push_back(o.alias); }
+                if (o.reasoning_budget >= 0) { fargs.push_back("--reasoning-budget"); fargs.push_back(std::to_string(o.reasoning_budget)); }
                 if (o.npu_streams > 1) { fargs.push_back("--npu-streams"); fargs.push_back(std::to_string(o.npu_streams)); }
                 // The forward owns the list of compiled targets and the refusal (app/forward_serve.cpp); serve
                 // only carries the operator's choice through, so there is one place that says which names exist.
@@ -7276,6 +7344,7 @@ int run_serve(int argc, char** argv) {
         // The NPU serves in process (unified.cpp).
         std::vector<std::string> args = {"-m", o.model, "-p", std::to_string(o.port), "--host", o.host};
         if (!o.alias.empty()) { args.push_back("--alias"); args.push_back(o.alias); }
+        if (o.reasoning_budget >= 0) { args.push_back("--reasoning-budget"); args.push_back(std::to_string(o.reasoning_budget)); }
         args.push_back("--load-queue-ms"); args.push_back(std::to_string(o.load_queue_ms));
         for (const auto& kv : o.npu_opts) { args.push_back("--opt"); args.push_back(kv); }
         std::vector<char*> av;
@@ -7390,6 +7459,7 @@ int run_serve(int argc, char** argv) {
         std::vector<std::string> args = {"-m", dir + "/model.q4nx", "--kernels", kernels,
                                          "-p", std::to_string(o.port), "--host", o.host};
         if (!o.alias.empty()) { args.push_back("--alias"); args.push_back(o.alias); }
+        if (o.reasoning_budget >= 0) { args.push_back("--reasoning-budget"); args.push_back(std::to_string(o.reasoning_budget)); }
         if (o.npu_streams > 1) { args.push_back("--npu-streams"); args.push_back(std::to_string(o.npu_streams)); }
         args.push_back("--load-queue-ms"); args.push_back(std::to_string(o.load_queue_ms));   // engine#2434
         std::vector<char*> av;

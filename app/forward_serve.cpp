@@ -162,6 +162,7 @@ struct ForwardEngine {
     // it replaces (served 27B, prose, A B A B: a draft that keeps 2.24 tokens per round ran 2.51 tok/s with no fallback
     // against 3.88 with the default, which stops drafting after round 5).
     int spec_lookup = 0;
+    int reasoning_budget = -1;  // --reasoning-budget N: default when the chat request carries no field (-1 = none)
     double spec_fallback = 0.0;
     // --spec-adaptive-width (engine#4036): the width becomes a per-round decision from the acceptance the loop already
     // measures (npu/forward/include/spec_width.h) instead of the one K above. Off by default: it changes what every
@@ -269,11 +270,14 @@ void handle_generate_impl(ForwardEngine& e, const httplib::Request& req, httplib
         res.set_content(nlohmann::json{{"error", {{"message", rb.error}}}}.dump(), "application/json");
         return;
     }
+    const long long eff_tokens = onebit::effective_reasoning_budget(rb, e.reasoning_budget);
+    const bool budget_on = eff_tokens >= 0;
+    const std::string budget_field = rb.present ? rb.key : std::string("reasoning_budget_tokens");
     std::string budget_message;
-    if (rb.requested) {
+    if (budget_on) {
         if (!chat) {
             res.status = 400;
-            res.set_content(nlohmann::json{{"error", {{"message", rb.key + " is only supported on /v1/chat/completions on this route"}}}}.dump(),
+            res.set_content(nlohmann::json{{"error", {{"message", budget_field + " is only supported on /v1/chat/completions on this route"}}}}.dump(),
                             "application/json");
             return;
         }
@@ -456,7 +460,7 @@ void handle_generate_impl(ForwardEngine& e, const httplib::Request& req, httplib
     // Returns the finish_reason the request earned: "stop" for an end-of-sequence token,
     // a stop sequence or a grammar that allows nothing more, "length" when the token
     // budget ran out.
-    auto run = [&e, &req, prompt, system_prompt, prompt_ids, prompt_is_ids, max_tokens, cache_prompt, chat, &opts, gram, &stats, dump_req, bridge, images, family, starts_in_reasoning, rb, budget_message](
+    auto run = [&e, &req, prompt, system_prompt, prompt_ids, prompt_is_ids, max_tokens, cache_prompt, chat, &opts, gram, &stats, dump_req, bridge, images, family, starts_in_reasoning, rb, budget_on, eff_tokens, budget_message](
                    const std::function<bool(const std::string&, const std::vector<Emitted>&)>& on_text) {
         std::string finish = "stop";
         // The tokenizer is const and keeps no per-call state, so it runs before the lock.  A caller
@@ -808,7 +812,7 @@ void handle_generate_impl(ForwardEngine& e, const httplib::Request& req, httplib
         // enter the context and the answer continues after them (app/reasoning_budget.h, the vendored sampler's
         // state machine).
         std::unique_ptr<onebit::ReasoningBudget> budget;
-        if (rb.requested) {
+        if (budget_on) {
             const npu::answer_detail::FamilyTags tg = npu::answer_detail::tags_of(family);
             bool closed = false;
             if (!starts_in_reasoning) {
@@ -819,7 +823,7 @@ void handle_generate_impl(ForwardEngine& e, const httplib::Request& req, httplib
                 closed = op != std::string::npos && cl != std::string::npos && cl > op;
             }
             budget = std::make_unique<onebit::ReasoningBudget>(onebit::make_reasoning_budget(
-                int(std::min<long long>(rb.tokens, 0x7fffffffLL)), tg.think_open, tg.think_close, budget_message,
+                int(std::min<long long>(eff_tokens, 0x7fffffffLL)), tg.think_open, tg.think_close, budget_message,
                 [&e](const std::string& s) { return e.tok->encode(s); }, starts_in_reasoning, closed));
         }
         // One chosen token through the reply: the end tokens, the grammar, the stop sequences and the hold-back that
@@ -1535,6 +1539,16 @@ int run_forward_serve(int argc, char** argv) {
     std::string spec_draft;          // --spec-draft <dir>: a DFlash draft package as the drafter
     int spec_draft_k = 0;            // --spec-draft-k K: drafts per round (default: the package's block - 1)
     int load_queue_ms = 45000;       // --load-queue-ms N (engine#2434): how long a refused NPU context is queued (serve's default)
+    int reasoning_budget = -1;       // --reasoning-budget N: default thinking budget for chat requests without the field
+    auto parse_budget = [](const std::string& v) -> int {
+        try {
+            size_t pos = 0;
+            const long long n = std::stoll(v, &pos);
+            if (pos == v.size() && n >= -1 && n <= 0x7fffffffLL) return int(n);
+        } catch (...) {}
+        throw std::runtime_error("--reasoning-budget takes -1 (unrestricted), 0 (close the thinking block at once) "
+                                 "or N > 0 tokens, not '" + v + "'");
+    };
     for (int i = 0; i < argc; i++) {
         const std::string a = argv[i];
         auto next = [&]() -> std::string {
@@ -1562,10 +1576,13 @@ int run_forward_serve(int argc, char** argv) {
         else if (a == "--spec-draft") spec_draft = next();
         else if (a == "--spec-draft-k") spec_draft_k = std::stoi(next());
         else if (a == "--load-queue-ms") load_queue_ms = std::stoi(next());
+        else if (a == "--reasoning-budget") reasoning_budget = parse_budget(next());
+        else if (a.rfind("--reasoning-budget=", 0) == 0)
+            reasoning_budget = parse_budget(a.substr(std::string("--reasoning-budget=").size()));
         else throw std::runtime_error("unknown option " + a);
     }
     if (model.empty())
-        throw std::runtime_error("usage: 1bit forward-serve -m <model.q4nx> --kernels <dir> [-p PORT] [--npu-streams N] [--npu-target xdna] [--dump-logits <dir>] [--spec-lookup K | --spec-draft <dir> [--spec-draft-k K]] [--spec-fallback X] [--spec-sample] [--spec-adaptive-width]");
+        throw std::runtime_error("usage: 1bit forward-serve -m <model.q4nx> --kernels <dir> [-p PORT] [--npu-streams N] [--npu-target xdna] [--dump-logits <dir>] [--spec-lookup K | --spec-draft <dir> [--spec-draft-k K]] [--spec-fallback X] [--spec-sample] [--spec-adaptive-width] [--reasoning-budget N]");
     if (!spec_draft.empty() && spec_lookup > 0)
         throw std::runtime_error("--spec-draft and --spec-lookup are two drafters; give one");
     if (spec_draft_k != 0 && spec_draft.empty()) throw std::runtime_error("--spec-draft-k needs --spec-draft");
@@ -1604,6 +1621,7 @@ int run_forward_serve(int argc, char** argv) {
 
     ForwardEngine e;
     e.id = alias.empty() ? std::filesystem::path(dir).filename().string() : alias;
+    e.reasoning_budget = reasoning_budget;
     e.spec_lookup = spec_lookup;
     e.spec_fallback = spec_fallback;
     e.spec_sample = spec_sample;

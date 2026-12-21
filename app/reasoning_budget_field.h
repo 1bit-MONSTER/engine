@@ -66,6 +66,15 @@ inline ReasoningBudgetRequest parse_reasoning_budget(const nlohmann::json& body)
     return r;
 }
 
+// The budget a request asks for once the route's CLI default (`--reasoning-budget N`, -1 = none) is applied.
+// Same rule as the vendored llama-server (tools/server/server-common.cpp): an integer field other than -1 wins,
+// -1 (or an absent/null field) means "use the route's default", so -1 is unrestricted when no default is set and
+// cannot cancel a CLI default. 0 and N > 0 always override the default.
+inline long long effective_reasoning_budget(const ReasoningBudgetRequest& r, long long route_default = -1) {
+    if (!r.invalid && r.present && r.tokens != -1) return r.tokens;
+    return route_default;
+}
+
 // The 400 message for a route that has no reasoning-budget sampler, or "" when the request does not ask for a
 // budget at all. `route` names the route in the sentence (e.g. "the NPU route").
 inline std::string reasoning_budget_refusal(const nlohmann::json& body, const std::string& route) {

@@ -46,6 +46,7 @@
 #include <cstdio>
 #include <unistd.h>
 #include <cstdlib>
+#include <cerrno>
 #include <cstring>
 #include <ctime>
 #include <condition_variable>
@@ -72,6 +73,7 @@ struct inproc {
     std::string         chat_template;
     int                 n_ctx   = 0;
     int                 n_batch = 0;   // what one llama_decode accepts; a prompt goes in as ONE batch
+    int                 reasoning_budget = -1;  // --reasoning-budget default for chat requests without the field
     std::mutex          mu;
     // READABLE WITHOUT THE LOCK (review, 12-13): /health must answer while a generation holds g.mu, so the state a
     // readiness probe needs cannot be read through that mutex -- a probe that blocks for a 128-token completion is a
@@ -500,6 +502,7 @@ bool onebit_llama_inproc_open(const inproc_cfg & cfg, std::string & err) {
     onebit::onebit_llama_load_out_of_tree_backends();  // after backend_init: see llama_backends.h
     std::lock_guard<std::mutex> lk(g.mu);
     close_locked();
+    g.reasoning_budget = cfg.reasoning_budget;
     const bool ok = load(g, cfg.model, cfg.alias == nullptr ? std::string() : std::string(cfg.alias), cfg.ngl,
                          cfg.n_ctx, err, cfg.fa);
     // A FAILED load can leave a context behind: `load()` builds one before it knows the file is unusable, and this path
@@ -572,14 +575,19 @@ void onebit_llama_inproc_chat(const httplib::Request & req, httplib::Response & 
         return fail(400, e.what());
     }
     // Reasoning budget: on the Linux/embedded build the vendored sampler above enforces it (the field the
-    // llama.cpp/HRX route takes); a build without llama-common keeps the 400 refusal.
+    // llama.cpp/HRX route takes); a build without llama-common keeps the 400 refusal. The route default from
+    // --reasoning-budget applies when the request carries no field (or sends -1, llama-server's rule); a field
+    // 0/N overrides the default.
     const onebit::ReasoningBudgetRequest rb = onebit::parse_reasoning_budget(body);
     if (rb.invalid) return fail(400, rb.error);
+    const long long eff_tokens = onebit::effective_reasoning_budget(rb, g.reasoning_budget);
+    const bool budget_on = eff_tokens >= 0;
+    const std::string budget_field = rb.present ? rb.key : std::string("reasoning_budget_tokens");
     int budget = -1;
     std::string budget_message;
 #if defined(ONEBIT_LLAMA_EMBED)
-    if (rb.requested) {
-        budget = static_cast<int>(std::min<long long>(rb.tokens, 0x7fffffffLL));
+    if (budget_on) {
+        budget = static_cast<int>(std::min<long long>(eff_tokens, 0x7fffffffLL));
         if (body.contains("reasoning_budget_message") && !body["reasoning_budget_message"].is_null()) {
             if (!body["reasoning_budget_message"].is_string())
                 return fail(400, "reasoning_budget_message must be a string");
@@ -587,8 +595,15 @@ void onebit_llama_inproc_chat(const httplib::Request & req, httplib::Response & 
         }
     }
 #else
-    if (const std::string why = onebit::reasoning_budget_refusal(body, "the in-process llama route"); !why.empty())
-        return fail(400, why);
+    if (budget_on) {
+        if (const std::string why = onebit::reasoning_budget_refusal(body, "the in-process llama route"); !why.empty())
+            return fail(400, why);
+        return fail(400, budget_field + " " + std::to_string(eff_tokens) +
+                             " is not supported on the in-process llama route: this build has no reasoning-budget "
+                             "sampler, so the field would be silently ignored. Drop it, or send "
+                             "chat_template_kwargs.enable_thinking: false to switch thinking off (the "
+                             "llama.cpp/HRX route implements the budget)");
+    }
 #endif
 
     const json & msgs = body["messages"];
@@ -936,6 +951,7 @@ int onebit_llama_serve_main(int argc, char ** argv) {
     int          ngl   = 999;
     int          n_ctx = 4096;
     int          port  = 8081;
+    int          reasoning_budget = -1;
     std::string  host  = "127.0.0.1";
 
     for (int i = 0; i < argc; ++i) {  // main.cpp hands us argv+2: argv[0] is the first option
@@ -953,9 +969,24 @@ int onebit_llama_serve_main(int argc, char ** argv) {
         else if (!std::strcmp(a, "--ctx"))   n_ctx      = std::atoi(next("--ctx"));
         else if (!std::strcmp(a, "--port"))  port       = std::atoi(next("--port"));
         else if (!std::strcmp(a, "--host"))  host       = next("--host");
+        else if (!std::strcmp(a, "--reasoning-budget")) {
+            const char * v = next("--reasoning-budget");
+            char * end = nullptr;
+            errno = 0;
+            long n = std::strtol(v, &end, 10);
+            if (errno != 0 || end == v || *end != '\0' || n < -1 || n > 0x7fffffffL) {
+                std::fprintf(stderr, "1bit llama-serve: --reasoning-budget takes -1 (unrestricted), 0 (close the "
+                                     "thinking block at once) or N > 0 tokens, not '%s'\n", v);
+                return 2;
+            }
+            reasoning_budget = int(n);
+        }
         else if (!std::strcmp(a, "-h") || !std::strcmp(a, "--help")) {
             std::printf("usage: 1bit llama-serve --model M.gguf [--alias NAME] [--ngl N] [--ctx N]"
-                        " [--host H] [--port P]\n");
+                        " [--host H] [--port P]\n"
+                        "       [--reasoning-budget N]  default thinking budget for chat requests without the field\n"
+                        "                               (-1 unrestricted, 0 close at once, N > 0 tokens; the request\n"
+                        "                               field reasoning_budget_tokens overrides it)\n");
             return 0;
         } else {
             std::fprintf(stderr, "1bit llama-serve: unknown argument %s\n", a);
@@ -968,7 +999,7 @@ int onebit_llama_serve_main(int argc, char ** argv) {
     }
 
     std::string err;
-    inproc_cfg  cfg{model_path, alias.c_str(), ngl, n_ctx};
+    inproc_cfg  cfg{model_path, alias.c_str(), ngl, n_ctx, nullptr, reasoning_budget};
     if (!onebit_llama_inproc_open(cfg, err)) {
         std::fprintf(stderr, "1bit llama-serve: %s\n", err.c_str());
         return 1;

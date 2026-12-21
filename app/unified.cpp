@@ -79,6 +79,7 @@ struct Engine {
     std::unique_ptr<npu::Lane> lane;  // the fast lane, or
     std::unique_ptr<npu::PrivateSession> priv;  // a private route's session
     int max_context = npu::Lane::kMaxContext;
+    int reasoning_budget = -1;     // --reasoning-budget N: default when the chat request carries no field (-1 = none)
     float default_penalty = 1.1f;  // greedy 0.6B models loop without it
     bool open_think = false;       // the template opens "<think>\n" when thinking is on
     ThinkTemplate think_tmpl;      // engine#2135: the pack's own chat_template, as far as thinking goes
@@ -230,18 +231,21 @@ void handle_generate(Engine& e, const httplib::Request& req, httplib::Response& 
         res.set_content(json{{"error", {{"message", rb.error}}}}.dump(), "application/json");
         return;
     }
+    const long long eff_tokens = onebit::effective_reasoning_budget(rb, e.reasoning_budget);
+    const bool budget_on = eff_tokens >= 0;
+    const std::string budget_field = rb.present ? rb.key : std::string("reasoning_budget_tokens");
     std::string budget_message;
-    if (rb.requested) {
+    if (budget_on) {
         if (!chat) {
             res.status = 400;
-            res.set_content(json{{"error", {{"message", rb.key + " is only supported on /v1/chat/completions on this route"}}}}.dump(),
+            res.set_content(json{{"error", {{"message", budget_field + " is only supported on /v1/chat/completions on this route"}}}}.dump(),
                             "application/json");
             return;
         }
         if (e.priv) {
             // the private NPU route generates through its own session and cannot force a token: refuse, never ignore
             res.status = 400;
-            res.set_content(json{{"error", {{"message", rb.key + " is not supported on the private NPU route (it cannot force tokens); drop it, or send chat_template_kwargs.enable_thinking: false"}}}}.dump(),
+            res.set_content(json{{"error", {{"message", budget_field + " is not supported on the private NPU route (it cannot force tokens); drop it (and any --reasoning-budget), or send chat_template_kwargs.enable_thinking: false"}}}}.dump(),
                             "application/json");
             return;
         }
@@ -321,7 +325,7 @@ void handle_generate(Engine& e, const httplib::Request& req, httplib::Response& 
         res.set_content(R"({"error":{"message":"prompt longer than the context"}})", "application/json");
         return;
     }
-    auto run = [&e, prompt, opt, rb, budget_message, think_opened, plan_prompt](
+    auto run = [&e, prompt, opt, rb, budget_on, eff_tokens, budget_message, think_opened, plan_prompt](
                    const std::function<bool(const std::string&)>& on_text,
                    const std::function<void()>& on_queue, int wait_ms) mutable {
         // The tokenizer is const and keeps no per-call state, so it runs before the lock.
@@ -340,9 +344,9 @@ void handle_generate(Engine& e, const httplib::Request& req, httplib::Response& 
         // the forced tokens are the optional message + the model's own closing tag, emitted instead of sampling so
         // they enter the context and the answer continues after them, as the vendored sampler does.
         std::unique_ptr<onebit::ReasoningBudget> budget;
-        if (rb.requested) {
+        if (budget_on) {
             budget = std::make_unique<onebit::ReasoningBudget>(onebit::make_reasoning_budget(
-                int(std::min<long long>(rb.tokens, 0x7fffffffLL)), "<think>", "</think>", budget_message,
+                int(std::min<long long>(eff_tokens, 0x7fffffffLL)), "<think>", "</think>", budget_message,
                 [&e](const std::string& s) { return e.tok->encode(s); }, think_opened,
                 !think_opened && plan_prompt == ThinkPrompt::empty_block));
         }
@@ -543,8 +547,17 @@ bool is_npu_model_dir(const std::string& dir, const npu::PrivateOptions& opts) {
 
 int run_unified(int argc, char** argv) {
     std::string model_dir, host = "127.0.0.1", alias;
-    int port = 8000, queue_ms = 300000, queue_ms_plain = 5000, load_queue_ms = 45000;
+    int port = 8000, queue_ms = 300000, queue_ms_plain = 5000, load_queue_ms = 45000, reasoning_budget = -1;
     npu::PrivateOptions opts;
+    auto parse_budget = [](const std::string& v) -> int {
+        try {
+            size_t pos = 0;
+            const long long n = std::stoll(v, &pos);
+            if (pos == v.size() && n >= -1 && n <= 0x7fffffffLL) return int(n);
+        } catch (...) {}
+        throw std::runtime_error("--reasoning-budget takes -1 (unrestricted), 0 (close the thinking block at once) "
+                                 "or N > 0 tokens, not '" + v + "'");
+    };
     for (int i = 0; i < argc; ++i) {
         const std::string a = argv[i];
         auto next = [&]() -> std::string {
@@ -559,6 +572,9 @@ int run_unified(int argc, char** argv) {
         else if (a == "--queue-ms") queue_ms = std::stoi(next());
         else if (a == "--queue-ms-plain") queue_ms_plain = std::stoi(next());
         else if (a == "--load-queue-ms") load_queue_ms = std::stoi(next());
+        else if (a == "--reasoning-budget") reasoning_budget = parse_budget(next());
+        else if (a.rfind("--reasoning-budget=", 0) == 0)
+            reasoning_budget = parse_budget(a.substr(std::string("--reasoning-budget=").size()));
         else if (a == "--help" || a == "-h") {
             std::printf("usage: 1bit unified -m <model dir> [-p 8000] [--host 127.0.0.1] [--alias NAME]\n"
                         "                    [--opt KEY=VALUE ...]\n"
@@ -572,7 +588,9 @@ int run_unified(int argc, char** argv) {
                         "              most N ms for it to free before the driver is called dead (default 45000;\n"
                         "              0 refuses at once). The refusal shares code 102 with a dead array, and only\n"
                         "              time tells them apart (engine #1085, a per-client partition)\n"
-                        "  --opt       an option for a private route (docs/npu.md, \"Private routes\")\n");
+                        "  --opt       an option for a private route (docs/npu.md, \"Private routes\")\n"
+                        "  --reasoning-budget N  default thinking budget for chat requests without the field\n"
+                        "              (-1 unrestricted, 0 close at once, N > 0 tokens; request field overrides)\n");
             return 0;
         } else throw std::runtime_error("unknown option " + a);
     }
@@ -589,6 +607,7 @@ int run_unified(int argc, char** argv) {
     Engine e;
     e.queue_ms = queue_ms;
     e.queue_ms_plain = queue_ms_plain;
+    e.reasoning_budget = reasoning_budget;
     e.id = alias.empty() ? std::filesystem::path(model_dir).filename().string() : alias;
     httplib::Server srv;
     install_request_guard(srv, host);  // Host / Origin (app/http_guard.h)
@@ -699,6 +718,10 @@ int run_unified(int argc, char** argv) {
                  e.tmpl.present() ? e.tmpl.source.c_str() : "no template: the chat route renders ChatML");
     if (kind == NpuModel::Private) {
         std::string why;
+        if (e.reasoning_budget >= 0)
+            throw std::runtime_error("--reasoning-budget: the private NPU route's session cannot force tokens (it has "
+                                     "no place to put the closing think tag), so a CLI default would be silently "
+                                     "ignored; drop --reasoning-budget");
         const npu::PrivateRoute* rp = npu::route_for(model_dir, opts, &why);
         if (!rp) throw std::runtime_error(model_dir + ": the private route no longer serves it" + (why.empty() ? "" : ": " + why));
         const npu::PrivateRoute& route = *rp;

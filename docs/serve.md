@@ -24,7 +24,7 @@ names, one HTTP hop ([below](#one-hop-from-lemonade---print-backend)).
 > model is loaded here and `/v1/chat/completions`, `/v1/completions` and `/completion` are answered by
 > the same handlers `1bit llama-serve` registers, so the two entry points cannot answer differently.
 > `--llama-child` restores the llama-server child for one release, and the features only the child
-> implements select it on their own, printing why: `--mmproj`, `--mtp`,
+> implements select it on their own, printing why: `--mtp`,
 > a GGUF's own MTP head (it drafts by default on `hrx`), `--systemone`,
 > MoE streaming (`--moe-slots`/`--moe-prefetch`/`--moe-predict`), RAG beside a chat model (`--embed`/`--rerank`),
 > a DFlash drafter. PLE (`--ple`/`--ple-sidecar`) runs in the embedded
@@ -38,7 +38,10 @@ names, one HTTP hop ([below](#one-hop-from-lemonade---print-backend)).
 > needs up to three servers in one process and stays the child's until multi-instance support.
 > `--parallel N` above 1 also runs in the embedded server: the fork's llama-server allocates the N slots
 > in this one process (`-np N`); the older in-process route on a build without `ONEBIT_LLAMA_EMBED`
-> carries one slot and keeps sending `--parallel` to the child. The measured basis: on
+> carries one slot and keeps sending `--parallel` to the child. A vision/audio projector (`--mmproj`)
+> runs in the embedded server too: the projected model gets the same `--mmproj FILE -b 4096 -ub 4096`
+> argv the child gets; the non-embed in-process route carries no projector and keeps the child fallback.
+> The measured basis: on
 > Qwen3-0.6B both routes answer the **same 135 characters of reasoning and the same content, field for
 > field**, with the child's only edge being its prompt-prefix cache (warm 0.094 s vs 0.107 s).
 > Child-only still, therefore `--llama-child`: `GET /slots`, `GET /props`, the backend half of

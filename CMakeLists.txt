@@ -1189,6 +1189,16 @@ if(ONEBIT_LLAMA_INPROC)
             set_tests_properties(embed_server PROPERTIES
                 ENVIRONMENT "PYTHONPATH=${CMAKE_SOURCE_DIR}/third_party/llama.cpp/gguf-py")
         endif()
+        if(_onebit_embed_hrx_external)
+            add_test(NAME embed_mmproj COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/embed_mmproj_test.py
+                     $<TARGET_FILE:onebit> ${CMAKE_BINARY_DIR}/hrx/llama/bin/llama-server)
+        elseif(TARGET llama-server)
+            add_test(NAME embed_mmproj COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/embed_mmproj_test.py
+                     $<TARGET_FILE:onebit> $<TARGET_FILE:llama-server>)
+        endif()
+        if(TEST embed_mmproj)
+            set_tests_properties(embed_mmproj PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
+        endif()
     endif()
 endif()
 # engine#1864: the ordering rule itself, checked on the file (no configure, no build): every ${Python3_EXECUTABLE} use has

@@ -2041,7 +2041,12 @@ static bool inproc_route_possible(const Options& o, const std::string& device, s
 #if !defined(ONEBIT_LLAMA_EMBED)
     if (!o.loras.empty()) { why_not = "LoRA adapters are the child's (this in-process route carries no adapter support)"; return false; }
 #endif
-    if (!o.mmproj.empty()) { why_not = "a vision/audio projector is the child's (inproc_cfg carries no projector)"; return false; }
+    // engine#3848 --mmproj row: on ONEBIT_LLAMA_EMBED the embedded fork server gets the same --mmproj argv
+    // (with the -b 4096 -ub 4096 batch the launch already sets); the older inproc_cfg route (no
+    // ONEBIT_LLAMA_EMBED) carries no projector and keeps the refusal.
+#if !defined(ONEBIT_LLAMA_EMBED)
+    if (!o.mmproj.empty()) { why_not = "a vision/audio projector is the child's (this in-process route carries no projector)"; return false; }
+#endif
     if (!o.mtp.empty()) { why_not = "an MTP drafter is the child's (same tokens without it, but the operator asked for drafting)"; return false; }
     // engine#3848 RAG single-role row: --embedding/--reranking serve the model itself in that role and run in
     // the embedded server (the role flag is appended to the same argv the child gets once launch_for returns).
@@ -6140,7 +6145,7 @@ void usage(FILE* out) {
                  "                  it directly, one hop (docs/serve.md)\n"
                  "                  [--llama-child]   serve the GGUF route with the HRX llama-server child instead of\n"
                  "                  in this process. The default since 12-13: one process, one binary, no child;\n"
-                 "                  features only the child implements (--mmproj, --mtp, --systemone,\n"
+                 "                  features only the child implements (--mtp, --systemone,\n"
                  "                  MoE streaming, RAG beside a chat model, a DFlash drafter) select it on their own\n"
                  "                  and say why. Kept for one release (engine#3847)\n"
                  "                  [--print-backend-env]   as --print-backend, but only the environment, one\n"

@@ -26,8 +26,8 @@ names, one HTTP hop ([below](#one-hop-from-lemonade---print-backend)).
 > `--llama-child` restores the llama-server child for one release, and the features only the child
 > implements select it on their own, printing why:
 > a GGUF's own MTP head (it drafts by default on `hrx`), `--systemone`,
-> MoE streaming (`--moe-slots`/`--moe-prefetch`/`--moe-predict`), RAG beside a chat model (`--embed`/`--rerank`),
-> a DFlash drafter. PLE (`--ple`/`--ple-sidecar`) runs in the embedded
+> MoE streaming (`--moe-slots`/`--moe-prefetch`/`--moe-predict`), RAG beside a chat model (`--embed`/`--rerank`).
+> PLE (`--ple`/`--ple-sidecar`) runs in the embedded
 > server: its extra GGUF shards and the CIRUPLE1 sidecar directory reach the server on the same argv
 > the child gets. LoRA adapters (`--lora`/`--lora-scaled`) also run in the embedded server: serve validates
 > each adapter GGUF against the base model before launch (`check_lora_adapters`) and passes the same
@@ -44,7 +44,10 @@ names, one HTTP hop ([below](#one-hop-from-lemonade---print-backend)).
 > An explicit MTP drafter (`--mtp HEAD.gguf`) runs in the embedded server on `ONEBIT_LLAMA_EMBED` builds
 > with the same `--spec-type draft-mtp -md HEAD.gguf -ngld 99` argv the child gets; a GGUF carrying its own
 > MTP head keeps the child fallback above, and the non-embed in-process route carries no drafter and keeps
-> sending `--mtp` to the child. The measured basis: on
+> sending `--mtp` to the child. A DFlash drafter (`--dflash DRAFT.gguf`) runs in the embedded server on
+> `ONEBIT_LLAMA_EMBED` builds with the same `--spec-type draft-dflash -md DRAFT.gguf -ngld 99` argv the
+> child gets; the non-embed in-process route carries no drafter and keeps sending `--dflash` to the child.
+> The measured basis: on
 > Qwen3-0.6B both routes answer the **same 135 characters of reasoning and the same content, field for
 > field**, with the child's only edge being its prompt-prefix cache (warm 0.094 s vs 0.107 s).
 > Child-only still, therefore `--llama-child`: `GET /slots`, `GET /props`, the backend half of

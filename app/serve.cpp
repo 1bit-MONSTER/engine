@@ -2153,7 +2153,6 @@ static bool inproc_route_possible(const Options& o, const std::string& device, s
         why_not = "--laya runs a backend per device; the embedded instance is one per process";
         return false;
     }
-    if (!o.dflash.empty()) { why_not = "a DFlash drafter is the child's"; return false; }
     // The three below change WHAT A REQUEST MEANS rather than how fast it is, and none of them exists in inproc_cfg
     // (app/llama_inproc.h: model, alias, ngl, n_ctx) -- so the in-process route must hand them to the child instead of
     // accepting the request and ignoring the flag.
@@ -2176,6 +2175,13 @@ static bool inproc_route_possible(const Options& o, const std::string& device, s
     // route on builds without ONEBIT_LLAMA_EMBED has no drafter and keeps the refusal.
 #if !defined(ONEBIT_LLAMA_EMBED)
     if (!o.mtp.empty()) { why_not = "an MTP drafter is the child's (this in-process route carries no drafter)"; return false; }
+#endif
+    // engine#3848 --dflash row: on ONEBIT_LLAMA_EMBED the embedded fork server gets the same explicit
+    // DFlash drafter argv the child does (--spec-type draft-dflash -md DRAFT -ngld 99, plus the recipe's
+    // --spec-draft-n-max) and drafts in this process; the older inproc_cfg route (no ONEBIT_LLAMA_EMBED)
+    // carries no drafter and keeps the refusal.
+#if !defined(ONEBIT_LLAMA_EMBED)
+    if (!o.dflash.empty()) { why_not = "a DFlash drafter is the child's (this in-process route carries no drafter)"; return false; }
 #endif
     // engine#3848 RAG single-role row: --embedding/--reranking serve the model itself in that role and run in
     // the embedded server (the role flag is appended to the same argv the child gets once launch_for returns).
@@ -6336,7 +6342,7 @@ void usage(FILE* out) {
                  "                  [--llama-child]   serve the GGUF route with the HRX llama-server child instead of\n"
                  "                  in this process. The default since 12-13: one process, one binary, no child;\n"
                  "                  features only the child implements (--systemone,\n"
-                 "                  MoE streaming, RAG beside a chat model, a DFlash drafter) select it on their own\n"
+                 "                  MoE streaming, RAG beside a chat model) select it on their own\n"
                  "                  and say why. Kept for one release (engine#3847)\n"
                  "                  [--native-only]   refuse a GGUF this engine cannot load natively instead of\n"
                  "                  serving it through Lemonade's own backend (the default, engine#3849)\n"

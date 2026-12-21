@@ -50,7 +50,7 @@ Other backend options, all **OFF** and all for a reason:
 | `ONEBIT_HRX` | the separate HRX `llama-server` and its Lemonade wiring — the sidecar the in-process route replaces |
 | `ONEBIT_SD_HIP` | stable-diffusion.cpp's HIP backend (image generation) |
 | `ONEBIT_LAYA_GGML` | Laya on HRX as the router's scorer |
-| `ONEBIT_NPU`, `ONEBIT_NPU_ACCEL` | the NPU lane, against the private NPU runtime — separate stack, see [npu.md](npu.md) |
+| `ONEBIT_NPU`, `ONEBIT_NPU_ACCEL` | the NPU lane, against the closed-source NPU runtime — separate stack, see [npu.md](npu.md) |
 
 `ONEBIT_HRX_BUILD_TESTS` is **ON** ([#4355](https://github.com/1bit-MONSTER/engine/pull/4355)), but the suites it
 configures exist only in the **linked** configuration: the fork puts its whole HRX test block behind

@@ -244,7 +244,7 @@ llama-server, so the request pays for the prompt twice (212-239 ms) and the row 
 construction, which is exactly what it shows.
 
 **What this pin cannot measure, and why.** No real NPU prefill provider exists in this tree or in this
-build: it is the private NPU work (docs/npu.md, "Add-on routes"), and it needs the NPU device. The NPU
+build: it is the closed-source NPU work (docs/npu.md, "Add-on routes"), and it needs the NPU device. The NPU
 prefill numbers this repository does have are four orders of magnitude from the gate above -- 58.14 s
 for a 5-token batched chunk on the 27B (docs/npu-leaderboard.md, record
 `27b-prefill-batched-20261027`, engine `800cf6f` era, add-on `npu-dx 1e89468d4`). So on this box the

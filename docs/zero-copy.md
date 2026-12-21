@@ -72,7 +72,7 @@ is read as "set and non-empty" on both sides: `=0` still enables the route, an u
 
 What is **not** proven: the NPU is not yet the *provider* that writes that region — the provider in the gate
 above prefills with the CPU. The piece that was missing under it, a device-side K/V writer, now exists in the
-private tree (engine#753): the NPU writes a prefill's K/V rows straight into the region, both halves of the row
+closed-source tree (engine#753): the NPU writes a prefill's K/V rows straight into the region, both halves of the row
 landing in the decoder's own tensors at the decoder's offsets and strides, and it is verified byte-for-byte
 against a CPU reference, including the bytes it does not write (a writer that runs long must fail there). What
 is left is the provider binary around it, which is the same handoff contract as the CPU provider's.
@@ -194,7 +194,7 @@ read and written per decoded token; a row marked *no memcpy* is arithmetic over 
 | 3 | C invalidate: `sync(FROM_DEVICE)` per launch | `readback()` | whole BO, 1 065.09 MB/token -> **66.57 MB/token**: the rows the host reads (#988) | 11.0-11.3 -> **2.0-4.0** per token | cache sweep, not a copy, and **required** — `NPU_NO_C_INVAL=1` emits garbage |
 | 4 | C dequantise: int32 rows of C to a host float vector | `dequant_only` | `am x an` elements per launch (one row on decode), not the whole BO | inside row 3 | the host reads those rows once anyway; folding the next launch's quantise into it is kernel work, not a copy fix |
 | 5 | LM head: 15 packed tiles, 15 launches, an invalidate per tile | `run_lm_head` | 1.0 MB of logits to host | **180** (`[ph]` "head") | the per-token 356 MB f32 tile memcpy is already gone on the shipped path; what is left is the device streaming the int8 head, not a copy |
-| 6 | GDN recurrent state swept on the host, in place, per layer | `gdn_layer`, `rec_state_[l]` | **604 MB** read+written (48 layers x 3.14 MB x ~4 passes) | part of `[ph]` "host-inside-layers" **190** | the largest copy-shaped cost on this path and no zero-copy fixes it: a recurrence has to run somewhere. Removing it moves the recurrence into an NPU kernel — kernel work, private tree |
+| 6 | GDN recurrent state swept on the host, in place, per layer | `gdn_layer`, `rec_state_[l]` | **604 MB** read+written (48 layers x 3.14 MB x ~4 passes) | part of `[ph]` "host-inside-layers" **190** | the largest copy-shaped cost on this path and no zero-copy fixes it: a recurrence has to run somewhere. Removing it moves the recurrence into an NPU kernel — kernel work, closed-source tree |
 | 7 | QKV rope per-head row staging | `attention()`, `step()` | ~0.4 MB | ~0.3 | per-head rope needs contiguous rows; the copies are L1-sized |
 | 8 | hybrid KV handoff, file route | `app/serve_hybrid.h`, `llama_state_seq_save_file` + `?action=restore` | 65 536 B/token + 151 MB once (27B) or 98 304 B/token (30B) | **28.8 / 61.8 / 198.5** at 307/4k/16k (27B) | replaced by target 1 wherever both sides can share; kept as the fallback for a decoder that cannot |
 | 9 | KV cell adopt after the handoff | the pinned fork's `src/llama-kv-share.cpp` (`llama_kv_cells_copy`) | **0** | **0** | already zero copy: metadata only |
@@ -273,4 +273,4 @@ paths needs that direction today.
   above come from fitting the state file's size against prompt length.
 - NPU runtime: `NPU_PHASE_PROF=1` and `NPU_PROFILE_TOKEN=1` print the `[ph]` and `[prof]` rows quoted above.
 - Devices are shared: GPU work through `~/.local/bin/gpu-hold`, NPU work through `npu-hold`, CPU-heavy builds
-  through `thermal-run.sh`. Kernel internals stay in the private trees; nothing in this page depends on them.
+  through `thermal-run.sh`. Kernel internals stay in the closed-source trees; nothing in this page depends on them.

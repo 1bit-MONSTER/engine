@@ -167,7 +167,8 @@ def main():
         shutil.rmtree(t, ignore_errors=True)
 
     # the committed registry: every entry keeps a string gguf, gguf_also is a list of names, both nemotron archs
-    registry = json.load(open(os.path.join(ROOT, "registry", "architectures.json")))
+    with open(os.path.join(ROOT, "registry", "architectures.json")) as f:
+        registry = json.load(f)
     archs = registry["architectures"]
     check(all(isinstance(v.get("gguf"), str) for v in archs.values()),
           "committed registry: every architecture's gguf is still a string")

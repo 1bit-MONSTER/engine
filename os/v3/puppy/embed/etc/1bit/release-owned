@@ -77,3 +77,10 @@ etc/rc.d/rc.shutdown
 etc/rc.d/rc.sysinit
 etc/rc.d/rc.services
 etc/DISTRO_SPECS
+# engine#3848 follow-up: BusyBox-init stubs replace the dead systemd CLIs, and halt/shutdown point at the
+# Puppy poweroff script (patched to map its halt/shutdown basenames to poweroff)
+usr/bin/systemctl
+usr/bin/journalctl
+usr/sbin/poweroff
+usr/sbin/halt
+usr/sbin/shutdown

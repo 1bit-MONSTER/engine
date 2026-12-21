@@ -1031,6 +1031,7 @@ add_test(NAME fw_licences COMMAND sh ${CMAKE_SOURCE_DIR}/tests/fw_licences_test.
 # It was in tests/ with nothing referencing it, so the property it pins (the normaliser only NARROWS modes: a 0600
 # secret stays 0600 and /tmp keeps 1777) had no runner at all.
 add_test(NAME base_modes COMMAND bash ${CMAKE_SOURCE_DIR}/tests/base_modes_test.sh ${CMAKE_SOURCE_DIR})
+add_test(NAME puppy_init_commands COMMAND bash ${CMAKE_SOURCE_DIR}/tests/puppy_init_commands_test.sh)
 add_test(NAME template_pin COMMAND ${CMAKE_SOURCE_DIR}/tests/template_pin.sh $<TARGET_FILE:onebit>)
 add_test(NAME greedy_shortcut COMMAND ${CMAKE_SOURCE_DIR}/tests/greedy_shortcut.sh $<TARGET_FILE:onebit>)
 add_test(NAME device_route COMMAND ${CMAKE_SOURCE_DIR}/tests/device_route.sh $<TARGET_FILE:onebit>)

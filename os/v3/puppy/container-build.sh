@@ -551,7 +551,24 @@ for f in sandbox3/build/*.sfs; do
     if unsquashfs -q -cat "$f" etc/login.defs > /tmp/1bit-login.defs 2> /dev/null; then
         grep -Eq '^SYS_UID_MIN[[:space:]]+800$' /tmp/1bit-login.defs && grep -Eq '^SYS_UID_MAX[[:space:]]+899$' /tmp/1bit-login.defs && grep -Eq '^SYS_GID_MIN[[:space:]]+800$' /tmp/1bit-login.defs && grep -Eq '^SYS_GID_MAX[[:space:]]+899$' /tmp/1bit-login.defs || ids=fix
     fi
-    case $rf in ''|'*'|'!') [ "$ids" = ok ] && continue ;; esac
+    # engine#3848 follow-up: the dead systemd CLIs and halt/shutdown symlinks are fixed in the packed layers
+    # too (3builddistro unpacks packages over the skeleton; bdrv supplies the halt/shutdown symlinks above
+    # the main puppy SFS). init_mode: 0 none, 1 fix paths present, 2 fix and add the stubs (main puppy SFS).
+    init_mode=0
+    case $(basename "$f") in
+        puppy_*) init_mode=2 ;;
+        *)
+            # listing to a file, not `unsquashfs | grep -q`: under pipefail grep -q exits at the first match
+            # and unsquashfs takes SIGPIPE (141), which would read as "not in this layer"
+            unsquashfs -l "$f" 2> /dev/null > "/tmp/1bit-layer-list.$$" || true
+            if grep -Eq '^squashfs-root/usr/(bin/(systemctl|journalctl)|sbin/(poweroff|halt|shutdown))$' "/tmp/1bit-layer-list.$$"; then
+                init_mode=1
+            fi
+            rm -f "/tmp/1bit-layer-list.$$" ;;
+    esac
+    if [ "$ids" = ok ] && [ "$init_mode" = 0 ]; then
+        case $rf in ''|'*'|'!') continue ;; esac
+    fi
     comp=$(unsquashfs -s "$f" 2> /dev/null | sed -n 's/^Compression //p' | head -1)
     bs=$(unsquashfs -s "$f" 2> /dev/null | sed -n 's/^Block size //p' | head -1)
     [ -n "$comp" ] && [ -n "$bs" ] || { echo "build: REFUSED: cannot read $(basename "$f")'s compression" >&2; exit 1; }
@@ -566,6 +583,12 @@ for f in sandbox3/build/*.sfs; do
     rm -rf /tmp/1bit-ids-$$-*
     [ ! -f "$lt/etc/group" ] || sh /recipe/harden-groups.sh "$lt/etc/group" ||
         { echo "build: REFUSED: could not harden $(basename "$f")'s etc/group" >&2; exit 1; }
+    case $init_mode in
+        2) sh /recipe/fix-init-commands.sh "$lt" --stubs ||
+               { echo "build: REFUSED: could not install the BusyBox-init stubs / poweroff fix in $(basename "$f")" >&2; exit 1; } ;;
+        1) sh /recipe/fix-init-commands.sh "$lt" ||
+               { echo "build: REFUSED: could not fix the init commands in $(basename "$f")" >&2; exit 1; } ;;
+    esac
     mksquashfs "$lt" "$f.new" -comp "$comp" -b "$bs" -no-exports -noappend -quiet > /dev/null &&
         mv -f "$f.new" "$f" || { echo "build: REFUSED: could not repack $(basename "$f")" >&2; exit 1; }
     rm -rf "$lt"
@@ -579,6 +602,17 @@ for f in sandbox3/build/*.sfs; do
             echo "build: REFUSED: $(basename "$f")'s etc/login.defs has no 800-899 range for the box's system accounts" >&2; exit 1; }
     fi
 done
+# engine#3848 follow-up, on the ARTIFACT: resolve /usr/bin/systemctl, /usr/bin/journalctl and /usr/sbin/{halt,
+# shutdown,poweroff} through the overlay precedence (bdrv over puppy over fdrv over zdrv) and check the effective
+# commands.  bdrv supplies halt/shutdown; the main puppy SFS supplies the patched poweroff and the stubs.
+echo "== init commands on the packed SFS: BusyBox-init stubs and halt/shutdown -> Puppy poweroff"
+if ! sh /recipe/fix-init-commands.sh --check-sfs sandbox3/build > /tmp/1bit-init-check.log 2>&1; then
+    echo "build: REFUSED: the packed image's effective init commands are wrong (systemctl/journalctl must be the" >&2
+    echo "  BusyBox-init stubs and halt/shutdown must reach Puppy's patched poweroff script):" >&2
+    sed 's/^/   /' /tmp/1bit-init-check.log >&2
+    exit 1
+fi
+echo "   ok: systemctl/journalctl print the BusyBox-init hint and exit non-zero; halt/shutdown -> Puppy poweroff (shutdown -r -> reboot)"
 # the packed initrd has to carry the guard too: patch-init.sh patched the source, this is the archive
 # 3builddistro actually produced, and it is the one mkimage.sh puts on the stick.
 bash /recipe/patch-init.sh --verify sandbox3/build/initrd.gz 2>&1 | sed "s/^/   /" || {

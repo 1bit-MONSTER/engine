@@ -21,7 +21,9 @@
 #   - --native-only keeps the refusal; no installed Lemonade backend is a refusal that names what was tried;
 #   - --print-backend (Lemonade's one hop) carries the label and Lemonade's binary;
 #   - a native GGUF is unchanged (no label); --through llamacpp asks for it on a native one; another recipe is refused;
-#   - where --through cannot apply (a model directory, --device npu, --pm) it is refused by name, never ignored.
+#   - where --through cannot apply (a model directory, --device npu, --pm) it is refused by name, never ignored;
+#   - every reply carries X-1bit-Served-Through and /metrics labels it; --through + --native-only and options the
+#     plain llama-server cannot honour are refused by name; on --device hrx no keepalive and no HRX ctx cap.
 #
 # usage: tests/serve_through.sh path/to/1bit
 set -uo pipefail
@@ -44,6 +46,11 @@ def gguf(path, arch):
     open(path, "wb").write(b"GGUF" + struct.pack("<IQQ", 3, 0, 1) + kv)
 gguf(sys.argv[1] + "/alien.gguf", "notanarch3849")
 gguf(sys.argv[1] + "/llama.gguf", "llama")
+# an unaccepted architecture whose own context is far beyond the box: the HRX ctx rule would cap it with -c
+def s(x): b = x.encode(); return struct.pack("<Q", len(b)) + b
+kv = s("general.architecture") + struct.pack("<I", 8) + s("notanarch3849") + s("notanarch3849.context_length") + \
+     struct.pack("<I", 4) + struct.pack("<I", 4194304)
+open(sys.argv[1] + "/alien-long.gguf", "wb").write(b"GGUF" + struct.pack("<IQQ", 3, 0, 2) + kv)
 PY
 # a lemond cache with its llamacpp vulkan backend installed: <cache>/bin/llamacpp/vulkan/{llama-server,version.txt}
 lc="$scratch/lemonade-cache"; mkdir -p "$lc/bin/llamacpp/vulkan"
@@ -74,6 +81,13 @@ if start "$scratch/s1.log" -m "$scratch/alien.gguf" --lemonade-cache "$lc"; then
     r=$(curl -s -m 20 "localhost:$port/v1/chat/completions" -H 'Content-Type: application/json' \
         -d '{"messages":[{"role":"user","content":"hi"}],"max_tokens":4}')
     check "a chat request is answered by Lemonade's backend" '[[ "$r" == *Paris* ]]'
+    hd=$(curl -s -m 20 -D - -o /dev/null "localhost:$port/v1/chat/completions" -H 'Content-Type: application/json' \
+        -d '{"messages":[{"role":"user","content":"hi"}],"max_tokens":4}' | tr -d '\r')
+    check "every reply names its backend: X-1bit-Served-Through: llamacpp/vulkan/b0000-fake" \
+        'grep -qi "^X-1bit-Served-Through: llamacpp/vulkan/b0000-fake$" <<<"$hd"'
+    m=$(curl -s -m 5 "localhost:$port/metrics")
+    check "/metrics labels the serve as served through (onebit_up + onebit_served_through_info)" \
+        'grep -q "^onebit_up{.*served_through=\"llamacpp/vulkan/b0000-fake\"} 1" <<<"$m" && grep -q "^onebit_served_through_info{recipe=\"llamacpp\",backend=\"vulkan\",version=\"b0000-fake\"} 1" <<<"$m"'
     stop
 else
     check "serve started for the unaccepted architecture" false
@@ -134,6 +148,40 @@ for case in "dir|-m $scratch/npu-model" "npu|-m $scratch/llama.gguf --device npu
     check "--through llamacpp is refused, not ignored ($name)" \
         '[ $rc -ne 0 ] && [ $rc -ne 124 ] && grep -q "Refused rather than ignored\|cannot serve .* only a GGUF" "$scratch/s8-$name.log" && ! grep -q "ready on" "$scratch/s8-$name.log"'
 done
+
+# 9. the review of #4695 at d4c9a236: what serve-through cannot honour is refused by name, never dropped
+"${iso[@]}" timeout 30 "$bin" serve --device cpu --port 0 -m "$scratch/llama.gguf" --lemonade-cache "$lc" \
+    --through llamacpp --native-only >"$scratch/s9a.log" 2>&1; rc=$?
+check "--through llamacpp with --native-only is refused (they contradict), not served through" \
+    '[ $rc -ne 0 ] && [ $rc -ne 124 ] && grep -q "contradict" "$scratch/s9a.log" && ! grep -q "served through Lemonade" "$scratch/s9a.log"'
+"${iso[@]}" timeout 30 "$bin" serve --device cpu --port 0 -m "$scratch/alien.gguf" --lemonade-cache "$lc" \
+    --dflash "$scratch/llama.gguf" >"$scratch/s9b.log" 2>&1; rc=$?
+check "an option Lemonade's llama-server cannot honour (--dflash) is refused by name" \
+    '[ $rc -ne 0 ] && [ $rc -ne 124 ] && grep -q "cannot honour --dflash. Refused rather than ignored" "$scratch/s9b.log"'
+"${iso[@]}" "$bin" serve --device cpu -m "$scratch/alien.gguf" --lemonade-cache "$lc" --print-backend \
+    --alias pinned-name --parallel 2 >"$scratch/s9c.out" 2>"$scratch/s9c.err"; rc=$?
+j=$(grep '^{' "$scratch/s9c.out" | tail -1)
+check "options plain llama-server takes reach Lemonade's argv (--alias, --parallel)" \
+    '[ $rc -eq 0 ] && [ "$(field "$j" "(\" \".join(d[\"argv\"]).count(\"--alias pinned-name\"), \" \".join(d[\"argv\"]).count(\"-np 2\"))")" = "(1, 1)" ]'
+
+# 10. --device hrx (pi-npuload/cl-review on #4695): the through child is Lemonade's Vulkan server, not an HRX process --
+#     no hrx-keepalive on HRX0 for it, and the HRX context rule does not cap its -c
+ka="$scratch/keepalive"; printf '#!/bin/sh\ntouch "%s.ran"; sleep 60\n' "$ka" >"$ka"; chmod +x "$ka"
+if start10() { local log=$1; shift
+        "${iso[@]}" ONEBIT_HRX_KEEPALIVE_BIN="$ka" "$bin" serve --device hrx --port 0 "$@" >"$log" 2>&1 &
+        pid=$!; port=$(serve_port_wait "$log" "$pid") || return 1
+        for _ in $(seq 1 100); do curl -sf "localhost:$port/health" >/dev/null 2>&1 && break; sleep 0.2; done; }
+   start10 "$scratch/s10.log" -m "$scratch/alien-long.gguf" --lemonade-cache "$lc"; then
+    sleep 1
+    check "--device hrx: a through serve starts no hrx-keepalive" \
+        '[ ! -e "$ka.ran" ] && ! grep -q "hrx-keepalive" "$scratch/s10.log"'
+    child=$(pgrep -P "$pid" -f "llamacpp/vulkan/llama-server" | head -1)
+    check "--device hrx: the HRX ctx rule leaves the through child's argv alone (no -c added)" \
+        '[ -n "$child" ] && ! tr "\0" " " </proc/$child/cmdline | grep -q " -c " && ! grep -q "memory: .*context" "$scratch/s10.log"'
+    stop
+else
+    check "serve started with --device hrx for the through model" false
+fi
 
 if [ $fail -ne 0 ]; then for f in "$scratch"/s*.log "$scratch"/s4.err; do echo "--- $f"; tail -15 "$f"; done; echo FAIL; exit 1; fi
 echo PASS

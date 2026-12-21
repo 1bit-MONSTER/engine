@@ -216,6 +216,13 @@ class ServeMetrics {
 public:
     explicit ServeMetrics(std::string device) : device_(std::move(device)) {}
 
+    // engine#3849: a model served through Lemonade's backend says so on /metrics, so a scrape (and every series
+    // joined on onebit_up) can tell a fallback serve from a native one
+    void set_served_through(const std::string& recipe, const std::string& backend, const std::string& version) {
+        std::lock_guard<std::mutex> l(mu_);
+        through_recipe_ = recipe; through_backend_ = backend; through_version_ = version;
+    }
+
     void backend_line(const std::string& line) {
         std::lock_guard<std::mutex> l(mu_);
         log_.feed(line);
@@ -244,7 +251,16 @@ public:
         };
         std::lock_guard<std::mutex> l(mu_);
         head("onebit_up", "gauge", "1 while this 1bit serve runs; device names the route");
-        line("onebit_up{device=\"" + esc(device_) + "\"} 1");
+        if (through_recipe_.empty()) {
+            line("onebit_up{device=\"" + esc(device_) + "\"} 1");
+        } else {
+            const std::string st = through_recipe_ + "/" + through_backend_ + "/" + through_version_;
+            line("onebit_up{device=\"" + esc(device_) + "\",served_through=\"" + esc(st) + "\"} 1");
+            head("onebit_served_through_info", "gauge",
+                 "1 while this serve's model is served through Lemonade's own backend (not native; engine#3849)");
+            line("onebit_served_through_info{recipe=\"" + esc(through_recipe_) + "\",backend=\"" + esc(through_backend_) +
+                 "\",version=\"" + esc(through_version_) + "\"} 1");
+        }
         head("onebit_serve_starts_total", "counter", "times 1bit serve loaded this model (kept across restarts)");
         line("onebit_serve_starts_total " + std::to_string(life.starts));
         head("onebit_watchdog_kills_total", "counter", "backends serve's progress watchdog killed (kept across restarts)");
@@ -291,6 +307,7 @@ private:
     }
 
     std::string device_;
+    std::string through_recipe_, through_backend_, through_version_;
     mutable std::mutex mu_;
     BackendLogFacts log_;
 };

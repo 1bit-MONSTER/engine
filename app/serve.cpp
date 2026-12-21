@@ -1738,6 +1738,9 @@ bool through_wanted(const Options& o, const std::string& device) {
     return !o.native_only && hrx_missing_arch(gguf_architecture(o.model));
 }
 
+std::vector<std::string> lora_argv(const Options& o);
+void check_lora_adapters(const Options& o);
+
 Launch through_launch(const Options& o, const std::string& device, int child_port) {
     const std::string arch = gguf_architecture(o.model);
     const bool asked = !o.through.empty();
@@ -1766,13 +1769,47 @@ Launch through_launch(const Options& o, const std::string& device, int child_por
             throw std::runtime_error(std::string(e.what()) + "\n    " + why + "; --native-only refuses without looking.");
         }
     }
+    // cl-strixguide review of #4695 (1): an option Lemonade's plain llama-server cannot honour is refused by name, never
+    // dropped -- the "accepted and silently ignored" failure inproc_route_possible was written to stop. What it does take
+    // is passed the way launch_for passes it to our own child.
+    std::vector<std::string> cannot;
+    if (!o.mtp.empty() || o.mtp_max > 0 || !o.mtp_p_min.empty()) cannot.push_back("--mtp");
+    if (!o.dflash.empty()) cannot.push_back("--dflash");
+    if (!o.ple.empty() || !o.ple_sidecar.empty()) cannot.push_back("--ple/--ple-sidecar");
+    if (o.moe_slots != 0 || o.moe_prefetch != 0 || !o.moe_predict.empty() || !o.moe_subst.empty())
+        cannot.push_back("--moe-slots/--moe-prefetch/--moe-predict/--moe-subst");
+    if (o.prefix_slots >= 0 || o.prefix_cache_mb >= 0 || o.prefix_min_gain >= 0 || o.prefix_pin)
+        cannot.push_back("--prefix-*");
+    if (!o.llama_server.empty()) cannot.push_back("--llama-server (the fallback runs Lemonade's own binary)");
+    if (!o.hrx_libhsa.empty()) cannot.push_back("--hrx-libhsa");
+    if (o.precise) cannot.push_back("--precise");
+    if (!cannot.empty()) {
+        std::string names;
+        for (const auto& c : cannot) names += (names.empty() ? "" : ", ") + c;
+        throw std::runtime_error(o.model + ": served through Lemonade llamacpp (" + reason + "), which cannot honour " +
+                                 names + ". Refused rather than ignored: drop " + (cannot.size() > 1 ? "them" : "it") +
+                                 " (engine#3849, docs/serve.md \"Served through Lemonade\").");
+    }
     Launch l;
+    // device stays the route's own string (serve_child keys its routes off it); `through` marks it as not HRX's, and
+    // every HRX-only step (keepalive, HRX ctx rule, HRX pricing, warm-up, strict check) skips a through launch.
     l.device = device;
     l.port = child_port;
     l.argv = {bin, "-m", o.model, "--host", "127.0.0.1", "--port", std::to_string(child_port), "--jinja", "--metrics"};
     if (device == "cpu") l.argv.insert(l.argv.end(), {"-ngl", "0"});
     else l.argv.insert(l.argv.end(), {"-ngl", "99"});
     if (o.ctx_size > 0) l.argv.insert(l.argv.end(), {"-c", std::to_string(o.ctx_size)});
+    if (!o.alias.empty()) l.argv.insert(l.argv.end(), {"--alias", o.alias});
+    if (o.parallel > 0) l.argv.insert(l.argv.end(), {"-np", std::to_string(o.parallel)});
+    if (!o.flash_attn.empty()) l.argv.insert(l.argv.end(), {"-fa", o.flash_attn});
+    if (!o.ctk.empty()) l.argv.insert(l.argv.end(), {"-ctk", o.ctk});
+    if (!o.ctv.empty()) l.argv.insert(l.argv.end(), {"-ctv", o.ctv});
+    if (!o.mmproj.empty()) l.argv.insert(l.argv.end(), {"--mmproj", o.mmproj});
+    if (!o.loras.empty()) {
+        check_lora_adapters(o);   // the same by-name refusal of a wrong adapter the native child gets
+        const std::vector<std::string> la = lora_argv(o);
+        l.argv.insert(l.argv.end(), la.begin(), la.end());
+    }
     l.ready_path = "/health";
     l.through = json{{"recipe", "llamacpp"}, {"backend", "vulkan"}, {"version", version}, {"binary", bin},
                      {"native", false}, {"reason", reason}}.dump();
@@ -4149,6 +4186,11 @@ int serve_models(const Options& o) {
 // `package_ok`: before run_serve resolves a genai package to its GGUF, a package directory is still a GGUF to come.
 void refuse_unserved_through(const Options& o, bool package_ok) {
     if (o.through.empty()) return;
+    // cl-review of #4695 at d4c9a236: the two ask opposite things; through_wanted read --through first and dropped
+    // --native-only without a word
+    if (o.native_only)
+        throw std::runtime_error("--through llamacpp and --native-only contradict each other: --native-only refuses "
+                                 "what is not native, --through asks for the fallback. Pass one (engine#3849).");
     std::string why;
     const bool gguf = fs::path(o.model).extension() == ".gguf";
     if (o.device != "auto" && o.device != "hrx" && o.device != "cpu") why = "--device " + o.device + " is not a GGUF route";
@@ -4501,7 +4543,9 @@ int serve_child(const Options& given) {
         const sysinfo::Memory box_memory = sysinfo::memory();
         // engine#2986: no --ctx-size on HRX and the model's own context is beyond this machine -> the largest
         // context that fits with room (app/mem_admit.h, default_ctx), said in one line
-        if (!backends.empty() && backends[0].device.rfind("hrx", 0) == 0)
+        // pi-npuload/cl-review on #4695: the HRX context rule prices an HRX llama-server; a through launch is Lemonade's
+        // Vulkan binary, so it keeps the -c the user gave (or llama-server's own default)
+        if (!backends.empty() && backends[0].device.rfind("hrx", 0) == 0 && backends[0].through.empty())
             hrx_apply_default_ctx(backends[0], o, box_memory, /*report=*/true);
         admit::Need need;
         std::vector<const Launch*> launches;
@@ -4524,6 +4568,10 @@ int serve_child(const Options& given) {
                 if (ctx > 0) { as_child.push_back("-c"); as_child.push_back(std::to_string(ctx)); }
                 if (l->device.rfind("hrx", 0) == 0) as_child.insert(as_child.end(), {"--device", "HRX0"});
                 admit::add_llama_server(need, as_child);
+            } else if (!l->through.empty()) {
+                // engine#3849: a through child is priced as the plain llama-server it is -- its own argv, no
+                // `--device HRX0`, so the estimate is not judged as an HRX load (review of #4695)
+                admit::add_llama_server(need, l->argv);
             } else if (l->device.rfind("hrx", 0) == 0 || l->device.rfind("cpu", 0) == 0) {
                 admit::add_llama_server(need, l->argv);
             }
@@ -4660,6 +4708,19 @@ int serve_child(const Options& given) {
     };
     srv.Get("/health", health);
     srv.Get("/v1/health", health);
+    // cl-strixguide review of #4695 (2): a client behind Lemonade never sees the load line or /health, so every reply
+    // of a served-through serve names its backend (next to X-1bit-Route*), streamed replies included: httplib runs the
+    // post-routing handler before it writes the headers.
+    for (const auto& b : backends)
+        if (!b.through.empty()) {
+            const json t = json::parse(b.through);
+            const std::string hdr = t.value("recipe", "") + "/" + t.value("backend", "") + "/" + t.value("version", "");
+            srv.set_post_routing_handler([hdr](const httplib::Request&, httplib::Response& r) {
+                r.set_header("X-1bit-Served-Through", hdr);
+            });
+            metrics.set_served_through(t.value("recipe", ""), t.value("backend", ""), t.value("version", ""));
+            break;
+        }
     srv.Get("/v1/models", [&](const httplib::Request&, httplib::Response& res) {
         json data = json::array({{{"id", id}, {"object", "model"}, {"owned_by", "1bit"}, {"device", device}}});
         // engine#3840: a community card the user opted into says so where clients list models
@@ -5321,7 +5382,8 @@ int serve_child(const Options& given) {
     // engine#4452: one idle second process on HRX0 for as long as this serve runs (start_hrx_keepalive)
     std::unique_ptr<Child> hrx_keepalive;
     for (const auto& b : backends)
-        if (b.device == "hrx" || b.device == "hybrid") { hrx_keepalive = start_hrx_keepalive(o, b); break; }
+        // a through child is Lemonade's Vulkan llama-server, not an HRX process: no hrx-keepalive on HRX0 for it
+        if ((b.device == "hrx" || b.device == "hybrid") && b.through.empty()) { hrx_keepalive = start_hrx_keepalive(o, b); break; }
 #endif
     if (!laya) {
         for (size_t k = 0; k < backends.size(); ++k) {

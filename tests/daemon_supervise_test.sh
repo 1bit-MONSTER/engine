@@ -47,6 +47,16 @@ wait_for() {  # CMD...: poll up to 60 s (600 x 0.1) - a wait on a state/log line
     done
     return 1
 }
+wait_for_slow() {  # CMD...: the same poll with a 120 s deadline, for a daemon the init script starts under
+                   # `nice -n 10` on a loaded runner (ctest -j 4 on 4 vCPUs); a state poll, never a fixed sleep
+    _n=0
+    while [ "$_n" -lt 1200 ]; do
+        "$@" && return 0
+        sleep 0.1 2> /dev/null || sleep 1
+        _n=$((_n + 1))
+    done
+    return 1
+}
 # /proc/<pid>/stat is "pid (comm) state ..."; comm may hold spaces or ')' - the state is the field after the last ") ".
 # A zombie (unreaped dead process) is NOT alive: busybox init reaps on the image, a CI container's PID 1 may not.
 pid_state() { [ -r "/proc/$1/stat" ] || return 0; sed 's/.*) //' "/proc/$1/stat" 2> /dev/null | cut -d ' ' -f 1; }
@@ -61,6 +71,20 @@ dead() {
     _s=$(pid_state "$_p"); [ -z "$_s" ] || [ "$_s" = Z ]
 }
 count() { grep -c . "$1" 2> /dev/null || true; }
+proxy_procs() {  # live fake-proxy processes by their exact argv (interpreter + script path), never a pattern
+    # match: `pgrep -f <path>` can match a shell whose command line merely mentions the path (a harness, a
+    # retry wrapper), and then the check reads its own launcher as a leaked proxy.
+    _n=0
+    for _p in /proc/[0-9]*; do
+        _id=${_p#/proc/}
+        [ "$_id" = "$$" ] && continue
+        _cl=$(tr '\0' '\n' < "$_p/cmdline" 2> /dev/null) || continue
+        _a1=$(printf '%s\n' "$_cl" | sed -n 1p)
+        _a2=$(printf '%s\n' "$_cl" | sed -n 2p)
+        case $_a1 in *python3*) [ "$_a2" = "$TW/fake-proxy" ] && _n=$((_n + 1)) ;; esac
+    done
+    echo "$_n"
+}
 
 # helper: one script that behaves by MODE (run = stay until TERM, exit = exit at once with RC)
 feed_fake_daemon() {  # <path>
@@ -266,17 +290,33 @@ check $? "10lemonade stop: nothing restarts after the stop"
 [ "$(sh "$TL/10lemonade" status 2> /dev/null)" = stopped ]
 check $? "10lemonade status after stop: stopped"
 # crash loop through the init script: lemond exits instantly, the supervisor gives up after the limit and says so.
-# Deterministic under a loaded CI runner: wait on the supervisor's own give-up line and its exit (poll, 60 s
-# deadline), and count the restarts from the log and the daemon's start file - never from wall time.
+# Deterministic under a loaded CI runner: each state is waited on separately by a poll with a generous deadline
+# (120 s; the companions watcher is started under nice -n 10 and can be scheduled late on a busy runner), and the
+# restarts are counted from the log and the daemon's start file - never from wall time.
 : > "$TL/lemond.starts"; : > "$TL/lemond.log"
+c_before=$(count "$TL/comp.starts")
 MODE=exit RC=1 ONEBIT_SUPERVISE_MAX=2 ONEBIT_SUPERVISE_WINDOW=60 ONEBIT_SUPERVISE_DELAY=0 \
     STARTS=$TL/lemond.starts COMP_STARTS=$TL/comp.starts HF_HOME=$TL/hf ONEBIT_SUPERVISE=$SUP \
     sh "$TL/10lemonade" start > /dev/null 2>&1
-wait_for alive "$TL/comp.pid"; r_comp=$?
-wait_for sh -c "grep -q 'crash loop: 2 restart(s) within 60s' '$TL/lemond.log' 2>/dev/null"; r_gave=$?
-wait_for dead "$TL/lemond.sup"; r_dead=$?
-[ "$r_comp" = 0 ] && [ "$r_gave" = 0 ] && [ "$r_dead" = 0 ]
-check $? "10lemonade crash loop: the supervisor logs the crash loop and exits after the limit (companions alive, give-up line in the log, supervisor gone)"
+crash_diag() {  # why a crash-loop state did not arrive; printed only when a check below fails
+    echo "     diag: comp.pid=[$(cat "$TL/comp.pid" 2> /dev/null)] comp.sup=[$(cat "$TL/comp.sup" 2> /dev/null)] comp.starts=$(count "$TL/comp.starts")"
+    echo "     diag: lemond.sup=[$(cat "$TL/lemond.sup" 2> /dev/null)] lemond.pid=[$(cat "$TL/lemond.pid" 2> /dev/null)] lemond.starts=$(count "$TL/lemond.starts")"
+    echo "     diag: lemond.log tail: $(tail -n 3 "$TL/lemond.log" 2> /dev/null | tr '\n' '|')"
+    echo "     diag: comp.log tail: $(tail -n 3 "$TL/comp.log" 2> /dev/null | tr '\n' '|')"
+    echo "     diag: ps: $(ps -eo pid,stat,ni,args 2> /dev/null | grep -E "$TL|1bit-supervise" | grep -v grep | tr '\n' '|' | cut -c1-400)"
+}
+# 1. the companions watcher came up in this run (its start line is the state; the pidfile is alive once it wrote it)
+wait_for_slow alive "$TL/comp.pid" && [ "$(count "$TL/comp.starts")" -ge $((c_before + 1)) ]; r_comp=$?
+# 2. the lemond supervisor logged the give-up
+wait_for_slow sh -c "grep -q 'crash loop: 2 restart(s) within 60s' '$TL/lemond.log' 2>/dev/null"; r_gave=$?
+# 3. ...and exited (pidfile removed or pid gone/zombie)
+wait_for_slow dead "$TL/lemond.sup"; r_dead=$?
+check $r_comp "10lemonade crash loop: the companions watcher is alive again after the crash-loop start"
+[ "$r_comp" = 0 ] || crash_diag
+check $r_gave "10lemonade crash loop: the supervisor logs the give-up (crash loop: 2 restart(s) within 60s)"
+[ "$r_gave" = 0 ] || crash_diag
+check $r_dead "10lemonade crash loop: the supervisor has exited (pidfile gone)"
+[ "$r_dead" = 0 ] || crash_diag
 [ "$(grep -c 'child exited rc=1 after [0-9]*s; restart [0-9]*/2 in 60s' "$TL/lemond.log")" = 2 ] &&
     [ "$(grep -c 'crash loop: 2 restart(s) within 60s' "$TL/lemond.log")" = 1 ] &&
     [ "$(count "$TL/lemond.starts")" = 3 ]
@@ -357,8 +397,8 @@ WEB_STARTS=$TW/web.starts ONEBIT_SUPERVISE=$SUP ONEBIT_WEBAPP_PORT=18099 \
     sh "$TW/24onboard-webapp" stop > /dev/null 2>&1; rc=$?
 dead "$TW/web.sup" && dead "$TW/web.pid" && [ ! -e "$TW/web.sup" ] && [ ! -e "$TW/web.pid" ]
 check $? "24onboard-webapp stop: supervisor and proxy gone, pidfiles removed (rc $rc)"
-sleep 1; [ "$(count "$TW/web.starts")" = $((n_before + 1)) ] && ! pgrep -f "$TW/fake-proxy" > /dev/null 2>&1
-check $? "24onboard-webapp stop: no proxy process left and nothing restarted"
+sleep 1; [ "$(count "$TW/web.starts")" = $((n_before + 1)) ] && [ "$(proxy_procs)" = 0 ]
+check $? "24onboard-webapp stop: no proxy process left and nothing restarted ($(proxy_procs) proxy process(es))"
 
 [ "$bad" = 0 ] && { echo "daemon_supervise_test: ok"; exit 0; }
 echo "daemon_supervise_test: $bad FAILED"; exit 1

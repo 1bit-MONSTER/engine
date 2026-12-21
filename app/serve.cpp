@@ -932,10 +932,11 @@ public:
           ready_path_(std::move(ready_path)) {
         if (embed) {
 #if defined(ONEBIT_LLAMA_EMBED)
-            embed_ = true;
             std::string err;
-            if (!onebit_llama_embed_start(argv, env_extra, env_override, err))
+            embed_handle_ = onebit_llama_embed_start(argv, env_extra, env_override, err);
+            if (embed_handle_ == 0)
                 throw std::runtime_error("cannot start embedded llama-server: " + err);
+            embed_ = true;
             return;
 #else
             throw std::runtime_error("embedded llama-server is not built in this binary");
@@ -1024,7 +1025,7 @@ public:
     // A child that already exited (reaped by alive()) needs nothing: no signal, no wait.
     void stop() {
 #if defined(ONEBIT_LLAMA_EMBED)
-        if (embed_) { onebit_llama_embed_stop(); return; }
+        if (embed_) { onebit_llama_embed_stop(embed_handle_); return; }
 #endif
         if (pid_ <= 0 || reap(WNOHANG)) return;
         ::kill(pid_, SIGTERM);
@@ -1042,7 +1043,7 @@ public:
 
     bool alive() const {
 #if defined(ONEBIT_LLAMA_EMBED)
-        if (embed_) return onebit_llama_embed_running();
+        if (embed_) return onebit_llama_embed_running(embed_handle_);
 #endif
         return pid_ > 0 && !reap(WNOHANG);
     }
@@ -1050,7 +1051,7 @@ public:
     // how the child ended ("exit 3", "signal 6"), "" while it runs or before it was reaped
     std::string exit_text() const {
 #if defined(ONEBIT_LLAMA_EMBED)
-        if (embed_) return onebit_llama_embed_running() ? std::string() : "embedded llama-server thread ended";
+        if (embed_) return onebit_llama_embed_running(embed_handle_) ? std::string() : "embedded llama-server thread ended";
 #endif
         if (!exited_) return "";
         if (WIFEXITED(status_)) return "exit " + std::to_string(WEXITSTATUS(status_));
@@ -1062,7 +1063,7 @@ public:
     // up to `wait` for it to go. False when it is still there (stuck in the kernel).
     bool kill_now(std::chrono::seconds wait) {
 #if defined(ONEBIT_LLAMA_EMBED)
-        if (embed_) { (void) wait; onebit_llama_embed_stop(); return true; }
+        if (embed_) { (void) wait; onebit_llama_embed_stop(embed_handle_); return true; }
 #endif
         if (reap(WNOHANG)) return true;
         ::kill(pid_, SIGKILL);
@@ -1090,7 +1091,7 @@ public:
     // decodes the code: status_ holds the raw wait status (exit(3) would otherwise print as 768).
     int exit_status() const {
 #if defined(ONEBIT_LLAMA_EMBED)
-        if (embed_) return onebit_llama_embed_exit_status();
+        if (embed_) return onebit_llama_embed_exit_status(embed_handle_);
 #endif
         if (!exited_ && pid_ > 0) reap(WNOHANG);
         if (!exited_) return -1;
@@ -1227,6 +1228,7 @@ private:
         return true;
     }
     bool embed_ = false;          // engine#3848 PR 0: the instance is a thread in this process, not a child pid
+    llama_embed_handle embed_handle_ = 0;  // engine#3848 multi-instance: this instance's embedded handle
     mutable pid_t pid_ = -1;      // the running child; -1 once reaped (or never started)
     mutable bool exited_ = false; // reaped with a status (status_)
     mutable int status_ = 0;
@@ -2140,7 +2142,11 @@ static bool inproc_route_possible(const Options& o, const std::string& device, s
         }
     }
     if (o.moe_slots != 0 || o.moe_prefetch != 0 || !o.moe_predict.empty()) { why_not = "MoE streaming is the child's"; return false; }
+    // engine#3848 multi-instance RAG: --embed/--rerank run beside the chat server in this process on
+    // ONEBIT_LLAMA_EMBED builds (up to 3 instances); the older inproc_cfg route has no RAG role and keeps the child.
+#if !defined(ONEBIT_LLAMA_EMBED)
     if (!o.embed.empty() || !o.rerank.empty()) { why_not = "RAG (--embed/--rerank) is the child's"; return false; }
+#endif
     // engine#3848 parallel row: on ONEBIT_LLAMA_EMBED the fork server allocates the N slots itself (-np N,
     // one process); the older inproc_cfg route (no ONEBIT_LLAMA_EMBED) carries one slot and keeps the refusal.
 #if !defined(ONEBIT_LLAMA_EMBED)
@@ -2185,9 +2191,9 @@ static bool inproc_route_possible(const Options& o, const std::string& device, s
 #endif
     // engine#3848 RAG single-role row: --embedding/--reranking serve the model itself in that role and run in
     // the embedded server (the role flag is appended to the same argv the child gets once launch_for returns).
-    // RAG beside a chat model (--embed/--rerank, up to 3 servers per process) stays the child's until the
-    // multi-instance PR, and the --systemone decision role keeps the child path; the older inproc_cfg route
-    // (no ONEBIT_LLAMA_EMBED) has no role support, so it keeps the refusal too.
+    // RAG beside a chat model (--embed/--rerank) uses the multi-instance embedded route (inproc_route_possible
+    // above), and the --systemone decision role keeps the child path; the older inproc_cfg route (no
+    // ONEBIT_LLAMA_EMBED) has no role support, so it keeps the refusal too.
 #if !defined(ONEBIT_LLAMA_EMBED)
     if (!o.role.empty()) { why_not = "a RAG role (--" + o.role + ") is the child's (this in-process route carries no role support)"; return false; }
 #else
@@ -3338,17 +3344,23 @@ void forward_loom(int port, std::shared_ptr<InFlight> held, const std::string& o
 // matmul kernels take in one pass); more than one per batch works on the matcher side up to
 // `kMaximumSequences = 8` and was measured through `1bit serve` on 2026-11-21 (engine#3125), so a
 // multi-sequence batch is a server setting now rather than a capability limit.
-std::string rag_device() {
+std::string rag_device(const Options& o) {
 #if defined(ONEBIT_HRX_SERVER)
+    // engine#3848 multi-instance RAG: the embedding/rerank server follows the chat device so all
+    // embedded instances share one process environment. An explicit --device cpu (or auto's CPU
+    // guard fallback) keeps RAG on CPU too; GGML_HRX_DISABLE=1 cannot belong to only one instance.
+    if (o.device == "cpu") return "cpu";
+    if (o.device == "auto" && auto_gguf_device(o) == "cpu") return "cpu";
     return "hrx";
 #else
+    (void)o;
     return "cpu";
 #endif
 }
 
 Launch rag_launch(const Options& o, const std::string& model, const char* role, int port) {
     Launch l;
-    const std::string device = rag_device();
+    const std::string device = rag_device(o);
     l.device = device + " " + role;
     l.port = port;
     const std::string server = o.llama_server.empty() ? default_llama_server() : o.llama_server;
@@ -3369,6 +3381,15 @@ Launch rag_launch(const Options& o, const std::string& model, const char* role, 
         l.argv = {server, "-m", model, "--host", "127.0.0.1", "--port", std::to_string(port),
                   "-ngl", "0", "-c", "8192", "-b", "8192", "-ub", "8192", "-np", "4",
                   std::string("--") + role};
+#if defined(ONEBIT_LLAMA_EMBED)
+    // engine#3848 multi-instance RAG: this RAG server runs in the same process as the chat server and
+    // the other RAG role (up to 3 instances). --llama-child/--llama-server/--print-backend stay the
+    // child's, as for the chat server.
+    const bool asked_for_child = o.llama_child || o.print_backend || o.print_backend_env || !o.llama_server.empty();
+    if (!asked_for_child) l.embed = true;
+#else
+    (void)o;
+#endif
     return l;
 }
 
@@ -4423,7 +4444,7 @@ int serve_child(const Options& given) {
                          card_id.c_str());
             backends.push_back(std::move(l));
         } else {
-            const std::string dev = o.device == "auto" ? rag_device() : o.device;
+            const std::string dev = o.device == "auto" ? rag_device(o) : o.device;
             if (dev != "hrx" && dev != "cpu")
                 throw std::runtime_error("--" + o.role + " runs on llama-server devices (hrx, cpu), not " + dev);
             if (!o.mtp.empty() || !o.dflash.empty())
@@ -4756,9 +4777,9 @@ int serve_child(const Options& given) {
         // engine#3840: a community card the user opted into says so where clients list models
         if (!backends.empty() && !backends[0].loom_label.empty()) data[0]["loom"] = json::parse(backends[0].loom_label);
         if (!o.embed.empty()) data.push_back({{"id", stem(o.embed)}, {"object", "model"}, {"owned_by", "1bit"},
-                                              {"device", rag.empty() ? rag_device() : rag[0].device.substr(0, rag[0].device.find(' '))},
+                                              {"device", rag.empty() ? rag_device(o) : rag[0].device.substr(0, rag[0].device.find(' '))},
                                               {"role", "embedding"}});
-        if (!o.rerank.empty()) data.push_back({{"id", stem(o.rerank)}, {"object", "model"}, {"owned_by", "1bit"}, {"device", rag_device()}, {"role", "rerank"}});
+        if (!o.rerank.empty()) data.push_back({{"id", stem(o.rerank)}, {"object", "model"}, {"owned_by", "1bit"}, {"device", rag_device(o)}, {"role", "rerank"}});
         res.set_content(json{{"object", "list"}, {"data", data}}.dump(), "application/json");
     });
     // laya: the backends by index, started on first use (under start_mu; a start waits for
@@ -5507,15 +5528,26 @@ int serve_child(const Options& given) {
                 continue;
             }
             children.push_back(start_child(b, line_for(k)));
+            // engine#3848 multi-instance RAG: load embedded servers one at a time. The fork's fit step
+            // replaces the process-global log callback while it measures memory (common_fit_log_scope),
+            // so two embedded servers loading concurrently race on that callback (llama.cpp #760 makes
+            // the scope thread-local; until the engine pin carries it, wait for this server's /health
+            // before starting the next one). The wait loop below still owns readiness failures/messages.
+            if (b.embed && !children.back()->wait_ready(std::chrono::seconds(600), g_stop)) {
+                if (g_stop) return 0;
+            }
         }
     }
     for (const auto& b : rag) {
         if (b.port == 0) continue;   // in-process: the encoder is this process (app/embed_serve.h)
         const std::string rag_label = b.device == "cpu"
             ? onebit::hrx_arch_guard_load_label(gguf_architecture(b.argv[2])) : std::string();
-        std::fprintf(stderr, "1bit serve: %s on %s (%s)%s\n", b.argv[2].c_str(), b.device.c_str(), b.argv[0].c_str(),
-                     rag_label.c_str());
-        children.push_back(std::make_unique<Child>(b.argv, b.env, b.port));
+        std::fprintf(stderr, "1bit serve: %s on %s (%s%s)%s\n", b.argv[2].c_str(), b.device.c_str(), b.argv[0].c_str(),
+                     b.embed ? ", embedded in this process" : "", rag_label.c_str());
+        children.push_back(std::make_unique<Child>(b.argv, b.env, b.port, "/health", nullptr, b.env_override, b.embed));
+        if (b.embed && !children.back()->wait_ready(std::chrono::seconds(600), g_stop)) {
+            if (g_stop) return 0;
+        }
     }
     // Launch::device is "hrx", or "hrx reranking" for a role or RAG server: the device is the first word
     // engine#3849: a served-through child is Lemonade's Vulkan llama-server, not HRX: no HRX warm-up, no HRX placement

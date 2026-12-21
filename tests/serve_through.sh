@@ -20,7 +20,8 @@
 #   - an unaccepted architecture is served through, labelled on the load line and in /health, and answers;
 #   - --native-only keeps the refusal; no installed Lemonade backend is a refusal that names what was tried;
 #   - --print-backend (Lemonade's one hop) carries the label and Lemonade's binary;
-#   - a native GGUF is unchanged (no label); --through llamacpp asks for it on a native one; another recipe is refused.
+#   - a native GGUF is unchanged (no label); --through llamacpp asks for it on a native one; another recipe is refused;
+#   - where --through cannot apply (a model directory, --device npu, --pm) it is refused by name, never ignored.
 #
 # usage: tests/serve_through.sh path/to/1bit
 set -uo pipefail
@@ -121,6 +122,18 @@ fi
 # 7. a recipe the fallback does not cover yet is refused at the command line
 "${iso[@]}" timeout 30 "$bin" serve --device cpu --port 0 -m "$scratch/llama.gguf" --through ds4 >"$scratch/s7.log" 2>&1; rc=$?
 check "--through ds4 is refused by name (not covered yet)" '[ $rc -ne 0 ] && grep -q "covers the llamacpp recipe" "$scratch/s7.log"'
+
+# 8. never silent (review of #4695): where --through cannot apply it is refused by name, not dropped by a route that
+#    never asks for it -- a model directory, another device, a mode that runs its own servers
+mkdir -p "$scratch/npu-model"
+for case in "dir|-m $scratch/npu-model" "npu|-m $scratch/llama.gguf --device npu" "pm|-m $scratch/llama.gguf --pm"; do
+    name=${case%%|*}; args=${case#*|}
+    # shellcheck disable=SC2086
+    "${iso[@]}" timeout 30 "$bin" serve --port 0 $args --lemonade-cache "$lc" --through llamacpp \
+        >"$scratch/s8-$name.log" 2>&1; rc=$?
+    check "--through llamacpp is refused, not ignored ($name)" \
+        '[ $rc -ne 0 ] && [ $rc -ne 124 ] && grep -q "Refused rather than ignored\|cannot serve .* only a GGUF" "$scratch/s8-$name.log" && ! grep -q "ready on" "$scratch/s8-$name.log"'
+done
 
 if [ $fail -ne 0 ]; then for f in "$scratch"/s*.log "$scratch"/s4.err; do echo "--- $f"; tail -15 "$f"; done; echo FAIL; exit 1; fi
 echo PASS

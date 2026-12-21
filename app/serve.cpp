@@ -1727,8 +1727,13 @@ std::vector<std::string> lemonade_cache_dirs(const Options& o) {
 // Native stays the default: only a GGUF the pinned llama.cpp refuses by architecture goes through, unless the
 // operator asked (--through) or said no (--native-only).
 bool through_wanted(const Options& o, const std::string& device) {
-    if (device != "hrx" && device != "cpu") return false;
-    if (fs::path(o.model).extension() != ".gguf") return false;
+    const bool gguf_route = (device == "hrx" || device == "cpu") && fs::path(o.model).extension() == ".gguf";
+    // never silent: a --through that reached a launch it cannot apply to is refused, not dropped (refuse_unserved_through
+    // stops the known cases earlier; this catches a route that resolves its device later)
+    if (!o.through.empty() && !gguf_route)
+        throw std::runtime_error("--through llamacpp cannot serve " + o.model + " on " + device +
+                                 ": only a GGUF on hrx or cpu goes through (engine#3849)");
+    if (!gguf_route) return false;
     if (!o.through.empty()) return true;
     return !o.native_only && hrx_missing_arch(gguf_architecture(o.model));
 }
@@ -4138,8 +4143,29 @@ int serve_models(const Options& o) {
 }
 #endif
 
+// engine#3849 "never silent" (review of #4695): --through llamacpp is honoured for exactly one case -- one plain GGUF
+// chat model on --device auto, hrx or cpu -- and refused by name everywhere else, instead of the flag being dropped
+// by a route that never asks for it (an NPU directory, a Loom card, --laya, --pm, a RAG role or server, laya-models).
+// `package_ok`: before run_serve resolves a genai package to its GGUF, a package directory is still a GGUF to come.
+void refuse_unserved_through(const Options& o, bool package_ok) {
+    if (o.through.empty()) return;
+    std::string why;
+    const bool gguf = fs::path(o.model).extension() == ".gguf";
+    if (o.device != "auto" && o.device != "hrx" && o.device != "cpu") why = "--device " + o.device + " is not a GGUF route";
+    else if (!o.laya_models.empty()) why = "--laya-models routes among several models";
+    else if (o.laya_auto || !o.laya_model.empty()) why = "--laya routes each request among devices";
+    else if (o.pm) why = "--pm runs its own tool loop";
+    else if (!o.role.empty()) why = "--" + o.role + " serves the model in a RAG role";
+    else if (!o.embed.empty() || !o.rerank.empty()) why = "--embed/--rerank run more servers behind serve";
+    else if (!gguf && !(package_ok && genai::is_package(o.model))) why = o.model + " is not a .gguf file";
+    if (!why.empty())
+        throw std::runtime_error("--through llamacpp serves one plain GGUF chat model on --device auto, hrx or cpu: " +
+                                 why + ". Refused rather than ignored (engine#3849, docs/serve.md \"Served through Lemonade\").");
+}
+
 int serve_child(const Options& given) {
     Options o = given;
+    refuse_unserved_through(o, false);
     if (hadamard_q4_0(o.model))
         throw std::runtime_error(o.model + " is an H32 file (onebit.hadamard_q4_0, a Hadamard-rotated Q4_0): the engine "
                                  "dropped that format; use the model's UD-Q4_K_XL (or another standard) GGUF instead");
@@ -4350,7 +4376,9 @@ int serve_child(const Options& given) {
         }
     } else {
         // the Loom GPU route: this model has an entry in config/loom-routes.json (it passed the gate)
-        auto loom_launch = loom_launch_for(o, o.print_backend ? o.port : free_port());
+        // engine#3849: an explicit --through is the operator's choice, so the Loom route is not tried for it
+        auto loom_launch = o.through.empty() ? loom_launch_for(o, o.print_backend ? o.port : free_port())
+                                             : std::optional<Launch>{};
         // --route-order (owner 12-12, P1): the one binary tries Loom, then HIP through HRX, then Vulkan, then the
         // CPU, and this flag restates the order so a route can be measured against another from the same binary.
         // Facts come from what this box actually has: the Loom match above, the build's HRX server, whether a
@@ -6746,6 +6774,7 @@ int run_serve(int argc, char** argv) {
     if (!o.laya_models.empty()) {
 #if defined(ONEBIT_LAYA) && !defined(_WIN32)
         if (o.laya_model.empty() && !o.laya_auto) throw std::runtime_error("--laya-models needs --laya or --laya-model DIR");
+        refuse_unserved_through(o, false);
         return serve_models(o);
 #else
         throw std::runtime_error("--laya-models is not part of this build (Linux, -DONEBIT_LAYA=ON; docs/laya-models.md)");
@@ -6940,6 +6969,7 @@ int run_serve(int argc, char** argv) {
         if (o.device == "npu") return serve_only("--device npu runs in serve's own process");
     }
 
+    refuse_unserved_through(o, true);   // every route below is decided by the model: a non-GGUF one cannot go through
     if (embed_serve::container(o.model) || (o.role == "embedding" && embed_serve::forward_encoder(o.model))) {
         // `--embedding -m <container> [--device npu|cpu]`: a 1-bit encoder container is served in-process by the
         // engine's own encoder, so it must be dispatched BEFORE the NPU-directory rules below (those are about

@@ -1304,7 +1304,7 @@ backend for that recipe instead of being refused. The full bar applies to native
   - The `--print-backend` JSON carries the same `served_through` object. Lemonade's one hop then starts Lemonade's own binary, without serve's HRX warm-up.
 - **The operator's choice wins**:
   - `--native-only` keeps the refusal and looks for nothing.
-  - `--through llamacpp` serves through Lemonade even where native works, for an A/B.
+  - `--through llamacpp` serves through Lemonade even where native works, for an A/B. It applies to one plain GGUF chat model on `--device auto`, `hrx` or `cpu`. Anywhere else it is refused by name, never ignored: a model directory, another device, `--pm`, `--laya`, `--laya-models`, a RAG role or `--embed/--rerank`. It also skips the Loom route.
   - `--lemonade-cache DIR` names lemond's cache directory.
 - **Where it looks**: `--lemonade-cache`, `$LEMONADE_CACHE_DIR`, `$CACHE_DIRECTORY`, `$XDG_CACHE_HOME/lemonade`, `~/.cache/lemonade`, `/var/cache/lemonade` (lemond's own order). With nothing installed, the refusal names every path it tried and `lemonade backends install llamacpp:vulkan`.
 - **Not through lemond's HTTP API.** Under lemond's `onebit` recipe, asking the same lemond to load a second LLM would evict this serve (one LLM at a time). So serve starts the binary lemond installed and pinned.

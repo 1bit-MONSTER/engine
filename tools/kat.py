@@ -57,6 +57,20 @@ def needle_prompt(words, needle, question, depth=0.5):
     return "".join(parts) + "\n\n" + question
 
 
+def health_served_through(body):
+    """The `served_through` object from a /health body, or None for a native load (engine#3849 / #4695).
+
+    `1bit serve` answers {"status": "ok"} natively and adds `served_through` only when Lemonade's backend answers
+    instead. The hw-gate per-model JSON carries it so a fallback row cannot be read as a native row.
+    """
+    try:
+        d = json.loads(body or b"{}")
+    except (TypeError, ValueError):
+        return None
+    st = d.get("served_through") if isinstance(d, dict) else None
+    return st if isinstance(st, dict) else None
+
+
 def cases(needle_words):
     long_q = "What is the secret code mentioned in the notes above? Answer with the number only."
     needle = "Note from the duty officer: the secret code is 7341."
@@ -166,11 +180,17 @@ def compare(gold, cur):
 
 def run(a, golden=None):
     try:
-        urllib.request.urlopen(a.url.rstrip("/") + "/health", timeout=10).read()
+        with urllib.request.urlopen(a.url.rstrip("/") + "/health", timeout=10) as r:
+            health = r.read()
     except Exception as e:  # noqa: BLE001
         print(f"kat: {a.url} not reachable ({e})")
         sys.exit(2)
-    report = {"url": a.url, "repeat": a.repeat, "cases": [], "pass": True, "time": time.strftime("%FT%T%z")}
+    served_through = health_served_through(health)
+    report = {"url": a.url, "repeat": a.repeat, "cases": [], "pass": True,
+              "served_through": served_through, "time": time.strftime("%FT%T%z")}
+    if served_through is not None:
+        print(f"kat: served through Lemonade {served_through.get('recipe', '?')}/{served_through.get('backend', '?')}/"
+              f"{served_through.get('version', '?')} - not native (recorded in the report)")
     # the named allowance: which cases may have a fresh answer differing from the repeats without failing (the
     # measured HRX bug, engine#4452 / BACKLOG line 197). Scoped to case names -- anything else keeps the base
     # behaviour (golden vs the repeat answer), so a divergence elsewhere is the FAIL it always was.

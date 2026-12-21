@@ -83,9 +83,15 @@ class H(http.server.BaseHTTPRequestHandler):
         pass
 
     def do_GET(self):
+        body = b"{}"
+        st = STATE.get("served_through")
+        if st is not None and self.path.rstrip("/") in ("/health", "/v1/health"):
+            body = json.dumps({"status": "ok", "served_through": st}).encode()
         self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
         self.end_headers()
-        self.wfile.write(b"{}")
+        self.wfile.write(body)
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -202,6 +208,20 @@ def main():
         rc, out = kat(url, "run", "--out", gold)
         if rc != 0 or "warn" in out:
             bad.append("good server should pass with no warning:\n" + out)
+        # engine#3849/#4695: the hw-gate per-model JSON records /health's served_through, so a fallback row cannot
+        # be read as a native row (null for a native /health, the object when 1bit serve went through Lemonade)
+        if json.load(open(gold)).get("served_through") is not None:
+            bad.append("a native /health must record served_through as null in the kat report")
+        STATE["served_through"] = {"recipe": "llamacpp", "backend": "vulkan", "version": "b0000-fake",
+                                    "native": False, "reason": "test"}
+        stgold = os.path.join(d, "st.json")
+        rc, out = kat(url, "run", "--out", stgold)
+        rep = json.load(open(stgold))
+        if rep.get("served_through") != STATE["served_through"]:
+            bad.append("a served-through /health must be recorded in the kat report:\n" + json.dumps(rep)[:400])
+        if "served through Lemonade llamacpp/vulkan/b0000-fake" not in out:
+            bad.append("a served-through /health must be named on stdout, not silent:\n" + out)
+        STATE.pop("served_through", None)
         rc, out = kat(url, "check", "--golden", gold)
         if rc != 0:
             bad.append("check against its own golden should pass:\n" + out)

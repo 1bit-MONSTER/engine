@@ -264,15 +264,23 @@ elif [ ! -r /sys/fs/cgroup/cgroup.controllers ] || ! grep -qw memory /sys/fs/cgr
 elif [ -n "$(cat /sys/fs/cgroup/cgroup.subtree_control 2> /dev/null | tr -d ' \n')" ] ||
      [ -n "$(find /sys/fs/cgroup -mindepth 1 -maxdepth 1 -type d 2> /dev/null)" ]; then
     echo "skip real cgroup rig: root cgroup is not pristine (has controllers/children)"
+elif ! ( mkdir /sys/fs/cgroup/1bit-memcap-probe-$$ 2> /dev/null &&
+         rmdir /sys/fs/cgroup/1bit-memcap-probe-$$ 2> /dev/null ); then
+    echo "skip real cgroup rig: /sys/fs/cgroup is not writable (e.g. read-only container cgroupfs)"
+elif ! ( printf '+memory\n' > /sys/fs/cgroup/cgroup.subtree_control 2> /dev/null &&
+         printf -- '-memory\n' > /sys/fs/cgroup/cgroup.subtree_control 2> /dev/null ); then
+    echo "skip real cgroup rig: /sys/fs/cgroup/cgroup.subtree_control is not writable"
 elif ! command -v python3 > /dev/null 2>&1; then
     echo "skip real cgroup rig: no python3"
 else
     RW=$T/rig; mkdir -p "$RW"
     # 1) cleanup kills a process left in the cgroup and removes it, restoring subtree_control
-    "$MEMCAP" --max-mib 64 -- /bin/sleep 100 > /dev/null 2>&1 &
+    "$MEMCAP" --max-mib 64 -- /bin/sleep 100 > "$RW/first.out" 2> "$RW/first.err" &
     sp=$!
     wait_for sh -c "grep -qx '$sp' /sys/fs/cgroup/1bit-lemond/cgroup.procs 2>/dev/null"
-    check $? "rig: helper moved sleep $sp into /sys/fs/cgroup/1bit-lemond"
+    r=$?
+    [ "$r" = 0 ] || cat "$RW/first.err" 2> /dev/null
+    check $r "rig: helper moved sleep $sp into /sys/fs/cgroup/1bit-lemond"
     [ "$(cat /sys/fs/cgroup/1bit-lemond/memory.max)" = 67108864 ] &&
         [ "$(cat /sys/fs/cgroup/1bit-lemond/memory.high)" = 67108864 ] &&
         [ "$(cat /sys/fs/cgroup/1bit-lemond/memory.oom.group)" = 1 ] &&

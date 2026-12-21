@@ -186,8 +186,14 @@ shadow_dir_owned() {
 # or unchecked (no getfattr/setfattr, so opacity could not be read: reported, never taken as "transparent")
 shadow_scan() {
     [ -d "$1" ] || return 0
+    # Progress on STDERR every $ONEBIT_UPDATE_SCAN_PROGRESS upper entries (default 10000): on a large save layer
+    # (1.3M files on a full install) this loop runs for minutes and the update printed nothing meanwhile. stdout stays
+    # the data lines only - callers parse it (grep -c, while read). 0 turns the lines off; a non-number means the default.
+    _sp_every=${ONEBIT_UPDATE_SCAN_PROGRESS:-10000}
+    case $_sp_every in ''|*[!0-9]*) _sp_every=10000 ;; esac
     ( cd "$1" && find . -xdev \( -type f -o -type l -o -type c \) -print 2> /dev/null ) | sed 's|^\./||' | sort |
     while IFS= read -r p; do
+        _sp_n=$(( ${_sp_n:-0} + 1 ))
         hit=
         set -f
         for pat in $2; do
@@ -195,11 +201,16 @@ shadow_scan() {
             case $p in $pat) hit=1; break ;; esac
         done
         set +f
-        [ -n "$hit" ] || continue
-        if [ -L "$1/$p" ]; then echo "link	$p"
-        elif [ -c "$1/$p" ]; then
-            [ "$(stat -c %t:%T "$1/$p" 2> /dev/null)" = 0:0 ] && echo "whiteout	$p"
-        else echo "file	$p"; fi
+        if [ -n "$hit" ]; then
+            _sp_hit=$(( ${_sp_hit:-0} + 1 ))
+            if [ -L "$1/$p" ]; then echo "link	$p"
+            elif [ -c "$1/$p" ]; then
+                [ "$(stat -c %t:%T "$1/$p" 2> /dev/null)" = 0:0 ] && echo "whiteout	$p"
+            else echo "file	$p"; fi
+        fi
+        if [ "$_sp_every" != 0 ] && [ $(( _sp_n % _sp_every )) = 0 ]; then
+            printf '1bit-update: save layer scan: %d entries checked, %d on release-owned paths\n' "$_sp_n" "${_sp_hit:-0}" >&2
+        fi
     done
     if ! shadow_have_attr_tools; then
         # one line, only when a directory the release owns is in the upper layer at all

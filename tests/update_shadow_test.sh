@@ -448,5 +448,34 @@ upper=$UM; shadow_report "$t/no-such-release" 'etc/rel/*' > "$t/report8m"
 grep -q "shadowed /etc/rel/x (file; unknown)" "$t/report8m" && [ "${nshadow:-}" = 1 ]
 check $? "shadow_report: a missing release base is 'unknown' and counted (a broken base stays loud)"
 
+# ── shadow_scan progress on stderr (a large save layer scans for minutes with no other output) ────────────────────
+# stdout stays the data lines only (callers parse it: grep -c, while read); progress goes to stderr every
+# ONEBIT_UPDATE_SCAN_PROGRESS upper entries (default 10000; 0 off; a non-number means the default).
+tP=$t/prog; UP=$tP/upper; mkdir -p "$UP/etc/prog"
+for i in 1 2 3 4 5 6 7; do printf 'x\n' > "$UP/etc/prog/f$i"; done
+shadow_scan "$UP" 'etc/prog/*' > "$t/prog.out" 2> "$t/prog.err"
+[ "$(grep -c . "$t/prog.out")" = 7 ] && [ ! -s "$t/prog.err" ]
+check $? "shadow_scan: 7 entries under the default 10000: no progress line, stdout is the 7 data rows"
+( ONEBIT_UPDATE_SCAN_PROGRESS=3 shadow_scan "$UP" 'etc/prog/*' > "$t/prog3.out" 2> "$t/prog3.err" )
+[ "$(grep -c . "$t/prog3.out")" = 7 ] &&
+    [ "$(grep -c '^1bit-update: save layer scan: ' "$t/prog3.err")" = 2 ] &&
+    grep -q '3 entries checked, 3 on release-owned paths' "$t/prog3.err" &&
+    grep -q '6 entries checked, 6 on release-owned paths' "$t/prog3.err" &&
+    ! grep -q 'save layer scan' "$t/prog3.out"
+check $? "shadow_scan: ONEBIT_UPDATE_SCAN_PROGRESS=3 logs progress every 3 entries on stderr only (at 3 and 6); stdout unchanged"
+( ONEBIT_UPDATE_SCAN_PROGRESS=0 shadow_scan "$UP" 'etc/prog/*' > "$t/prog0.out" 2> "$t/prog0.err" )
+[ "$(grep -c . "$t/prog0.out")" = 7 ] && [ ! -s "$t/prog0.err" ]
+check $? "shadow_scan: ONEBIT_UPDATE_SCAN_PROGRESS=0 turns the progress lines off"
+( ONEBIT_UPDATE_SCAN_PROGRESS=abc shadow_scan "$UP" 'etc/prog/*' > "$t/proga.out" 2> "$t/proga.err" )
+[ "$(grep -c . "$t/proga.out")" = 7 ] && [ ! -s "$t/proga.err" ]
+check $? "shadow_scan: a non-numeric ONEBIT_UPDATE_SCAN_PROGRESS falls back to the 10000 default"
+UP1=$tP/upper1k; mkdir -p "$UP1/etc/prog1k"
+seq -w 1 10001 | sed "s|^|$UP1/etc/prog1k/f|" | xargs touch
+shadow_scan "$UP1" 'etc/prog1k/*' > "$t/progk.out" 2> "$t/progk.err"
+[ "$(grep -c . "$t/progk.out")" = 10001 ] &&
+    [ "$(grep -c '^1bit-update: save layer scan: ' "$t/progk.err")" = 1 ] &&
+    grep -q '10000 entries checked, 10000 on release-owned paths' "$t/progk.err"
+check $? "shadow_scan: the default logs a progress line at 10000 entries (10001 upper entries -> one line)"
+
 echo "update_shadow_test: $([ $bad = 0 ] && echo ok || echo FAIL)"
 [ $bad = 0 ]

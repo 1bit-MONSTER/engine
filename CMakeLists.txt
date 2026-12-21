@@ -2982,6 +2982,10 @@ if(Python3_Interpreter_FOUND)
     # `unnamed_converters()` over a synthetic tree, so the report cannot quietly stop reporting, and so a pin that
     # fixes the constant needs no edit here.
     add_python_test(unnamed_converters ${CMAKE_SOURCE_DIR}/tests/unnamed_converter_test.py)
+    # engine#3849 item 4 / Cascade-3 S5: `architectures.json`'s optional `gguf_also` (a config-dependent converter
+    # class: NemotronHForCausalLM -> nemotron_h, gguf_also [nemotron_h_moe]). Drives hf_to_gguf_also() over a
+    # synthetic tree, and checks the committed file still parses in census_watch and CMake's string(JSON).
+    add_python_test(registry_gguf_also ${CMAKE_SOURCE_DIR}/tests/registry_gguf_also_test.py)
     # engine#3702: the CONTENT axis above asks whether the registry still matches the PIN. This asks whether the
     # pin still matches UPSTREAM: the accepted GGUF list against a committed snapshot of llama.cpp's LLM_ARCH_NAMES
     # (registry/upstream-architectures.json), both directions, with registry/arch-drift-ack.json as the reviewed

@@ -1818,7 +1818,7 @@ size. The gate tool, the toolchain pins it needs, and the per-T rows live in the
 For this engine, the consequence is the one recorded in [engine#1421](https://github.com/1bit-MONSTER/engine/issues/1421):
 a faster NPU prefill is an inner-loop and layout question in the kernels, not a parameter this page can set.
 
-### The `.fconst` attention payload### The `.fconst` attention payload
+### The `.fconst` attention payload
 
 A layer block's attention payload sits between its two epsilon headers and is a whole number of
 **64-row tiles**: one tile is `2*(K/128) + 2` subvolumes of 2,176 B, a pair per (column half, K

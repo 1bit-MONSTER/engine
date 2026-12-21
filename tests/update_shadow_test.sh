@@ -128,7 +128,10 @@ check $? "the shadow directory keeps its own copy: the record of what the new re
 [ -f "$U3/etc/udev/rules.d/99-1bit-kfd-render.rules" ]
 check $? "the local addition is untouched by the restore too"
 
-# the verification is real: a shadow copy that does not match its manifest is reported, not called restored
+# the verification is real: a shadow copy that does not match its manifest is reported, not called restored.
+# The upper path has to be absent for the copy to be attempted: an existing differing upper file is KEPT and
+# reported instead (the manifest-branch pair below covers that arm).
+rm -f "$U3/etc/init.d/05onboard-data"
 printf 'tampered\n' > "$D3/etc/init.d/05onboard-data"
 shadow_restore "$D3" "$U3" > "$t/restored2"; rc=$?
 [ $rc != 0 ] && grep -q "not byte for byte" "$t/restored2"
@@ -324,6 +327,66 @@ printf 'old\n' > "$S7/v2026.50-20261207T090000Z/etc/m.conf"
 r7
 [ -f "$U7/etc/keep.conf" ] && [ ! -e "$U7/etc/rules.conf" ] && grep -q "and .*v2026.50-20261207T111409Z, the newest manifest-less one" "$t/out7"
 check $? "with a manifest-backed sibling, the newest manifest-less dir is restored and the v2026.49-era ones are still skipped"
+
+# ── engine#3958 (T25/T36): the MANIFEST branch of shadow_restore obeys the same invariant the walk does ────────────
+# Synthetic pair: a manifest-backed shadow dir vs an upper dir laid out so every "already there" arm is hit. An
+# upper entry holding the same bytes (or the same link target) is left as it is and NOT counted in the put-back
+# total; a differing file, a differing link target, or a file where the shadow has a link is KEPT, named, and makes
+# the restore fail. Before the fix the manifest branch ran `cp -p` / `ln -sfn` over all of them.
+t8=$t/sr8; S8=$t8/shadow; U8=$t8/upper
+mkdir -p "$S8/etc" "$S8/usr/local/bin" "$U8/etc" "$U8/usr/local/bin"
+printf 'fresh\n'  > "$S8/etc/fresh.conf"                       # not in the upper: restored, counted
+printf 'same\n'   > "$S8/etc/same.conf";   printf 'same\n'   > "$U8/etc/same.conf"
+printf 'shadow\n' > "$S8/etc/diff.conf";   printf 'machine\n' > "$U8/etc/diff.conf"
+ln -s ../lib/release-lib.so "$S8/usr/local/bin/same-link"
+ln -s ../lib/release-lib.so "$U8/usr/local/bin/same-link"
+ln -s /usr/local/bin/old "$S8/usr/local/bin/diff-link"
+ln -s /usr/local/bin/other "$U8/usr/local/bin/diff-link"
+ln -s /usr/local/bin/1bit "$S8/usr/local/bin/file-where-link"
+printf 'a plain file where the shadow has a link\n' > "$U8/usr/local/bin/file-where-link"
+{
+    printf 'file\tetc/fresh.conf\t%s\n' "$(sha256sum "$S8/etc/fresh.conf" | cut -d' ' -f1)"
+    printf 'file\tetc/same.conf\t%s\n'  "$(sha256sum "$S8/etc/same.conf"  | cut -d' ' -f1)"
+    printf 'file\tetc/diff.conf\t%s\n'  "$(sha256sum "$S8/etc/diff.conf"  | cut -d' ' -f1)"
+    printf 'link\tusr/local/bin/same-link\t../lib/release-lib.so\n'
+    printf 'link\tusr/local/bin/diff-link\t/usr/local/bin/old\n'
+    printf 'link\tusr/local/bin/file-where-link\t/usr/local/bin/1bit\n'
+} > "$S8/manifest.tsv"
+shadow_restore "$S8" "$U8" > "$t/restored8"; rc=$?
+cat "$t/restored8"
+[ "$(cat "$U8/etc/fresh.conf")" = fresh ] &&
+    cmp -s "$S8/etc/same.conf" "$U8/etc/same.conf" &&
+    [ "$(cat "$U8/etc/diff.conf")" = machine ] &&
+    [ "$(readlink "$U8/usr/local/bin/same-link")" = ../lib/release-lib.so ] &&
+    [ "$(readlink "$U8/usr/local/bin/diff-link")" = /usr/local/bin/other ] &&
+    [ -f "$U8/usr/local/bin/file-where-link" ] && [ ! -L "$U8/usr/local/bin/file-where-link" ]
+check $? "the differing upper entries are kept byte for byte (and the identical file/link left alone)"
+[ $rc != 0 ] &&
+    grep -q "KEPT /etc/diff.conf in the save layer: it differs from the shadow copy" "$t/restored8" &&
+    grep -q "KEPT /usr/local/bin/diff-link in the save layer: it holds a different entry than the shadow copy -> /usr/local/bin/old" "$t/restored8" &&
+    grep -q "KEPT /usr/local/bin/file-where-link in the save layer: it holds a different entry" "$t/restored8"
+check $? "a differing file, a differing link target and a file where the shadow has a link are each KEPT and named (rc $rc)"
+grep -q "/etc/same.conf: the save layer already holds these bytes, left as it is" "$t/restored8" &&
+    grep -q "/usr/local/bin/same-link: the save layer already holds that link, left as it is" "$t/restored8" &&
+    grep -q "restored /etc/fresh.conf" "$t/restored8"
+check $? "byte-identical entries are left as they are and reported; the missing one is restored"
+grep -q "   1 entr(ies) of $S8 put back into the save layer" "$t/restored8"
+check $? "only the missing file counts in the put-back total: the identical and differing entries are not counted"
+
+# the same pair minus the differing entries: leaving identical entries alone is a clean restore (rc 0) and still
+# counts nothing put back
+t9=$t/sr9; S9=$t9/shadow; U9=$t9/upper
+mkdir -p "$S9/etc" "$U9/etc"
+printf 'same\n' > "$S9/etc/same.conf"; printf 'same\n' > "$U9/etc/same.conf"
+ln -s ../lib/x.so "$S9/etc/l"; ln -s ../lib/x.so "$U9/etc/l"
+{
+    printf 'file\tetc/same.conf\t%s\n' "$(sha256sum "$S9/etc/same.conf" | cut -d' ' -f1)"
+    printf 'link\tetc/l\t../lib/x.so\n'
+} > "$S9/manifest.tsv"
+shadow_restore "$S9" "$U9" > "$t/restored9"; rc=$?
+cat "$t/restored9"
+[ $rc = 0 ] && grep -q "   0 entr(ies) of $S9 put back into the save layer" "$t/restored9"
+check $? "a shadow dir whose entries are all already in the save layer restores cleanly (rc 0) and counts 0 put back (rc $rc)"
 
 echo "update_shadow_test: $([ $bad = 0 ] && echo ok || echo FAIL)"
 [ $bad = 0 ]

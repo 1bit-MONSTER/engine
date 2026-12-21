@@ -403,6 +403,15 @@ shadow_restore() {
             file)
                 [ -f "$1/$p" ] || { echo "   NOT RESTORED /$p: it is not in $1"; rrc=1; continue; }
                 mkdir -p "$2/$(dirname "$p")" || { echo "   FAILED to make room for /$p in the save layer"; rrc=1; continue; }
+                if [ -e "$2/$p" ]; then
+                    if cmp -s "$1/$p" "$2/$p"; then
+                        echo "   /$p: the save layer already holds these bytes, left as it is"
+                    else
+                        echo "   KEPT /$p in the save layer: it differs from the shadow copy - $(sha256sum "$2/$p" | cut -d' ' -f1 | cut -c1-12) there now, $(sha256sum "$1/$p" | cut -d' ' -f1 | cut -c1-12) shadowed (not overwritten; compare the two)"
+                        rrc=1
+                    fi
+                    continue
+                fi
                 cp -p "$1/$p" "$2/$p" || { echo "   FAILED to put /$p back into the save layer"; rrc=1; continue; }
                 now=$(sha256sum "$2/$p" 2> /dev/null | cut -d' ' -f1)
                 if [ "$now" = "$digest" ]; then
@@ -414,7 +423,16 @@ shadow_restore() {
                 fi ;;
             link)
                 mkdir -p "$2/$(dirname "$p")" || { rrc=1; continue; }
-                ln -sfn "$digest" "$2/$p" && { echo "   restored the link /$p -> $digest"; rn=$((rn + 1)); } ||
+                if [ -e "$2/$p" ] || [ -L "$2/$p" ]; then
+                    if [ -L "$2/$p" ] && [ "$(readlink "$2/$p")" = "$digest" ]; then
+                        echo "   /$p: the save layer already holds that link, left as it is"
+                    else
+                        echo "   KEPT /$p in the save layer: it holds a different entry than the shadow copy -> $digest (not overwritten; compare the two)"
+                        rrc=1
+                    fi
+                    continue
+                fi
+                ln -s "$digest" "$2/$p" && { echo "   restored the link /$p -> $digest"; rn=$((rn + 1)); } ||
                     { echo "   FAILED to put the link /$p back"; rrc=1; } ;;
             whiteout)
                 echo "   /$p: the whiteout is not put back - the previous release ships that file, and hiding it again would keep it gone" ;;
@@ -441,9 +459,9 @@ shadow_restore() {
 # release being rolled back to would leave a machine running stale rules that look restored.
 # engine#3958 review, on the note that used to sit here: a wrong pick cannot swap bytes for different ones - true
 # while each entry was checked against its manifest, false once a walk could put back a file nothing verifies. What
-# holds now: the pick is named in the log, and a walk never overwrites an upper path holding different content (see
-# the KEPT line in shadow_restore_walk) - so a wrong pick can add nothing silent, whatever it holds, and the
-# choice is named in the log before it runs.
+# holds now: the pick is named in the log, and NOTHING overwrites an upper path holding different content - the walk
+# keeps it (the KEPT line in shadow_restore_walk) and so does the manifest path (shadow_restore), so a wrong pick can
+# add nothing silent, whatever it holds, and the choice is named in the log before it runs.
 shadow_restore_for() {
     [ -n "$savename" ] && [ -d "$DATA/$save_slot/$savename/1bit-shadowed" ] || {
         echo "   no 1bit-shadowed directory in this machine's save layer: this update shadowed nothing"

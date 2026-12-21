@@ -2255,11 +2255,6 @@ add_test(NAME gguf_meta COMMAND gguf_meta_test)
 add_executable(fa_default_test tests/fa_default_test.cpp)
 target_include_directories(fa_default_test PRIVATE app)
 add_test(NAME fa_default COMMAND fa_default_test)
-# engine#3847 (#3866 row): nemochonk loads at the pin but HRX0 computes wrong logits; serve keeps it on the CPU route.
-add_executable(arch_guard_test tests/arch_guard_test.cpp)
-target_include_directories(arch_guard_test PRIVATE app)
-add_test(NAME arch_guard COMMAND arch_guard_test)
-add_dependencies(onebit arch_guard_test)
 # engine#3848 follow-up: the in-process route's default CPU threads must match the llama-server child's
 # (common_cpu_get_num_math: physical cores, LLAMA_ARG_THREADS wins). Header only, fake sysfs, runs in CI.
 add_executable(llama_threads_test tests/llama_threads_test.cpp)

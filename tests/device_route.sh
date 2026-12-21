@@ -122,17 +122,12 @@ check "Zyphra Zamba2 (mapped since the 817d0815b pin bump) routes like a plain f
 run "$scratch/domyn.json" domynedge
 check "Domyn Edge (domynedge, backported in llama.cpp 83d469e2) routes like a plain file: $where" '[ "$(after "$scratch/domyn.json" --device)" = "$expected" ]'
 check "  and is not answered as a near-miss of another architecture" '[ -s "$scratch/domyn.json.log" ] && ! grep -q "did you mean" "$scratch/domyn.json.log"'
-# engine#3847 (#3866 row): nemochonk loads at pin 1c5a61d1, but HRX0 gave an intermittent wrong result (NMSE vs. CPU 6.34e-01 FAIL run 50671227759, OK 6.18e-07 rerun 50677050639);
-# serve must not place it on HRX. Auto goes to the CPU route even in an HRX build, the load line carries the label,
-# and an explicit HRX/hybrid launch is refused naming the CPU route.
+# engine#3847 (#3866 row): nemochonk's HRX0 small-activation fault is fixed by fork #758 (dense/routed F32 WMMA
+# dynamic activation prescale). With that fix in the pin, serve routes nemochonk like any other mapped architecture:
+# HRX on an HRX build under --device auto, with no CPU-route label.
 run "$scratch/nemochonk.json" nemochonk --device auto
-check "nemochonk under --device auto is placed on the CPU route, not HRX" '[ "$(after "$scratch/nemochonk.json" --device)" = None ] && [ "$(after "$scratch/nemochonk.json" -ngl)" = 0 ]'
-check "  and its load line is labelled CPU route / not placed on HRX" 'grep -q "1bit serve:.* on cpu .*CPU route: nemochonk is not placed on HRX" "$scratch/nemochonk.json.log"'
-check "  naming the measured fault and issue" 'grep -q "NMSE vs. CPU 6.34e-01" "$scratch/nemochonk.json.log" && grep -q "engine#3847/#3866" "$scratch/nemochonk.json.log"'
-run "$scratch/nemochonkcpu.json" nemochonk --device cpu
-check "nemochonk --device cpu is allowed and labelled" '[ "$(after "$scratch/nemochonkcpu.json" --device)" = None ] && grep -q "CPU route: nemochonk is not placed on HRX" "$scratch/nemochonkcpu.json.log"'
-check "nemochonk --device hrx is refused with the CPU route and measured fault" 'refused "not placed on HRX" nemochonk --device hrx && refused "NMSE vs. CPU 6.34e-01" nemochonk --device hrx && refused "use --device cpu" nemochonk --device hrx'
-check "nemochonk --device hybrid is refused too" 'refused "not placed on HRX" nemochonk --device hybrid'
+check "NemoChonk (nemochonk) routes like a plain file: $where" '[ "$(after "$scratch/nemochonk.json" --device)" = "$expected" ]'
+check "  and its load line carries no CPU-route guard label" '! grep -q "CPU route: nemochonk is not placed on HRX" "$scratch/nemochonk.json.log"'
 check "  and any architecture the registry does not list" 'refused "architecture \"not-an-arch\" is not one the pinned llama.cpp builds" madeup'
 # The accepted count is not a constant of this test: CMakeLists.txt compiles kHrxGgufArchs (and so
 # serve's hrx_arch_count()) from registry/architectures.json's gguf_architectures.hrx. Derive it from that

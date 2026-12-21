@@ -32,7 +32,9 @@
 #                                           the retired npu-v2 key and needs this once to take a v2026.50 set); it is
 #                                           an operator's explicit override and never automatic.
 #                                           --dry-run: every check, the target mounted read-only, the plan printed,
-#                                           nothing written (exit 0 = it would update)
+#                                           nothing written (exit 0 = it would update). The plan includes the
+#                                           save-layer move pass's decisions: which copies of release files would
+#                                           move out of the save layer and which would be left in place
 # 1bit-update --status                      which slot is active, what each slot holds, which one GRUB boots
 # 1bit-update --shadowed                    the release files the save layer holds a copy of (exit 1 when any)
 # 1bit-update --check [--channel stable|test]   is a newer release published? (GitHub releases of 1bit-MONSTER/engine;
@@ -305,30 +307,40 @@ shadow_kind() {
 # DEST/manifest.tsv is the record a --rollback needs: one line per moved entry, `kind<TAB>path<TAB>digest`, digest
 # the sha256 of a moved file or the target of a moved link. Without it the move cannot be undone by name, which is
 # what engine#3925 was: the files were kept but nothing said what they were.
+# shadow_move UPPER PATTERNS DEST [RELEASE] [check]: with "check" (a --dry-run's move pass) every decision is made and
+# printed - what would move out of the save layer, what would be left in place, which whiteout would be dropped, which
+# opaque directory would be made transparent - and NOTHING is moved, removed, created or written: DEST (a directory,
+# its manifest) does not come into being and the upper dir is untouched. Returns 0 (1 when opacity could not be checked)
+# exactly as the move does.
 shadow_move() {
     rc=0 list=$(mktemp) || return 1
     rel=${4:-}
+    chk=${5:-}
     shadow_scan "$1" "$2" > "$list"
     while IFS='	' read -r kind p; do
         if [ "$kind" = unchecked ]; then
             echo "   could NOT check for opaque directories (no getfattr/setfattr): one under /$p would hide the release's files"
             rc=1
         elif [ "$kind" = opaque ]; then
+            [ -n "$chk" ] && { echo "   would make /$p transparent again (an opaque directory hid the release's)"; continue; }
             mkdir -p "$3" && echo "$p" >> "$3/opaque" &&
                 printf 'opaque%s%s%s-\n' '	' "$p" '	' >> "$3/manifest.tsv" &&
                 shadow_clear_opaque "$1/$p" &&
                 echo "   made /$p transparent again (an opaque directory hid the release's)" ||
                 { echo "   FAILED to clear the opaque directory /$p: the release's /$p stays hidden"; rc=1; }
         elif [ "$kind" = whiteout ]; then
+            [ -n "$chk" ] && { echo "   would drop the whiteout that hid /$p"; continue; }
             mkdir -p "$3" && echo "$p" >> "$3/whiteouts" &&
                 printf 'whiteout%s%s%s-\n' '	' "$p" '	' >> "$3/manifest.tsv" &&
                 rm -f "$1/$p" && echo "   dropped the whiteout that hid /$p" ||
                 { echo "   FAILED to drop the whiteout on /$p"; rc=1; }
         else
             if [ -n "$rel" ] && [ "$(shadow_kind "$rel" "$p" "$1")" = "not in the release" ]; then
+                [ -n "$chk" ] && { echo "   would leave /$p in place: the new release does not ship that path, so this is a local addition, not release code"; continue; }
                 echo "   left /$p in place: the new release does not ship that path, so this is a local addition, not release code"
                 continue
             fi
+            [ -n "$chk" ] && { echo "   would move /$p ($kind) out of the save layer"; continue; }
             mkdir -p "$3/$(dirname "$p")" && mv "$1/$p" "$3/$p" || { echo "   FAILED to move /$p"; rc=1; continue; }
             if [ "$kind" = link ]; then
                 printf 'link%s%s%s%s\n' '	' "$p" '	' "$(readlink "$3/$p")" >> "$3/manifest.tsv"
@@ -340,6 +352,37 @@ shadow_move() {
     done < "$list"
     rm -f "$list"
     return $rc
+}
+# shadow_move_plan UPPER SETDIR [FALLBACK-OWNED]: the save-layer move pass's decisions for the set in SETDIR, printed
+# and nothing moved (a --dry-run's plan; shadow_move ... check). The release-owned list is the new set's own; a set
+# without one (an older image) falls back to FALLBACK-OWNED (the running release's list), as the install does. A set
+# with no puppy_*.sfs or no list in either release prints a WARNING saying nothing could be checked. Always returns 0.
+shadow_move_plan() {
+    _mp_sfs=$(ls "$2"/puppy_*.sfs 2> /dev/null | head -1)
+    if [ -z "$_mp_sfs" ]; then
+        echo "plan: WARNING: the set carries no puppy_*.sfs: save-layer copies of release files were NOT checked"
+        return 0
+    fi
+    _mp_pf=$(mktemp) || return 0
+    if unsquashfs -q -cat "$_mp_sfs" etc/1bit/release-owned > "$_mp_pf" 2> /dev/null && [ -s "$_mp_pf" ]; then
+        _mp_own="the new release's etc/1bit/release-owned"
+    else
+        cp "${3:-}" "$_mp_pf" 2> /dev/null
+        _mp_own="the RUNNING release's list (the new one carries none)"
+    fi
+    _mp_pats=$(owned_pats "$_mp_pf"); rm -f "$_mp_pf"
+    if [ -z "$_mp_pats" ]; then
+        echo "plan: WARNING: no release-owned list in either release: save-layer copies of release files were NOT checked"
+        return 0
+    fi
+    echo "plan: save layer moves, checked against $_mp_own (a dry run: nothing is moved)"
+    # each decision line is a "plan:" line too (1bit-stick-update forwards plan: lines to its --plan output)
+    _mp_out=$(mktemp) || return 0
+    _mp_rc=0
+    shadow_move "$1" "$_mp_pats" "" "$_mp_sfs" check > "$_mp_out" || _mp_rc=$?
+    sed 's/^   /plan: /' "$_mp_out"; rm -f "$_mp_out"
+    [ "$_mp_rc" = 0 ] || echo "plan: WARNING: the move pass would report a failure (above)"
+    return 0
 }
 
 # shadow_restore SHADOWDIR UPPER: puts back into the save layer's upper dir every entry the update that wrote
@@ -1582,6 +1625,13 @@ if [ -n "$dryrun" ]; then
     why=$(prepare_target_layer "$DATA" "$target" check) || die "$why"
     say "plan: write the stick's set into /$target of the install on $bootdisk; /$active stays as the rollback"
     say "plan: save layer $DATA/$save_slot/$savename is kept (your data, home and settings) and reached from /$target"
+    # the move pass runs after the slot is written (further down this install); in a dry run its decisions are listed
+    # here, read-only: which copies of release files would move out of the save layer and which would stay in place
+    if [ -n "$upper" ] && [ -d "$upper" ]; then
+        shadow_move_plan "$upper" "$src" "$run_owned"
+    else
+        say "plan: no save layer upper dir, nothing would be moved out of it"
+    fi
     say "DRY RUN: every check passed, nothing was written"
     exit 0
 fi

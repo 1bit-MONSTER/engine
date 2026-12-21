@@ -1,0 +1,257 @@
+#!/bin/sh
+# Copyright 2026 bong-water-water-bong
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# tests/daemon_supervise_test.sh - the crash supervisor (os/v3/puppy/embed/usr/local/bin/1bit-supervise) and the two
+# init scripts that run their daemons under it: 10lemonade (lemond + the Loom companions watcher) and 24onboard-webapp
+# (the web app proxy). 1bit OS boots under BusyBox init (no systemd, no runsv): a daemon started once stayed dead
+# after a crash (measured: kill -TERM lemond -> 152 s no new pid, 502 from the page until a manual init restart).
+#
+# No root, no device, no real daemon: the helper runs against fake scripts, and the init scripts are copied with
+# their paths rewritten into a temp dir (the efivars_pstore_test.sh pattern). The 1bit-supervise helper itself is run
+# from the repo (ONEBIT_SUPERVISE), so the init scripts are the ones shipped, byte for byte apart from the rewritten paths.
+set -u
+here=$(cd "$(dirname "$0")/.." && pwd)
+SUP=$here/os/v3/puppy/embed/usr/local/bin/1bit-supervise
+L=$here/os/v3/puppy/embed/etc/init.d/10lemonade
+W=$here/os/v3/puppy/embed/etc/init.d/24onboard-webapp
+T=$(mktemp -d) || exit 1
+bad=0
+cleanup() {
+    for f in "$T"/h1/*.sup "$T"/lem/*.sup "$T"/web/*.sup; do
+        [ -f "$f" ] && "$SUP" --stop "$f" > /dev/null 2>&1
+    done
+    rm -rf "${T:?}"
+}
+trap cleanup EXIT
+check() { if [ "$1" = 0 ]; then echo "ok   $2"; else echo "FAIL $2"; bad=$((bad + 1)); fi; }
+wait_for() {  # CMD...: poll up to ~8 s (80 x 0.1)
+    _n=0
+    while [ "$_n" -lt 80 ]; do
+        "$@" && return 0
+        sleep 0.1 2> /dev/null || sleep 1
+        _n=$((_n + 1))
+    done
+    return 1
+}
+alive() { [ -f "$1" ] && _p=$(cat "$1" 2> /dev/null) && [ -n "$_p" ] && kill -0 "$_p" 2> /dev/null; }
+dead() { ! [ -f "$1" ] || ! _p=$(cat "$1" 2> /dev/null) || [ -z "$_p" ] || ! kill -0 "$_p" 2> /dev/null; }
+count() { grep -c . "$1" 2> /dev/null || true; }
+
+# helper: one script that behaves by MODE (run = stay until TERM, exit = exit at once with RC)
+feed_fake_daemon() {  # <path>
+    cat > "$1" <<'FAKED'
+#!/bin/sh
+echo "start $$" >> "$STARTS"
+case ${MODE:-run} in
+    exit) exit "${RC:-1}" ;;
+    *) trap 'exit 0' TERM; while :; do sleep 1; done ;;
+esac
+FAKED
+    chmod +x "$1"
+}
+
+# ── the helper on its own: restart a daemon that exits, stop cleanly, give up on a crash loop ─────────────────────
+feed_fake_daemon "$T/daemon"
+T1=$T/h1; mkdir -p "$T1"
+STARTS=$T1/starts MODE=run "$SUP" --name t1 --log "$T1/log" --pidfile "$T1/sup" --child-pidfile "$T1/pid" --delay 0 -- "$T/daemon" > /dev/null 2>&1 &
+wait_for alive "$T1/pid"; check $? "helper: starts the daemon, writes supervisor and child pidfiles"
+c1=$(cat "$T1/pid" 2> /dev/null)
+kill -9 "$c1" 2> /dev/null
+wait_for sh -c "test \"\$(cat '$T1/pid' 2>/dev/null)\" != '$c1' && kill -0 \"\$(cat '$T1/pid' 2>/dev/null)\" 2>/dev/null"
+check $? "helper: a killed daemon (SIGKILL) is restarted (new child pid, alive)"
+[ "$(count "$T1/starts")" = 2 ] && grep -q "child exited rc=137 after .*s; restart 1/5 in 120s" "$T1/log"
+check $? "helper: the restart is counted and logged (restart 1/5, rc 137)"
+c2=$(cat "$T1/pid" 2> /dev/null)
+"$SUP" --stop "$T1/sup"; rc=$?
+! alive "$T1/sup" && dead "$T1/pid" && [ ! -e "$T1/sup" ] && [ ! -e "$T1/pid" ] && [ "$rc" = 0 ] &&
+    grep -q "stopped (pid $c2)" "$T1/log"
+check $? "helper: --stop stops the supervisor and its child, removes the pidfiles, logs the stop (rc $rc)"
+sleep 1; [ "$(count "$T1/starts")" = 2 ]
+check $? "helper: nothing comes back after the stop"
+: > "$T1/starts"
+STARTS=$T1/starts MODE=exit RC=3 ONEBIT_SUPERVISE_MAX=3 ONEBIT_SUPERVISE_WINDOW=60 ONEBIT_SUPERVISE_DELAY=0 \
+    "$SUP" --name t2 --log "$T1/crash.log" --pidfile "$T1/crash.sup" -- "$T/daemon" > /dev/null 2>&1 &
+sup2=$!
+wait "$sup2"; rc=$?
+[ "$rc" = 1 ] && [ "$(count "$T1/starts")" = 4 ] && grep -q "restart 3/3" "$T1/crash.log" &&
+    grep -q "crash loop: 3 restart(s) within 60s" "$T1/crash.log" && [ ! -e "$T1/crash.sup" ]
+check $? "helper: a daemon that keeps crashing gets MAX=3 restarts, then the supervisor logs the crash loop and exits 1 (rc $rc, $(count "$T1/starts") runs)"
+"$SUP" --stop "$T/nonexistent.pid"; check $? "helper: --stop on a missing pidfile is not an error"
+
+# ── 10lemonade: lemond and the companions watcher under the supervisor ────────────────────────────────────────────
+TL=$T/lem; mkdir -p "$TL/loom-cards"
+cat > "$TL/fake-lemond" <<'FAKEL'
+#!/bin/sh
+echo "lemond $$" >> "$STARTS"
+case ${MODE:-run} in
+    exit) exit "${RC:-1}" ;;
+    *) trap 'exit 0' TERM; while :; do sleep 1; done ;;
+esac
+FAKEL
+cat > "$TL/fake-companions" <<'FAKEC'
+#!/bin/sh
+echo "companions $$" >> "$COMP_STARTS"
+trap 'exit 0' TERM
+while :; do sleep 1; done
+FAKEC
+chmod +x "$TL/fake-lemond" "$TL/fake-companions"
+python3 - "$L" "$TL/10lemonade" "$TL" <<'PY'
+import sys
+src, dst, t = sys.argv[1:]
+s = open(src).read()
+subs = [
+    ("LEMONADE_ONEBIT=/opt/1bit-package/lemond-onebit", "LEMONADE_ONEBIT=%s/fake-lemond" % t),
+    ("CONF=/etc/1bit/lemond.conf", "CONF=%s/lemond.conf" % t),
+    ("ENVFILE=/etc/1bit/libhsa.env", "ENVFILE=%s/none.env" % t),
+    ("LOG=/var/log/lemond-onebit.log", "LOG=%s/lemond.log" % t),
+    ("PIDFILE=/run/lemond-onebit.pid", "PIDFILE=%s/lemond.pid" % t),
+    ("SUPPID=/run/lemond-onebit-supervisor.pid", "SUPPID=%s/lemond.sup" % t),
+    ("COMPANIONS=/usr/local/bin/1bit-loom-companions", "COMPANIONS=%s/fake-companions" % t),
+    ("COMPANIONS_LOG=/var/log/1bit-loom-companions.log", "COMPANIONS_LOG=%s/comp.log" % t),
+    ("COMPANIONS_SUPPID=/run/1bit-loom-companions-supervisor.pid", "COMPANIONS_SUPPID=%s/comp.sup" % t),
+    ("COMPANIONS_PIDFILE=/run/1bit-loom-companions.pid", "COMPANIONS_PIDFILE=%s/comp.pid" % t),
+    ("LEM=/data/lemonade", "LEM=%s/lem" % t),
+    ("MODELS=/data/models", "MODELS=%s/models" % t),
+    ("LEM=/var/lib/lemonade", "LEM=%s/lem" % t),
+    ("GGML_HRX_JIT_CACHE_DIR=/data/cache/hrx-jit", "GGML_HRX_JIT_CACHE_DIR=%s/cache/hrx-jit" % t),
+    ("/opt/1bit-package/bin/resources/server_models.json", "/nonexistent/server_models.json"),
+    ("/usr/local/bin/1bit-npu-idle-evict", "/nonexistent/1bit-npu-idle-evict"),
+    ("/usr/local/bin/1bit-loom-cards", "/nonexistent/1bit-loom-cards"),
+    ("/opt/1bit-package/loom/loom-serve", "/nonexistent/loom-serve"),
+    ("/opt/1bit-package/loom-cards", "%s/loom-cards" % t),
+    ("/usr/local/bin/1bit-laya", "/nonexistent/1bit-laya"),
+]
+for a, b in subs:
+    assert a in s, "missing in 10lemonade: " + a
+    s = s.replace(a, b)
+open(dst, "w").write(s)
+PY
+chmod +x "$TL/10lemonade"
+STARTS=$TL/lemond.starts COMP_STARTS=$TL/comp.starts HF_HOME=$TL/hf ONEBIT_SUPERVISE=$SUP \
+    sh "$TL/10lemonade" start > "$TL/start.out" 2>&1; rc=$?
+wait_for alive "$TL/lemond.pid" && wait_for alive "$TL/comp.pid" && alive "$TL/lemond.sup" && alive "$TL/comp.sup"
+r1=$?
+check $r1 "10lemonade start: lemond and the companions watcher run under supervisors (rc $rc)"
+[ "$rc" = 0 ] && [ "$(count "$TL/lemond.starts")" = 1 ] && [ "$(count "$TL/comp.starts")" = 1 ] &&
+    grep -q "started under 1bit-supervise" "$TL/start.out"
+check $? "10lemonade start: both started once, the message says under 1bit-supervise"
+[ "$(sh "$TL/10lemonade" status 2> /dev/null)" = running ]
+check $? "10lemonade status: running"
+STARTS=$TL/lemond.starts COMP_STARTS=$TL/comp.starts HF_HOME=$TL/hf ONEBIT_SUPERVISE=$SUP \
+    sh "$TL/10lemonade" start > "$TL/start2.out" 2>&1
+[ "$(count "$TL/lemond.starts")" = 1 ] && [ "$(count "$TL/comp.starts")" = 1 ] && grep -q "already running" "$TL/start2.out"
+check $? "10lemonade start again while running: refused as already running, no second lemond or watcher"
+lc1=$(cat "$TL/lemond.pid" 2> /dev/null)
+kill -9 "$lc1" 2> /dev/null
+wait_for sh -c "test \"\$(cat '$TL/lemond.pid' 2>/dev/null)\" != '$lc1' && kill -0 \"\$(cat '$TL/lemond.pid' 2>/dev/null)\" 2>/dev/null"
+check $? "10lemonade: a crashed lemond (SIGKILL) comes back on its own (new pid, alive)"
+grep -q "1bit-supervise\[lemond\]: child exited rc=137 after .*s; restart 1/5 in 120s" "$TL/lemond.log"
+check $? "10lemonade: the restart is in lemond's own log (/var/log/lemond-onebit.log)"
+cc1=$(cat "$TL/comp.pid" 2> /dev/null)
+kill -9 "$cc1" 2> /dev/null
+wait_for sh -c "test \"\$(cat '$TL/comp.pid' 2>/dev/null)\" != '$cc1' && kill -0 \"\$(cat '$TL/comp.pid' 2>/dev/null)\" 2>/dev/null"
+check $? "10lemonade: a crashed companions watcher comes back too"
+sh "$TL/10lemonade" stop > /dev/null 2>&1; rc=$?
+dead "$TL/lemond.sup" && dead "$TL/lemond.pid" && dead "$TL/comp.sup" && dead "$TL/comp.pid" &&
+    [ ! -e "$TL/lemond.sup" ] && [ ! -e "$TL/lemond.pid" ] && [ ! -e "$TL/comp.sup" ] && [ ! -e "$TL/comp.pid" ]
+check $? "10lemonade stop: both supervisors and both children are gone, pidfiles removed (rc $rc)"
+s1=$(count "$TL/lemond.starts"); s2=$(count "$TL/comp.starts"); sleep 1
+[ "$(count "$TL/lemond.starts")" = "$s1" ] && [ "$(count "$TL/comp.starts")" = "$s2" ]
+check $? "10lemonade stop: nothing restarts after the stop"
+[ "$(sh "$TL/10lemonade" status 2> /dev/null)" = stopped ]
+check $? "10lemonade status after stop: stopped"
+# crash loop through the init script: lemond exits instantly, the supervisor gives up after the limit and says so
+: > "$TL/lemond.starts"
+MODE=exit RC=1 ONEBIT_SUPERVISE_MAX=2 ONEBIT_SUPERVISE_WINDOW=60 ONEBIT_SUPERVISE_DELAY=0 \
+    STARTS=$TL/lemond.starts COMP_STARTS=$TL/comp.starts HF_HOME=$TL/hf ONEBIT_SUPERVISE=$SUP \
+    sh "$TL/10lemonade" start > /dev/null 2>&1
+wait_for alive "$TL/comp.pid" && wait_for dead "$TL/lemond.sup"
+check $? "10lemonade crash loop: a lemond that exits at once gets 2 restarts and the supervisor gives up"
+[ "$(count "$TL/lemond.starts")" = 3 ] && grep -q "crash loop: 2 restart(s) within 60s" "$TL/lemond.log"
+check $? "10lemonade crash loop: 3 runs (1 + 2 restarts) and the crash loop logged in lemond's log"
+sh "$TL/10lemonade" stop > /dev/null 2>&1
+dead "$TL/comp.sup" && dead "$TL/comp.pid"
+check $? "10lemonade stop after the crash loop: the companions watcher is still stopped cleanly"
+
+# ── 24onboard-webapp: the web app proxy under the supervisor; restart = what 1bit-update --web-password does ────────
+TW=$T/web; mkdir -p "$TW/app"
+echo '<html></html>' > "$TW/app/index.html"
+cat > "$TW/fake-proxy" <<'FAKEW'
+#!/usr/bin/env python3
+import os, signal, sys, time
+with open(os.environ["WEB_STARTS"], "a") as f:
+    f.write("proxy %d\n" % os.getpid())
+signal.signal(signal.SIGTERM, lambda *a: sys.exit(0))
+while True:
+    time.sleep(1)
+FAKEW
+chmod +x "$TW/fake-proxy"
+python3 - "$W" "$TW/24onboard-webapp" "$TW" <<'PY'
+import sys
+src, dst, t = sys.argv[1:]
+s = open(src).read()
+subs = [
+    ("APP=/opt/1bit/webapp", "APP=%s/app" % t),
+    ("PROXY=/usr/local/bin/1bit-webapp-proxy", "PROXY=%s/fake-proxy" % t),
+    ("WEBAPP_LOG=/var/log/1bit-webapp.log", "WEBAPP_LOG=%s/web.log" % t),
+    ("SUPPID=/run/1bit-webapp-supervisor.pid", "SUPPID=%s/web.sup" % t),
+    ("CHILDPID=/run/1bit-webapp.pid", "CHILDPID=%s/web.pid" % t),
+    ("CRED=/etc/1bit/update-web.cred CRT=/etc/1bit/update-web.crt KEY=/etc/1bit/update-web.key",
+     "CRED=%s/update-web.cred CRT=%s/update-web.crt KEY=%s/update-web.key" % (t, t, t)),
+]
+for a, b in subs:
+    assert a in s, "missing in 24onboard-webapp: " + a
+    s = s.replace(a, b)
+open(dst, "w").write(s)
+PY
+chmod +x "$TW/24onboard-webapp"
+WEB_STARTS=$TW/web.starts ONEBIT_SUPERVISE=$SUP ONEBIT_WEBAPP_PORT=18099 \
+    sh "$TW/24onboard-webapp" start > "$TW/start.out" 2>&1; rc=$?
+wait_for alive "$TW/web.pid" && alive "$TW/web.sup"
+r2=$?
+check $r2 "24onboard-webapp start: the proxy runs under a supervisor (rc $rc)"
+[ "$(count "$TW/web.starts")" = 1 ]; check $? "24onboard-webapp start: one proxy process"
+WEB_STARTS=$TW/web.starts ONEBIT_SUPERVISE=$SUP ONEBIT_WEBAPP_PORT=18099 \
+    sh "$TW/24onboard-webapp" start > /dev/null 2>&1
+[ "$(count "$TW/web.starts")" = 1 ]
+check $? "24onboard-webapp start again while running: no second proxy"
+wp1=$(cat "$TW/web.pid" 2> /dev/null)
+kill -9 "$wp1" 2> /dev/null
+wait_for sh -c "test \"\$(cat '$TW/web.pid' 2>/dev/null)\" != '$wp1' && kill -0 \"\$(cat '$TW/web.pid' 2>/dev/null)\" 2>/dev/null"
+check $? "24onboard-webapp: a crashed proxy (SIGKILL) comes back on its own (new pid, alive)"
+grep -q "1bit-supervise\[webapp\]: child exited rc=137 after .*s; restart 1/5 in 120s" "$TW/web.log"
+check $? "24onboard-webapp: the restart is in the webapp log"
+# restart: exactly what 1bit-update --web-password / --web-password-off runs after the credential changes
+old_sup=$(cat "$TW/web.sup" 2> /dev/null); n_before=$(count "$TW/web.starts")
+WEB_STARTS=$TW/web.starts ONEBIT_SUPERVISE=$SUP ONEBIT_WEBAPP_PORT=18099 \
+    sh "$TW/24onboard-webapp" restart > /dev/null 2>&1; rc=$?
+wait_for alive "$TW/web.sup" && wait_for alive "$TW/web.pid" && sleep 1
+new_sup=$(cat "$TW/web.sup" 2> /dev/null)
+r3=1
+if [ "$rc" = 0 ] && [ -n "$new_sup" ] && [ "$new_sup" != "$old_sup" ] && ! kill -0 "$old_sup" 2> /dev/null &&
+   alive "$TW/web.sup" && alive "$TW/web.pid" && [ "$(count "$TW/web.starts")" = $((n_before + 1)) ]; then r3=0; fi
+check $r3 "24onboard-webapp restart (1bit-update --web-password's call): the old supervisor and proxy are replaced by one new pair, no double start (rc $rc)"
+sleep 1; [ "$(count "$TW/web.starts")" = $((n_before + 1)) ]
+check $? "24onboard-webapp restart: still one proxy after a moment (nothing fighting the new supervisor)"
+WEB_STARTS=$TW/web.starts ONEBIT_SUPERVISE=$SUP ONEBIT_WEBAPP_PORT=18099 \
+    sh "$TW/24onboard-webapp" stop > /dev/null 2>&1; rc=$?
+dead "$TW/web.sup" && dead "$TW/web.pid" && [ ! -e "$TW/web.sup" ] && [ ! -e "$TW/web.pid" ]
+check $? "24onboard-webapp stop: supervisor and proxy gone, pidfiles removed (rc $rc)"
+sleep 1; [ "$(count "$TW/web.starts")" = $((n_before + 1)) ] && ! pgrep -f "$TW/fake-proxy" > /dev/null 2>&1
+check $? "24onboard-webapp stop: no proxy process left and nothing restarted"
+
+[ "$bad" = 0 ] && { echo "daemon_supervise_test: ok"; exit 0; }
+echo "daemon_supervise_test: $bad FAILED"; exit 1

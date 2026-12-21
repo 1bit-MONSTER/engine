@@ -385,6 +385,9 @@ if [ -n "${PAYLOAD:-}" ]; then
     install -D -m 755 /recipe/embed/usr/local/bin/1bit-webapp-proxy "$skeleton/usr/local/bin/1bit-webapp-proxy"
     install -D -m 755 /recipe/embed/usr/local/bin/1bit-desktop "$skeleton/usr/local/bin/1bit-desktop"
     install -D -m 755 /recipe/embed/usr/local/bin/1bit-logs "$skeleton/usr/local/bin/1bit-logs"
+    # the crash supervisor 10lemonade and 24onboard-webapp run their daemons under (busybox init, no systemd/runsv):
+    # restarts a daemon that exits, gives up after 5 restarts in 2 minutes, stops cleanly on SIGTERM
+    install -D -m 755 /recipe/embed/usr/local/bin/1bit-supervise "$skeleton/usr/local/bin/1bit-supervise"
     # engine#712: the installed machine's OS-level update (the other slot plus one GRUB default flip)
     install -D -m 755 /recipe/embed/usr/local/bin/1bit-update "$skeleton/usr/local/bin/1bit-update"
     # engine#3909: the release stick's "update the installed 1bit OS" entry (1bit-update --target-data on another disk)
@@ -783,6 +786,7 @@ if [ -n "${PAYLOAD:-}" ]; then
              usr/sbin/1bit-board etc/init.d/26onboard-board \
              usr/local/bin/1bit-record usr/local/bin/1bit-lemonade-webapp \
              usr/local/bin/1bit-webapp-proxy usr/local/bin/1bit-desktop usr/local/bin/1bit-logs \
+             usr/local/bin/1bit-supervise \
              etc/init.d/06onboard-logs etc/init.d/07onboard-user etc/init.d/08onboard-presets \
              etc/init.d/zz-onboard-net usr/local/bin/1bit-network \
              root/Startup/1bit-lemonade-webapp \

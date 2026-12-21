@@ -54,6 +54,7 @@
 #include "token_limit.h"   // engine#2897: -1 is "no limit", not zero
 #include "npu_spec_sampler.h"
 #include "npu_stop_tokens.h"
+#include "reasoning_budget_field.h"
 #include "stream_bridge.h"
 #include "npu_systemone.h"
 #include "tokenizer.h"
@@ -256,6 +257,11 @@ void handle_generate_impl(ForwardEngine& e, const httplib::Request& req, httplib
     } catch (const std::exception&) {
         res.status = 400;
         res.set_content(R"({"error":{"message":"request body is not JSON"}})", "application/json");
+        return;
+    }
+    if (const std::string why = onebit::reasoning_budget_refusal(body, "the NPU forward-serve route"); !why.empty()) {
+        res.status = 400;
+        res.set_content(nlohmann::json{{"error", {{"message", why}}}}.dump(), "application/json");
         return;
     }
     // engine#2893: `id_slot` is one of two body fields nothing in app/ or npu/ ever READS -- the engine only writes it

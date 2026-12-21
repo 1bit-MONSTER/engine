@@ -25,6 +25,7 @@
 #include "llama_inproc.h"
 
 #include "llama_backends.h"
+#include "reasoning_budget_field.h"
 #include "llama_reasoning.h"
 #include "llama_threads.h"
 
@@ -522,6 +523,8 @@ void onebit_llama_inproc_chat(const httplib::Request & req, httplib::Response & 
     } catch (const std::exception & e) {
         return fail(400, e.what());
     }
+    if (const std::string why = onebit::reasoning_budget_refusal(body, "the in-process llama route"); !why.empty())
+        return fail(400, why);
 
     const json & msgs = body["messages"];
     const long long created  = static_cast<long long>(std::time(nullptr));  // OpenAI sends a unix time, not 0
@@ -753,6 +756,8 @@ static void completion_common(const httplib::Request & req, httplib::Response & 
         if (body.contains("repeat_penalty") && body["repeat_penalty"].get<float>() != 1.0f)
             return fail(400, "repeat_penalty is not supported on this route yet: it changes the sampled token, so "
                              "ignoring it would answer a different request");
+        if (const std::string why = onebit::reasoning_budget_refusal(body, "the in-process llama route"); !why.empty())
+            return fail(400, why);
         // Accepted and inert, and named rather than dropped: `cache_prompt` asks for prefix reuse, and this server clears
         // the memory before every request, so honouring it is impossible and ignoring it cannot change the ANSWER.
         if (body.contains("stream") && body["stream"].get<bool>()) {

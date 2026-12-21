@@ -678,6 +678,26 @@ int main() {
                                                                st["stream_options"]["include_usage"] == true);
         json stu = {{"messages", json::array()}, {"stream", true}, {"stream_options", {{"include_usage", true}}}};
         check("a client's own include_usage is remembered", loom::loom_request(stu, "Org/M").client_usage);
+
+        // the reasoning budget is the llama.cpp route's sampler; loom-serve has none, so a real budget is refused
+        // by name (never silently ignored) and -1/null dropped as neutral
+        json rb = {{"messages", json::array()}, {"reasoning_budget_tokens", 8}};
+        const loom::LoomRequest rrb = loom::loom_request(rb, "Org/M");
+        check("a reasoning budget is refused on the Loom route", !rrb.ok && rrb.error.find("reasoning_budget_tokens") != std::string::npos &&
+                                                                  rrb.error.find("--no-loom") != std::string::npos);
+        json rbz = {{"messages", json::array()}, {"reasoning_budget_tokens", 0}};
+        check("budget 0 is refused too (a real request)", !loom::loom_request(rbz, "Org/M").ok);
+        json rba = {{"messages", json::array()}, {"thinking_budget_tokens", 5}};
+        check("the thinking_budget_tokens alias is refused by name",
+              loom::loom_request(rba, "Org/M").error.find("thinking_budget_tokens") != std::string::npos);
+        json rbn = {{"messages", json::array()}, {"reasoning_budget_tokens", -1}};
+        const loom::LoomRequest rrn = loom::loom_request(rbn, "Org/M");
+        check("an unrestricted budget (-1) is neutral: dropped, not refused", rrn.ok && !rbn.contains("reasoning_budget_tokens"));
+        json rbm = {{"messages", json::array()}, {"reasoning_budget_tokens", 8}, {"reasoning_budget_message", "now"}};
+        check("a budget message is refused by name", !loom::loom_request(rbm, "Org/M").ok);
+        json rbme = {{"messages", json::array()}, {"reasoning_budget_message", ""}};
+        check("an empty budget message is neutral and dropped",
+              loom::loom_request(rbme, "Org/M").ok && !rbme.contains("reasoning_budget_message"));
     }
 
     // a non-streamed reply: served id, timings from usage (counts only: no first-token time)

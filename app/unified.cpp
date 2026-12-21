@@ -28,6 +28,7 @@
 #include "unified.h"
 #include "npu_queue.h"
 #include "think_split.h"
+#include "reasoning_budget_field.h"  // a budget field this route cannot honour is refused, not ignored
 #include "think_template.h"  // engine#2135: what enable_thinking can mean, read off the pack's template
 
 #include "generate.h"
@@ -219,6 +220,11 @@ void handle_generate(Engine& e, const httplib::Request& req, httplib::Response& 
     // answer is a correct reply to those on every route (npu_tool_grammar.h), and the Lemonade page offers 19 of them
     // with every chat. A demanded call ("required", a named function) still reaches the refusal.
     std::size_t tools_ignored = 0;
+    if (const std::string why = onebit::reasoning_budget_refusal(body, "this NPU route"); !why.empty()) {
+        res.status = 400;
+        res.set_content(json{{"error", {{"message", why}}}}.dump(), "application/json");
+        return;
+    }
     if (chat) {
         tools_ignored = npu::npu_drop_offered_tools(body);
         if (tools_ignored) {

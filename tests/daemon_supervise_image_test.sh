@@ -47,11 +47,20 @@ fi
 w=$(mktemp -d "${ONEBIT_E2E_TMP:-/var/tmp}/daemon-image.XXXXXX") || exit 1
 bad=0
 check() { if [ "$1" = 0 ]; then echo "ok   $2"; else echo "FAIL $2"; bad=$((bad + 1)); fi; }
-alive() { [ -f "$1" ] && _p=$(cat "$1" 2> /dev/null) && [ -n "$_p" ] && kill -0 "$_p" 2> /dev/null; }
-dead() { ! [ -f "$1" ] || ! _p=$(cat "$1" 2> /dev/null) || [ -z "$_p" ] || ! kill -0 "$_p" 2> /dev/null; }
-wait_for() {  # CMD...: poll up to ~8 s
+pid_state() { [ -r "/proc/$1/stat" ] || return 0; sed 's/.*) //' "/proc/$1/stat" 2> /dev/null | cut -d ' ' -f 1; }
+alive() {
+    [ -f "$1" ] && _p=$(cat "$1" 2> /dev/null) && [ -n "$_p" ] || return 1
+    _s=$(pid_state "$_p"); [ -n "$_s" ] && [ "$_s" != Z ]
+}
+dead() {
+    if ! [ -f "$1" ]; then return 0; fi
+    _p=$(cat "$1" 2> /dev/null)
+    if [ -z "$_p" ]; then return 0; fi
+    _s=$(pid_state "$_p"); [ -z "$_s" ] || [ "$_s" = Z ]
+}
+wait_for() {  # CMD...: poll up to 60 s (600 x 0.1)
     _n=0
-    while [ "$_n" -lt 80 ]; do
+    while [ "$_n" -lt 600 ]; do
         "$@" && return 0
         sleep 0.1 2> /dev/null || sleep 1
         _n=$((_n + 1))

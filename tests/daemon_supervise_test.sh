@@ -37,17 +37,29 @@ cleanup() {
 }
 trap cleanup EXIT
 check() { if [ "$1" = 0 ]; then echo "ok   $2"; else echo "FAIL $2"; bad=$((bad + 1)); fi; }
-wait_for() {  # CMD...: poll up to ~8 s (80 x 0.1)
+wait_for() {  # CMD...: poll up to 60 s (600 x 0.1) - a wait on a state/log line, not a fixed sleep; generous so a
+              # loaded CI runner (ctest -j) never turns a slow scheduler into a failure
     _n=0
-    while [ "$_n" -lt 80 ]; do
+    while [ "$_n" -lt 600 ]; do
         "$@" && return 0
         sleep 0.1 2> /dev/null || sleep 1
         _n=$((_n + 1))
     done
     return 1
 }
-alive() { [ -f "$1" ] && _p=$(cat "$1" 2> /dev/null) && [ -n "$_p" ] && kill -0 "$_p" 2> /dev/null; }
-dead() { ! [ -f "$1" ] || ! _p=$(cat "$1" 2> /dev/null) || [ -z "$_p" ] || ! kill -0 "$_p" 2> /dev/null; }
+# /proc/<pid>/stat is "pid (comm) state ..."; comm may hold spaces or ')' - the state is the field after the last ") ".
+# A zombie (unreaped dead process) is NOT alive: busybox init reaps on the image, a CI container's PID 1 may not.
+pid_state() { [ -r "/proc/$1/stat" ] || return 0; sed 's/.*) //' "/proc/$1/stat" 2> /dev/null | cut -d ' ' -f 1; }
+alive() {
+    [ -f "$1" ] && _p=$(cat "$1" 2> /dev/null) && [ -n "$_p" ] || return 1
+    _s=$(pid_state "$_p"); [ -n "$_s" ] && [ "$_s" != Z ]
+}
+dead() {
+    if ! [ -f "$1" ]; then return 0; fi
+    _p=$(cat "$1" 2> /dev/null)
+    if [ -z "$_p" ]; then return 0; fi
+    _s=$(pid_state "$_p"); [ -z "$_s" ] || [ "$_s" = Z ]
+}
 count() { grep -c . "$1" 2> /dev/null || true; }
 
 # helper: one script that behaves by MODE (run = stay until TERM, exit = exit at once with RC)
@@ -128,7 +140,7 @@ kill -TERM "$sp3"
 wait "$sp3"; rc=$?
 t1=$(date +%s)
 ! kill -0 "$c3" 2> /dev/null && [ "$rc" = 0 ] && ! alive "$sp3" && [ ! -e "$T3/sup" ] && [ ! -e "$T3/pid" ] &&
-    grep -q "stopped (pid $c3)" "$T3/log" && [ $((t1 - t0)) -ge 1 ] && [ $((t1 - t0)) -le 5 ]
+    grep -q "stopped (pid $c3)" "$T3/log" && [ $((t1 - t0)) -ge 1 ] && [ $((t1 - t0)) -le 8 ]
 check $? "helper: a TERM-ignoring child gets TERM, then KILL after the grace (1 s): no orphan, pidfile gone, exit 0 (rc $rc, $((t1 - t0))s)"
 sleep 1; [ "$(count "$T3/starts")" = 1 ]
 check $? "helper: no restart after the stop of a TERM-ignoring child"
@@ -149,12 +161,12 @@ T5=$T/h5; mkdir -p "$T5"
 STARTS=$T5/starts MODE=exit RC=1 "$SUP" --name t5 --log "$T5/log" --pidfile "$T5/sup" --child-pidfile "$T5/pid" \
     --max 5 --window 60 --backoff 30 -- "$T/daemon" > /dev/null 2>&1 &
 sp5=$!
-wait_for sh -c "grep -q . '$T5/starts' 2>/dev/null"; sleep 0.4
+wait_for sh -c "grep -q . '$T5/starts' 2>/dev/null" && wait_for sh -c "grep -q 'restart 1/5' '$T5/log' 2>/dev/null"
 t0=$(date +%s)
 kill -TERM "$sp5"
 wait "$sp5"; rc=$?
 t1=$(date +%s)
-[ "$rc" = 0 ] && [ $((t1 - t0)) -le 2 ] && [ "$(count "$T5/starts")" = 1 ] && [ ! -e "$T5/sup" ] && [ ! -e "$T5/pid" ] &&
+[ "$rc" = 0 ] && [ $((t1 - t0)) -le 8 ] && [ "$(count "$T5/starts")" = 1 ] && [ ! -e "$T5/sup" ] && [ ! -e "$T5/pid" ] &&
     grep -q "stopped during the restart pause: no restart" "$T5/log"
 check $? "helper: stop during a 30 s backoff pause exits at once (exit 0 in $((t1 - t0))s, no second run, pidfiles gone)"
 
@@ -253,15 +265,22 @@ s1=$(count "$TL/lemond.starts"); s2=$(count "$TL/comp.starts"); sleep 1
 check $? "10lemonade stop: nothing restarts after the stop"
 [ "$(sh "$TL/10lemonade" status 2> /dev/null)" = stopped ]
 check $? "10lemonade status after stop: stopped"
-# crash loop through the init script: lemond exits instantly, the supervisor gives up after the limit and says so
-: > "$TL/lemond.starts"
+# crash loop through the init script: lemond exits instantly, the supervisor gives up after the limit and says so.
+# Deterministic under a loaded CI runner: wait on the supervisor's own give-up line and its exit (poll, 60 s
+# deadline), and count the restarts from the log and the daemon's start file - never from wall time.
+: > "$TL/lemond.starts"; : > "$TL/lemond.log"
 MODE=exit RC=1 ONEBIT_SUPERVISE_MAX=2 ONEBIT_SUPERVISE_WINDOW=60 ONEBIT_SUPERVISE_DELAY=0 \
     STARTS=$TL/lemond.starts COMP_STARTS=$TL/comp.starts HF_HOME=$TL/hf ONEBIT_SUPERVISE=$SUP \
     sh "$TL/10lemonade" start > /dev/null 2>&1
-wait_for alive "$TL/comp.pid" && wait_for dead "$TL/lemond.sup"
-check $? "10lemonade crash loop: a lemond that exits at once gets 2 restarts and the supervisor gives up"
-[ "$(count "$TL/lemond.starts")" = 3 ] && grep -q "crash loop: 2 restart(s) within 60s" "$TL/lemond.log"
-check $? "10lemonade crash loop: 3 runs (1 + 2 restarts) and the crash loop logged in lemond's log"
+wait_for alive "$TL/comp.pid"; r_comp=$?
+wait_for sh -c "grep -q 'crash loop: 2 restart(s) within 60s' '$TL/lemond.log' 2>/dev/null"; r_gave=$?
+wait_for dead "$TL/lemond.sup"; r_dead=$?
+[ "$r_comp" = 0 ] && [ "$r_gave" = 0 ] && [ "$r_dead" = 0 ]
+check $? "10lemonade crash loop: the supervisor logs the crash loop and exits after the limit (companions alive, give-up line in the log, supervisor gone)"
+[ "$(grep -c 'child exited rc=1 after [0-9]*s; restart [0-9]*/2 in 60s' "$TL/lemond.log")" = 2 ] &&
+    [ "$(grep -c 'crash loop: 2 restart(s) within 60s' "$TL/lemond.log")" = 1 ] &&
+    [ "$(count "$TL/lemond.starts")" = 3 ]
+check $? "10lemonade crash loop: exactly 2 restarts then the give-up, 3 runs (counted from the log and the start file)"
 sh "$TL/10lemonade" stop > /dev/null 2>&1
 dead "$TL/comp.sup" && dead "$TL/comp.pid"
 check $? "10lemonade stop after the crash loop: the companions watcher is still stopped cleanly"

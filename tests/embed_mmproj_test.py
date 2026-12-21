@@ -18,7 +18,7 @@
 # embedded and answers a text prompt exactly like the same-build child. Needs two real GGUF paths
 # (projector models are not synthesised in CI): ONEBIT_MMPROJ_TEST_BASE and ONEBIT_MMPROJ_TEST_MMPROJ;
 # skips (77) otherwise.
-import json, os, signal, socket, subprocess, sys, tempfile, time, urllib.request
+import contextlib, json, os, signal, socket, subprocess, sys, tempfile, time, urllib.request
 
 BASE = os.environ.get("ONEBIT_MMPROJ_TEST_BASE", "")
 MMPROJ = os.environ.get("ONEBIT_MMPROJ_TEST_MMPROJ", "")
@@ -44,12 +44,10 @@ class Serve:
         while time.time() < end:
             if self.proc.poll() is not None:
                 return False
-            try:
+            with contextlib.suppress(Exception):
                 with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/health", timeout=2) as f:
                     if f.status == 200:
                         return True
-            except Exception:
-                pass
             time.sleep(0.25)
         return False
 
@@ -66,7 +64,8 @@ class Serve:
 
     def log_text(self):
         try:
-            return open(self.log_path, encoding="utf-8", errors="replace").read()
+            with open(self.log_path, encoding="utf-8", errors="replace") as f:
+                return f.read()
         except OSError:
             return ""
 

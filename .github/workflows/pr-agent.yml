@@ -36,7 +36,8 @@ permissions:
 jobs:
   # The model runs only inside a device ticket, in on-demand windows (engine#2494, docs/ci-runners.md "On the 1bit OS
   # appliance"): this job asks for a window and waits for it, bounded at 50 min. Lanes hold the box in tickets of up to 45
-  # min (box-hold), so a shorter wait fails whenever one is running; the runner (strixhalo-pr-agent) takes nothing else. If the model
+  # min (box-hold), so a shorter wait fails whenever one is running; the runner (strixhalo-pr-agent) is shared only with the
+  # issue-agent triage job (label issue-agent), so a long hold here delays other PRs' reviews and new issue triage. If the model
   # never answers, THIS job FAILS with "reviewer unavailable" (a skipped job would count as a pass for a required check,
   # so "no review" must be visible as a red reviewer, never as green), and pr_agent below does not run.
   reviewer:
@@ -62,7 +63,9 @@ jobs:
         id: wait
         run: |
           demand="$HOME/.cache/coder-llm/demand"; mkdir -p "$(dirname "$demand")"
-          # a real one-token completion, not just /v1/models: the server answers that before the model is loaded
+          # a real one-token completion, not just /v1/models: the server answers that before the model is loaded.
+          # Wait in bounded 30 s polls (was 15 s: polls against the demand file churn CPU for nothing; a window
+          # is granted in minutes, so 30 s loses nothing), log each wait so a long queue is visible in the job log.
           deadline=$(( $(date +%s) + 50 * 60 ))
           while [ "$(date +%s)" -lt "$deadline" ]; do
             touch "$demand"
@@ -70,7 +73,8 @@ jobs:
                  -d '{"model":"qwen3-coder","messages":[{"role":"user","content":"ok"}],"max_tokens":1}' > /dev/null; then
               echo "available=true" >> "$GITHUB_OUTPUT"; exit 0
             fi
-            sleep 15
+            echo "model not available yet at $(date -u +%H:%M:%S); touching the demand file and waiting (bounded 50 min)" >&2
+            sleep 30
           done
           echo "available=false" >> "$GITHUB_OUTPUT"
           echo "### reviewer unavailable: no GPU window for the local model (coder-llm, :8090) within 50 min; no review was run" >> "$GITHUB_STEP_SUMMARY"
@@ -89,7 +93,7 @@ jobs:
       # [created]` puts every comment on the PR into this same group with `cancel-in-progress: true`.
       group: pr-agent-${{ github.event.pull_request.number || github.event.issue.number }}-${{ github.event_name }}
       cancel-in-progress: true
-    timeout-minutes: 30
+    timeout-minutes: 90
     # only when the reviewer job got a model answer (the same-repo / trusted-comment filter is on that job)
     if: needs.reviewer.outputs.available == 'true'
     steps:
@@ -121,19 +125,23 @@ jobs:
           trap 'kill $toucher 2> /dev/null' EXIT
 
           # engine#3716: readiness, not "the other job already asked". A real one-token completion, because
-          # llama-server answers /v1/models before the weights are mapped; 5 min, then fail as unavailable
-          # rather than attributing the model's cold start to the change.
+          # llama-server answers /v1/models before the weights are mapped. Bounded wait, not 5 min: a busy
+          # GPU window queue delayed this job's start past the reviewer's grant before (two FAILs of
+          # "reviewer unavailable at :8090 before this job's first inference"); wait like the reviewer
+          # job does, then fail as unavailable rather than attributing a cold start to the change.
           ready=false
-          for _ in $(seq 1 20); do
+          _ready_deadline=$(( $(date +%s) + 45 * 60 ))
+          while [ "$(date +%s)" -lt "$_ready_deadline" ]; do
             touch "$demand"
             if curl -sf --max-time 60 http://127.0.0.1:8090/v1/chat/completions -H 'Content-Type: application/json' \
                  -d '{"model":"qwen3-coder","messages":[{"role":"user","content":"ok"}],"max_tokens":1}' > /dev/null; then
               ready=true; break
             fi
-            sleep 15
+            echo "model not ready at $(date -u +%H:%M:%S); touching the demand file and waiting (bounded 45 min)" >&2
+            sleep 30
           done
           if [ "$ready" != true ]; then
-            echo "::error::reviewer unavailable at :8090 before this job's first inference (5 min); no review was run (re-run this job to retry)"
+            echo "::error::reviewer unavailable at :8090 before this job's first inference (45 min); no review was run (re-run this job to retry)"
             exit 1
           fi
 

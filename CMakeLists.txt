@@ -160,7 +160,7 @@ target_include_directories(onebit_q4nx_cache PUBLIC ${CMAKE_SOURCE_DIR}/npu)
 add_executable(onebit app/main.cpp app/serve.cpp app/recipes.cpp app/pm.cpp app/pm_plan.cpp app/zaya_plan.cpp
                      app/route_serve.cpp app/route_eval.cpp app/laya_checkpoint.cpp app/laya_first.cpp
                      app/embed_serve.cpp app/embed_model.cpp app/q4nx_cache.cpp app/ple_shards.cpp
-                     app/hf2gguf.cpp app/hf_pack.cpp app/image_pack.cpp app/image_gen.cpp app/image_serve.cpp)
+                     app/hf2gguf.cpp app/hf_pack.cpp app/osmos_pack.cpp app/image_pack.cpp app/image_gen.cpp app/image_serve.cpp)
 # config/recipes.json (tuned llama-server settings per model and route, docs/recipes.md) is
 # compiled in as serve's default recipes; --recipes replaces them at run time.
 file(READ ${CMAKE_SOURCE_DIR}/config/recipes.json ONEBIT_RECIPES_JSON)
@@ -753,9 +753,10 @@ add_test(NAME hgn_to_gguf_selftest COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/hgn
 # corrupts a section and checks the sha, and breaks magic/length/count/alignment/overlap/truncation and a split part.
 add_test(NAME strata_reader_selftest COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/strata_reader.py --self-test
          WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
-# A libosmos pack is refused by structure today (engine#3855); the full-bar row reads `osmos.json`, assembles
-# base/delta/patch shards bit-exactly (gguf_delta/gguf_assemble rules: same tensor order/metadata, offsets modulo
-# 4096 preserved, untouched shards copied) and decodes the XOR abliteration overlay. `tools/osmos_pack_reader.py`
+# engine#3855: app/osmos_pack.* now reads a libosmos pack in serve; `tools/osmos_pack_reader.py` is the standalone
+# reference reader/assembler, it reads `osmos.json`, assembles base/delta/patch shards bit-exactly
+# (gguf_delta/gguf_assemble rules: same tensor order/metadata, offsets modulo 4096 preserved, untouched shards
+# copied) and decodes the XOR abliteration overlay. `tools/osmos_pack_reader.py`
 # self-tests with synthetic GGUFs: delta metadata replace/append, bit-exact tensor bytes and offset layout,
 # determinism, refusal of missing/mismatched replacements, multi-shard linking, overlay modes/XOR decode and
 # manifest validation.
@@ -1146,8 +1147,8 @@ add_test(NAME halogen_refusal COMMAND bash ${CMAKE_SOURCE_DIR}/tests/halogen_ref
 # engine#3854: a Strata pack (.strata, one part of a split pack, or any file carrying its STRATA\0\1 magic) is
 # refused before a reader opens it, with the same base model as GGUF named as the way out
 add_test(NAME strata_refusal COMMAND bash ${CMAKE_SOURCE_DIR}/tests/strata_refusal_test.sh $<TARGET_FILE:onebit>)
-# engine#3855: a libosmos pack is refused by STRUCTURE (a folder holding osmos.json), before any route decides
-add_test(NAME osmos_pack_refusal COMMAND bash ${CMAKE_SOURCE_DIR}/tests/osmos_pack_refusal_test.sh $<TARGET_FILE:onebit>)
+# engine#3855: a libosmos pack (osmos.json) loads natively in serve (stock GGUF, --ple, delta/patch cache)
+add_test(NAME osmos_pack_serve COMMAND bash ${CMAKE_SOURCE_DIR}/tests/osmos_pack_serve_test.sh $<TARGET_FILE:onebit>)
 # engine#3850: a DSpark draft head is a drafter, not a model -- refused by its general.architecture
 add_test(NAME dspark_head_refusal COMMAND bash ${CMAKE_SOURCE_DIR}/tests/dspark_head_refusal_test.sh $<TARGET_FILE:onebit>)
 # engine#1594: every target ci.yml's `cmake --build --target …` list names must exist in the configuration ci.yml
@@ -4318,6 +4319,15 @@ add_test(NAME serve_vendor_pack_refusal COMMAND ${CMAKE_SOURCE_DIR}/tests/serve_
          $<TARGET_FILE:onebit>)
 set_tests_properties(serve_vendor_pack_refusal PROPERTIES ENVIRONMENT "ONEBIT_BIN=$<TARGET_FILE:onebit>")
 endif()  # ONEBIT_NPU_HOST
+
+# engine#3855: app/osmos_pack.* resolves a libosmos pack (osmos.json) to its stock GGUF, or assembles delta/patch
+# into the model cache; synthetic GGUFs only, no model/device. Registered outside ONEBIT_NPU_HOST: osmos_pack.cpp
+# is linked into every 1bit (serve's pack route is not an NPU-host feature).
+add_executable(osmos_pack_test tests/osmos_pack_test.cpp app/osmos_pack.cpp)
+target_include_directories(osmos_pack_test PRIVATE ${CMAKE_SOURCE_DIR}/app ${CMAKE_BINARY_DIR}/generated)
+target_link_libraries(osmos_pack_test PRIVATE onebit_q4nx_cache nlohmann_json::nlohmann_json)
+add_dependencies(onebit osmos_pack_test)
+add_test(NAME osmos_pack COMMAND osmos_pack_test)
 
 # Device-free: `tests/serve_kill_tree_test.sh` drives the helper against a synthetic wrapper, so this needs neither
 # the NPU host lane nor Python -- registered unconditionally. It sat inside ONEBIT_NPU_HOST /

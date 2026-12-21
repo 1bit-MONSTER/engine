@@ -66,11 +66,11 @@ Strata (https://github.com/Niko1221/Strata, https://huggingface.co/strata-engine
 libosmos (https://github.com/mrsirg97-rgb/libosmos, https://huggingface.co/mrsirg97-rgb)
   Copyright (c) 2026 mrsirg97-rgb
   License: MIT. Pack files on Hugging Face are downloaded by the user, not redistributed.
-  tools/osmos_pack_reader.py is our own code written from the public MIT tools
-  (tools/install/manifest.py, tools/install/overlay_q4x.py, tools/convert/gguf_assemble.py,
+  tools/osmos_pack_reader.py and app/osmos_pack.{h,cpp} are our own code written from the public MIT
+  tools (tools/install/manifest.py, tools/install/overlay_q4x.py, tools/convert/gguf_assemble.py,
   tools/convert/gguf_delta.py at 0d26ae1) to read a pack's `osmos.json`, assemble base/delta/patch
   shards bit-exactly and decode the XOR overlay; no libosmos code is linked, copied or shipped, and
-  the format facts are attributed there and in the tool's header. Thanks to mrsirg97-rgb for
+  the format facts are attributed there and in the file headers. Thanks to mrsirg97-rgb for
   publishing the format and the packs.
 
 Qwen3.8 Flash DGX UltraFast (https://github.com/dime-online/qwen3.8-Flash-DGX-UltraFast)

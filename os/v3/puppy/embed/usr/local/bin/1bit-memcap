@@ -1,0 +1,217 @@
+#!/bin/sh
+# Copyright 2026 bong-water-water-bong
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+# Copyright 2026 The 1bit Authors
+#
+# 1bit-memcap - run one command tree under an opt-in cgroup v2 memory cap (engine#3848 follow-up).
+#
+# usage: 1bit-memcap --max-mib N [--cgroup-root DIR] [--meminfo FILE] -- CMD [ARG...]
+#        1bit-memcap --cleanup [--cgroup-root DIR]
+#
+# The init script (10lemonade) passes this wrapper as the *child command* of 1bit-supervise when
+# /etc/1bit/lemond.conf sets ONEBIT_LEMOND_MEMORY_MAX_MB=<MiB>. The wrapper creates
+# <cgroup-root>/1bit-lemond (default root /sys/fs/cgroup), enables the memory controller in the
+# root subtree_control when needed (the image boots BusyBox init, so nothing else has enabled it),
+# writes:
+#   memory.high      = N MiB
+#   memory.max       = N MiB
+#   memory.oom.group = 1      (an OOM kills every task in the cgroup together)
+#   memory.swap.max  = 0      (the image has zram swap; memory.max alone lets a task swap past it)
+# then moves itself ($$) into cgroup.procs and execs CMD. The supervisor that launched this wrapper
+# stays OUTSIDE the cgroup, so memory.oom.group=1 kills lemond and the model-server tree together
+# while 1bit-supervise survives, sees the child die and restarts this wrapper (which rejoins the
+# same cgroup). 10lemonade stop runs --cleanup: kills anything left in the cgroup and removes it
+# (restoring the root memory controller when it was the only one enabled).
+#
+# What the cap COUNTS: memory charged to this cgroup by the kernel memory controller - lemond's
+# and its children's anonymous memory (CPU model weights/state/KV, heaps), charged page cache,
+# kernel memory charged to the cgroup, etc.
+# What it does NOT count: GPU GTT buffers on this UMA box. amdgpu/TTM GTT buffers are kernel-side
+# buffer objects and are not charged to a user cgroup (measured on strixhalo: a GTT suite runs
+# clean under MemoryMax=4G/2G; a cgroup cannot emulate GTT pressure). So a model loaded on
+# HRX0/GPU/NPU is not bounded by this cap: the cap guards CPU-memory runaway, not GTT/VRAM or NPU
+# memory. --max-mib is an integer 1..1048576 MiB and must not exceed the box's MemTotal
+# (default /proc/meminfo; --meminfo FILE overrides for sandboxed tests). high equals max by design
+# (one key sets both), so high <= max always holds.
+#
+# Differences from a one-shot standalone group tool, on purpose for this service wrapper:
+#   - the group is named 1bit-lemond and an existing one (the supervisor restarting lemond after an
+#     OOM kill) is reused, not refused; the limits are rewritten and the new wrapper PID joins it;
+#   - --cleanup is a service-stop cleanup: it cgroup.kills any members still left (lemond's model
+#     server descendants) before rmdir, rather than refusing while members live.
+# On any failure during setup this helper rolls back a group it created and restores a root
+# subtree_control it enabled; a pre-existing group is left as it was. No die/err is used inside a
+# command substitution, so an invalid size cannot continue with an empty cap.
+#
+# Environment: ONEBIT_MEMCAP_CGROUP_ROOT overrides the cgroup root for sandboxed tests only; the
+# image uses /sys/fs/cgroup. No cap is applied when --cleanup finds no cgroup (default OFF path).
+set -u
+prog=$(basename "$0")
+cg_name=1bit-lemond
+
+say() { printf '%s: %s\n' "$prog" "$*" >&2; }
+die() { say "REFUSED: $*"; exit 1; }
+usage() {
+    sed -n '/^# usage:/,/^# memory\. --max-mib/p' "$0" | sed 's/^# \{0,1\}//'
+}
+
+mode=run
+max_mib=
+cg_root=${ONEBIT_MEMCAP_CGROUP_ROOT:-/sys/fs/cgroup}
+meminfo=/proc/meminfo
+while [ $# -gt 0 ]; do
+    case $1 in
+        --help|-h) usage; exit 0 ;;
+        --cleanup) mode=cleanup; shift ;;
+        --max-mib)
+            [ $# -ge 2 ] || die "--max-mib needs a value in MiB"
+            max_mib=$2; shift 2 ;;
+        --cgroup-root)
+            [ $# -ge 2 ] || die "--cgroup-root needs a directory"
+            cg_root=$2; shift 2 ;;
+        --meminfo)
+            [ $# -ge 2 ] || die "--meminfo needs a file"
+            meminfo=$2; shift 2 ;;
+        --) shift; break ;;
+        -*) die "unknown option $1" ;;
+        *) die "unknown argument $1 (use -- CMD...)" ;;
+    esac
+done
+
+cleanup_cgroup() {
+    cg=$cg_root/$cg_name
+    [ -d "$cg" ] || return 0
+    # cgroup.kill is the kernel's whole-cgroup kill (kernel >= 5.14; the image kernel has it). Fall
+    # back to killing cgroup.procs one at a time if it is absent.
+    if [ -e "$cg/cgroup.kill" ]; then
+        printf '1\n' > "$cg/cgroup.kill" 2>/dev/null || true
+    fi
+    i=0
+    while [ "$i" -lt 50 ]; do
+        [ -s "$cg/cgroup.procs" ] || break
+        if [ "$i" -ge 2 ]; then
+            for p in $(cat "$cg/cgroup.procs" 2>/dev/null); do kill -KILL "$p" 2>/dev/null || true; done
+        fi
+        sleep 0.1 2>/dev/null || sleep 1
+        i=$((i + 1))
+    done
+    for p in $(cat "$cg/cgroup.procs" 2>/dev/null); do kill -KILL "$p" 2>/dev/null || true; done
+    if [ -s "$cg/cgroup.procs" ]; then
+        say "cannot remove $cg: still holds processes: $(tr '\n' ' ' < "$cg/cgroup.procs" 2>/dev/null)"
+        return 1
+    fi
+    rmdir "$cg" 2>/dev/null || { say "cannot remove $cg"; return 1; }
+    # restore the root subtree_control only when memory was the sole controller (the image's
+    # initial state is empty; if another controller is present, leave root control intact)
+    sub=$(tr -d ' \n' < "$cg_root/cgroup.subtree_control" 2>/dev/null || true)
+    case $sub in memory|+memory)
+        printf -- '-memory\n' > "$cg_root/cgroup.subtree_control" 2>/dev/null || true ;;
+    esac
+    say "cleaned $cg"
+    return 0
+}
+
+if [ "$mode" = cleanup ]; then
+    cleanup_cgroup
+    exit $?
+fi
+
+case $max_mib in
+    '') die "--max-mib is required" ;;
+    *[!0-9]*) die "--max-mib='$max_mib' is not a positive integer MiB" ;;
+esac
+# normalise leading zeros (shell arithmetic would read them as octal otherwise)
+max_mib=$(printf '%s' "$max_mib" | sed 's/^0*//')
+[ -n "$max_mib" ] || die "--max-mib must be at least 1 MiB"
+if [ "${#max_mib}" -gt 7 ] || [ "$max_mib" -gt 1048576 ]; then
+    die "--max-mib=$max_mib is outside 1..1048576 MiB"
+fi
+[ $# -gt 0 ] || die "no command given (usage: $prog --max-mib N -- CMD [ARG...])"
+bytes=$(( max_mib * 1024 * 1024 ))
+memtotal_kb=$(awk '/^MemTotal:/ {print $2; exit}' "$meminfo" 2>/dev/null || true)
+case ${memtotal_kb:-} in
+    ''|*[!0-9]*) ;;
+    *) memtotal_bytes=$(( memtotal_kb * 1024 ))
+       [ "$bytes" -le "$memtotal_bytes" ] ||
+           die "--max-mib=$max_mib ($bytes bytes) exceeds MemTotal ($memtotal_bytes bytes from $meminfo)" ;;
+esac
+
+cg=''
+created_cg=0
+enabled_ctrl=0
+rollback() {
+    if [ "$created_cg" = 1 ] && [ -n "$cg" ] && [ -d "$cg" ]; then
+        # real cgroupfs removes its control files with rmdir; the fake-tree sandbox fallback removes
+        # only the exact control names this helper writes before retrying rmdir (never unknown files)
+        if ! rmdir "$cg" 2>/dev/null; then
+            rm -f "$cg/memory.oom.group" "$cg/memory.swap.max" "$cg/memory.high" \
+                  "$cg/memory.max" "$cg/cgroup.procs" 2>/dev/null || true
+            rmdir "$cg" 2>/dev/null || true
+        fi
+        [ -d "$cg" ] || created_cg=0
+    fi
+    if [ "$enabled_ctrl" = 1 ]; then
+        sub=$(tr -d ' \n' < "$cg_root/cgroup.subtree_control" 2>/dev/null || true)
+        case $sub in memory|+memory)
+            printf -- '-memory\n' > "$cg_root/cgroup.subtree_control" 2>/dev/null || true ;;
+        esac
+        enabled_ctrl=0
+    fi
+}
+trap rollback EXIT
+trap 'rollback; exit 1' HUP INT TERM
+
+[ -d "$cg_root" ] || die "no cgroup v2 root at $cg_root"
+controllers=$(tr '\n' ' ' < "$cg_root/cgroup.controllers" 2>/dev/null || true)
+case " $controllers " in
+    *" memory "*) ;;
+    *) die "cgroup v2 memory controller is not available at $cg_root (cgroup.controllers: $controllers)" ;;
+esac
+if ! grep -qw memory "$cg_root/cgroup.subtree_control" 2>/dev/null; then
+    if ! { printf '+memory\n' > "$cg_root/cgroup.subtree_control"; } 2>/dev/null; then
+        die "cannot enable the memory controller in $cg_root/cgroup.subtree_control (need root)"
+    fi
+    enabled_ctrl=1
+fi
+grep -qw memory "$cg_root/cgroup.subtree_control" 2>/dev/null ||
+    die "the memory controller is not enabled in $cg_root/cgroup.subtree_control"
+
+cg=$cg_root/$cg_name
+if [ ! -d "$cg" ]; then
+    if mkdir "$cg" 2>/dev/null; then
+        created_cg=1
+    else
+        die "cannot create cgroup $cg (need root and a cgroup v2 mount)"
+    fi
+fi
+put() {
+    if ! { printf '%s\n' "$2" > "$cg/$1"; } 2>/dev/null; then
+        die "cannot write $cg/$1"
+    fi
+}
+# set the kill/swap policy before lowering the limits, so an existing tree over the new limit dies as a group
+put memory.oom.group 1
+[ -e "$cg/memory.swap.max" ] || die "cgroup $cg has no memory.swap.max (CONFIG_MEMCG_SWAP): memory.max would let the image's zram swap hide an over-cap tree"
+put memory.swap.max 0
+put memory.high "$bytes"
+put memory.max "$bytes"
+
+if ! { printf '%s\n' "$$" > "$cg/cgroup.procs"; } 2>/dev/null; then
+    die "cannot move pid $$ into $cg/cgroup.procs (need root and a cgroup v2 mount)"
+fi
+grep -qx "$$" "$cg/cgroup.procs" 2>/dev/null ||
+    die "pid $$ did not appear in $cg/cgroup.procs after the write"
+say "entered $cg: memory.high=memory.max=${max_mib} MiB, memory.oom.group=1, memory.swap.max=0 (CPU/cgroup memory only; GPU GTT/VRAM/NPU are not counted)"
+exec "$@"

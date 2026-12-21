@@ -68,10 +68,7 @@ names, one HTTP hop ([below](#one-hop-from-lemonade---print-backend)).
 > own HTTP layer uses 0.47; nothing crosses the boundary (loopback HTTP only), and moving 1bit to 0.69
 > is a follow-up.
 On HRX the whole graph runs on the GPU or the model does not load: 43 of 43 configurations in the
-2026-10-20 census had 0 nodes off HRX. An architecture that loads at the pin but is numerically wrong on HRX is kept off it until
-the kernel fault is fixed: `nemochonk` (fork #749, engine#3847/#3866) resolves to the CPU route under
-`--device auto`, its load line is labelled `CPU route: nemochonk is not placed on HRX`, and an explicit
-`--device hrx`/`hybrid` is refused naming the CPU route. `1bit serve` exposes nothing but an OpenAI-compatible API,
+2026-10-20 census had 0 nodes off HRX. `1bit serve` exposes nothing but an OpenAI-compatible API,
 so it also works on its own with any OpenAI client.
 
 > **GPU direction (2026-11-21).** The GPU route is moving to Loom: AMD's Loom model programs on

@@ -123,6 +123,28 @@ int main() {
                                           (root / "unsloth").string(), true);
         check("an engram/*.gguf beside the model is attached", join(p.attach) == (root / "unsloth" / "engram" / "Qwen4-35B-A3B-engram-Q4_K_M.gguf").string());
     }
+    // unsloth's real layout: the table is `engram/<name>.gguf_file` (BACKLOG pi-glmacc 12-20, #3847 comment 7892121292,
+    // where the auto-detect skipped it and arm C needed a `.gguf` hardlink). A file that is not a GGUF stays ignored.
+    {
+        fs::create_directories(root / "unsloth-gf" / "engram");
+        touch(root / "unsloth-gf" / "engram" / "Qwen4-35B-A3B-engram-BF16.gguf_file");
+        touch(root / "unsloth-gf" / "engram" / "README.md");
+        PleShardPlan p = onebit::ple_plan((root / "unsloth-gf" / "Qwen4-35B-A3B-UD-Q4_K_XL.gguf").string(), {},
+                                          (root / "unsloth-gf").string(), true);
+        check("an engram/*.gguf_file beside the model is attached",
+              join(p.attach) == (root / "unsloth-gf" / "engram" / "Qwen4-35B-A3B-engram-BF16.gguf_file").string());
+        fs::create_directories(root / "unsloth-two" / "engram");
+        touch(root / "unsloth-two" / "engram" / "Qwen4-35B-A3B-engram-BF16.gguf_file");
+        touch(root / "unsloth-two" / "engram" / "Qwen4-35B-A3B-engram-Q8_0.gguf");
+        bool refused = false;
+        try {
+            onebit::ple_plan((root / "unsloth-two" / "Qwen4-35B-A3B-UD-Q4_K_XL.gguf").string(), {},
+                             (root / "unsloth-two").string(), true);
+        } catch (const std::exception& e) {
+            refused = std::string(e.what()).find("more than one candidate") != std::string::npos;
+        }
+        check("a .gguf_file and a .gguf in engram/ are two candidates: refused, name one with --ple", refused);
+    }
     // ---- the refusals: a neighbour that is not an engram table ------------------------------------
     {
         fs::create_directories(root / "gemma");

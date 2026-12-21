@@ -161,7 +161,10 @@ PleShardPlan ple_plan(const std::string& model, const std::vector<std::string>& 
             for (const auto& entry : fs::directory_iterator(eng, fs::directory_options::skip_permission_denied, ec)) {
                 if (ec) break;
                 if (!entry.is_regular_file()) continue;
-                if (entry.path().extension() != ".gguf") continue;
+                // unsloth names its table `engram/<name>.gguf_file` (Qwen4-35B-A3B-engram-BF16.gguf_file): a GGUF
+                // under another extension, which llama-server's --ple loads by content. Both spellings are the table.
+                const std::string ext = entry.path().extension().string();
+                if (ext != ".gguf" && ext != ".gguf_file") continue;
                 found.push_back(entry.path().string());
             }
         }

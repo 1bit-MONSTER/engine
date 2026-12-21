@@ -769,6 +769,14 @@ add_test(NAME exl3_inventory_selftest COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/
 # (engine#4166).
 add_test(NAME exl3_tile_selftest COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/exl3_tile.py --self-test
          WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+# S0 EXL3 CPU reference decoder / kernel test oracle: every codebook (3INST/MCG/MUL1), K=1..8 and half
+# rates, legacy su/sv signs, suh/svh + 128-block Sylvester Hadamard, tile permutation and SWAP16 ring
+# windows. `dequant(trellis, suh, svh, K, codebook)` is the numpy oracle; its self-test pins codebook,
+# window and rotated-decoded digests against the ExLlamaV3 CPU reference and dense samples within 1e-11
+# (the reference float64 agreement is ~4e-16 relative). numpy only, no model, no device; skip (77) without it.
+add_test(NAME exl3_oracle_selftest COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/exl3_oracle.py --self-test
+         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+set_tests_properties(exl3_oracle_selftest PROPERTIES SKIP_RETURN_CODE 77)
 # `tools/exl3_to_gguf.py --plan` is the EXL3 converter's "will this fit, under which names" mode, and it needs no
 # decoder: the names come from the map hgn_to_gguf.py already carries for this family, and the dispositions come
 # off the tables (a trellis is decoded, a per-expert group is fused into one `ffn_<proj>_exps`, a non-quantised

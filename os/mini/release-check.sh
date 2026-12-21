@@ -2322,6 +2322,44 @@ if [ "${1:-}" = --self-test ]; then
     check FAIL "$(lockup_reboot_verdict 10 0)"                                             # a hard lockup never panics
     check FAIL "$(lockup_reboot_verdict '' 1)"                                             # unreadable
     check FAIL "$(lockup_reboot_verdict 1x 1)"                                             # not a number
+    # T29 fix (v2026.51 on the dev box): the listener on $PORT was a non-lemond proxy, the environ judged was
+    # its, and hrx-recipe FAILed on a correct system. The lemond lookup is now by cmdline; LEMONADE_PROC points
+    # the scanner at a FAKE /proc in the self-test, as a stubbed argv. The functions are defined further down,
+    # after this block runs, so they are pulled out of THIS FILE here ($0 is the script being self-tested).
+    grab_rc() { awk -v f="$1" 'index($0, f "()")==1{p=1} p{print; if($0=="}")exit}' "$0"; }
+    eval "$(grab_rc lemond_scan_cmdlines; grab_rc lemond_proc; grab_rc lemond_pid; grab_rc lemond_key; grab_rc lemond_environ)"
+    _lp_fd=$(mktemp -d); mkdir -p "$_lp_fd/4211" "$_lp_fd/4212" "$_lp_fd/4213"
+    printf '/opt/1bit-package/bin/lemond\000/data/lemonade/cache\000/data/lemonade/config\000--port\00013300\000--host\0000.0.0.0\000' > "$_lp_fd/4211/cmdline"
+    printf 'LEMONADE_HRX_HRX_BIN=/opt/1bit-package/1bit/lemonade-hrx\nLEMONADE_ONEBIT_BIN=/opt/1bit-package/1bit/1bit\nLEMONADE_API_KEY=k-two\n' > "$_lp_fd/4211/environ"
+    printf '/usr/bin/python3\000-m\0001bit_webapp_proxy\000--listen\000127.0.0.1:13305\000\000' > "$_lp_fd/4212/cmdline"
+    printf 'HOME=/root\n' > "$_lp_fd/4212/environ"                                          # the box: the proxy holds 13305
+    printf '/opt/1bit-package/bin/lemond\000/data/lemonade/cache\000--port\00013305\000\000' > "$_lp_fd/4213/cmdline"
+    printf 'LEMONADE_HRX_HRX_BIN=/elsewhere\nLEMONADE_API_KEY=k-one\n' > "$_lp_fd/4213/environ"
+    check "4213" "$(PORT=13305 LEMONADE_PROC=$_lp_fd lemond_pid)"          # the --port 13305 lemond wins
+    check '/elsewhere' "$(PORT=13305 LEMONADE_PROC=$_lp_fd lemond_environ | sed -n 's/^LEMONADE_HRX_HRX_BIN=//p')"
+    check "4211" "$(PORT=13300 LEMONADE_PROC=$_lp_fd lemond_pid)"          # the stale-config case: lemond on 13300 found
+    check '/opt/1bit-package/1bit/lemonade-hrx' "$(PORT=13300 LEMONADE_PROC=$_lp_fd lemond_environ | sed -n 's/^LEMONADE_HRX_HRX_BIN=//p')"
+    check 'KEY:k-two' "$(KEY=$(PORT=13300 LEMONADE_PROC=$_lp_fd lemond_key); printf 'KEY:%s' "$KEY")"   # the key row's own lookup
+    rm -rf "$_lp_fd"
+    # hidepid: no cmdline readable, but something listens on $PORT - judged, unconfirmed (the pre-fix shape)
+    _lp_fd=$(mktemp -d); mkdir -p "$_lp_fd/4999/fd" "$_lp_fd/net"
+    printf '33F9 00000000:33F9 00000000:0000 0A 00000000:00000000 0F:00000000 0:0 0 0 77\n' > "$_lp_fd/net/tcp"
+    ln -s 'socket:[77]' "$_lp_fd/4999/fd/3"
+    check '4999' "$(PORT=13305 LEMONADE_PROC=$_lp_fd lemond_pid)"          # the listener's fd holder wins when cmdlines are dark
+    rm -rf "$_lp_fd"
+    # T23 caveat 1: a process that merely MENTIONS lemond in its arguments (or is a different program with lemond
+    # in its name) is not the server - argv[0]'s basename is the identity, so nothing is judged as lemond here
+    _lp_fd=$(mktemp -d); mkdir -p "$_lp_fd/4301" "$_lp_fd/4302" "$_lp_fd/4303"
+    printf 'vim\000/tmp/notes-about-lemond.txt\000' > "$_lp_fd/4301/cmdline"
+    printf 'LEMONADE_HRX_HRX_BIN=/wrong\n' > "$_lp_fd/4301/environ"
+    printf '/usr/local/bin/lemond-helper\000--verbose\000' > "$_lp_fd/4302/cmdline"
+    printf 'LEMONADE_HRX_HRX_BIN=/also-wrong\n' > "$_lp_fd/4302/environ"
+    printf '/usr/bin/python3\000-m\0001bit_webapp_proxy\000--listen\000127.0.0.1:13305\000' > "$_lp_fd/4303/cmdline"
+    printf 'LEMONADE_HRX_HRX_BIN=/proxy-env\n' > "$_lp_fd/4303/environ"
+    check 'NONE' "$(_lp_v=$(PORT=13305 LEMONADE_PROC=$_lp_fd lemond_pid); printf '%s' "${_lp_v:-NONE}")"   # no lemond: vim/lemond-helper/proxy are not it
+    check 'NONE' "$(_lp_v=$(PORT=13305 LEMONADE_PROC=$_lp_fd lemond_environ); printf '%s' "${_lp_v:-NONE}")"   # and none of their environments is judged
+    check 'NONE' "$(_lp_v=$(KEY=$(PORT=13305 LEMONADE_PROC=$_lp_fd lemond_key); printf '%s' "$KEY"); printf '%s' "${_lp_v:-NONE}")"
+    rm -rf "$_lp_fd"
     _lpok=$(printf '%s\n' '-P INPUT DROP' '-A INPUT -s 192.168.0.0/16 -p tcp -m tcp --dport 13305 -j ACCEPT' \
         '-A INPUT -s 172.16.0.0/12 -p tcp -m tcp --dport 13305 -j ACCEPT' '-A INPUT -s 10.0.0.0/8 -p tcp -m tcp --dport 13305 -j ACCEPT' \
         '-A INPUT -s 169.254.0.0/16 -p tcp -m tcp --dport 13305 -j ACCEPT' '-A INPUT -p tcp -m tcp --dport 22 -j ACCEPT')
@@ -3259,30 +3297,59 @@ PORT=${PORT:-13305}
 # minted); lemond, which SOURCES the file, ran on the last one, and this check, taking the first, sent the
 # other and read 401 as "the key is wrong". The file is only the fallback, and then the last assignment
 # wins, as it does for the shell that started lemond.
-lemond_key() {
-    ino=$(awk -v p="$(printf ':%04X' "$PORT")" '$2 ~ p"$" && $4 == "0A" { print $10; exit }' /proc/net/tcp 2>/dev/null)
-    [ -n "$ino" ] || return 1
-    for d in /proc/[0-9]*; do
-        if ls -l "$d/fd" 2>/dev/null | grep -q "socket:\[$ino\]"; then
-            tr '\0' '\n' < "$d/environ" 2>/dev/null | sed -n 's/^LEMONADE_API_KEY=//p' | head -n 1
-            return 0
-        fi
+# lemond_proc: which PID is lemond itself. The box's config.json may lag the running server (v2026.51 on
+# the development box carried a stale "port" line while init started `lemond --port 13300`), and port
+# 13305 can be held by a NON-lemond local forwarder (there it was a python proxy in front of lemond), so
+# the listener on $PORT alone is not proof of identity. lemond is found by its cmdline: a process whose
+# argv[0] basename is `lemond` and that carries `--port <N>` binds the truth about its own port; one without a
+# matching --port is still the server when the config is stale (step 2). Only when no lemond cmdline is
+# readable at all (hidepid) does the listener's fd holder answer (step 3, unconfirmed). /proc/net/tcp6 is
+# read as well: a lemond bound on :: lists only there.
+LEMONADE_PROC=${LEMONADE_PROC:-/proc}
+lemond_scan_cmdlines() {   # prints "<pid><TAB><cmdline with NULs as spaces>" for every process whose argv[0] is lemond
+    for d in "$LEMONADE_PROC"/[0-9]*; do
+        _lc=$( { tr '\0' ' ' < "$d/cmdline"; } 2> /dev/null) || continue
+        # argv[0] only (T23 caveat 1: the substring anywhere in a command line is not identity): the program is
+        # `lemond` by its own basename -- /opt/1bit-package/bin/lemond, or the bare `lemond` init execs. A vim on
+        # a notes file that mentions lemond, a lemond-helper script or the proxy in front of it are not the server,
+        # and their environment must not be judged.
+        case ${_lc%% *} in lemond|*/lemond) printf '%s\t%s\n' "${d##*/}" "$_lc" ;; esac
+    done
+}
+lemond_proc() {   # prints "<pid><TAB><cmdline>"; returns 0 only when a lemond is visible
+    # 1. the lemond whose --port names our resolved port: that is the server these rows mean
+    #    (cmdlines carry a trailing space from the NUL translation, so " --port N " is the exact argument)
+    _lp_hit=$(lemond_scan_cmdlines | awk -v p=" --port $PORT " 'index(" " $0 " ", p) { print; exit }')
+    [ -n "$_lp_hit" ] && { printf '%s\n' "$_lp_hit"; return 0; }
+    # 2. any other lemond: the config is stale, or it was started without --port; the first is the answer
+    _lp_any=$(lemond_scan_cmdlines | head -n 1)
+    [ -n "$_lp_any" ] && { printf '%s\n' "$_lp_any"; return 0; }
+    # 3. no cmdline visible (hidepid) but a listener on $PORT: judge it as before, unconfirmed. tcp6 read as
+    #    well (a :: bound listener lists only there); first LISTEN inode across both wins; the holder is the
+    #    process whose fd carries the inode (like the pre-fix walk, minus ls).
+    _ino=$(awk -v p="$(printf ':%04X' "$PORT")" '$2 ~ p"$" && $4 == "0A" { print $10; exit }' "$LEMONADE_PROC/net/tcp" "$LEMONADE_PROC/net/tcp6" 2> /dev/null)
+    [ -n "$_ino" ] || return 1
+    for d in "$LEMONADE_PROC"/[0-9]*; do
+        for _f in "$d"/fd/*; do
+            [ "$(readlink "$_f" 2> /dev/null)" = "socket:[$_ino]" ] && { printf '%s\t\n' "${d##*/}"; return 0; }
+        done
     done
     return 1
 }
+lemond_pid() {   # prints just the pid, empty when lemond_proc could not find one
+    lemond_proc | cut -f1
+}
+lemond_key() {
+    _lk_d=$(lemond_pid); [ -n "$_lk_d" ] || return 1
+    tr '\0' '\n' < "$LEMONADE_PROC/$_lk_d/environ" 2>/dev/null | sed -n 's/^LEMONADE_API_KEY=//p' | head -n 1
+}
 # The running lemond's whole environment, for the rows that judge what its backend children inherit (hrx-recipe,
-# engine#3399). Same process lookup as lemond_key: the listener on the Lemonade port, found by its socket inode, so a
-# second lemond or a launcher shell beside it is not mistaken for the server. Nothing printed when it cannot be read.
+# engine#3399). Same process lookup as lemond_key: lemond's own pid, by cmdline (see lemond_proc), so the
+# proxy in front of it is never mistaken for the server. Nothing printed when it cannot be read.
 lemond_environ() {
-    _le_ino=$(awk -v p="$(printf ':%04X' "$PORT")" '$2 ~ p"$" && $4 == "0A" { print $10; exit }' /proc/net/tcp 2>/dev/null)
-    [ -n "$_le_ino" ] || return 1
-    for _le_d in /proc/[0-9]*; do
-        if ls -l "$_le_d/fd" 2> /dev/null | grep -q "socket:\[$_le_ino\]"; then
-            tr '\0' '\n' < "$_le_d/environ" 2> /dev/null
-            return 0
-        fi
-    done
-    return 1
+    _le_d=$(lemond_pid); [ -n "$_le_d" ] || return 1
+    tr '\0' '\n' < "$LEMONADE_PROC/$_le_d/environ" 2>/dev/null
+    return 0
 }
 
 KEY=$(lemond_key)
@@ -4857,8 +4924,10 @@ if [ ! -x "$LEMDIR/lemond-onebit" ]; then
     skip hrx-recipe "no $LEMDIR/lemond-onebit on this image: Lemonade is not started through the release package's launcher"
 elif ! grep -qE '"recipe"[[:space:]]*:[[:space:]]*"llamacpp-hrx"' "$CATALOG" 2> /dev/null; then
     skip hrx-recipe "the catalogue ships no *-HRX row (recipe llamacpp-hrx), so no upstream HRX recipe is offered"
+elif _hrx_lp=$(lemond_pid) && [ -z "$_hrx_lp" ]; then
+    skip hrx-recipe "cannot find the running lemond (no lemond process: no Lemonade listener on $PORT, or this check is not root): run it as root on the booted image"
 elif ! _hrx_all=$(lemond_environ) || [ -z "$_hrx_all" ]; then
-    skip hrx-recipe "cannot read the running lemond's environment (no Lemonade listener on $PORT, or this check is not root): run it as root on the booted image"
+    skip hrx-recipe "the running lemond's environment cannot be read ($LEMONADE_PROC/$_hrx_lp/environ, or this check is not root)"
 else
     _hrx_val=$(printf '%s\n' "$_hrx_all" | sed -n 's/^LEMONADE_HRX_HRX_BIN=//p' | head -1)
     _hrx_exists=0 _hrx_exec=0

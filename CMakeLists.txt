@@ -1149,6 +1149,8 @@ add_test(NAME halogen_refusal COMMAND bash ${CMAKE_SOURCE_DIR}/tests/halogen_ref
 add_test(NAME strata_refusal COMMAND bash ${CMAKE_SOURCE_DIR}/tests/strata_refusal_test.sh $<TARGET_FILE:onebit>)
 # engine#3855: a libosmos pack (osmos.json) loads natively in serve (stock GGUF, --ple, delta/patch cache)
 add_test(NAME osmos_pack_serve COMMAND bash ${CMAKE_SOURCE_DIR}/tests/osmos_pack_serve_test.sh $<TARGET_FILE:onebit>)
+# engine#3855: malformed/incomplete packs keep their named manifest refusals (the old structural refusal is gone)
+add_test(NAME osmos_pack_refusal COMMAND bash ${CMAKE_SOURCE_DIR}/tests/osmos_pack_refusal_test.sh $<TARGET_FILE:onebit>)
 # engine#3850: a DSpark draft head is a drafter, not a model -- refused by its general.architecture
 add_test(NAME dspark_head_refusal COMMAND bash ${CMAKE_SOURCE_DIR}/tests/dspark_head_refusal_test.sh $<TARGET_FILE:onebit>)
 # engine#1594: every target ci.yml's `cmake --build --target …` list names must exist in the configuration ci.yml

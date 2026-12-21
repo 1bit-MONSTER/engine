@@ -52,6 +52,27 @@ PrismML Ternary Bonsai (https://huggingface.co/prism-ml, https://github.com/Pris
   prism.hadamard.* format of these models; those files carry the MIT notice in full.
   Thanks to PrismML for training ternary models and publishing the format and code.
 
+Strata (https://github.com/Niko1221/Strata, https://huggingface.co/strata-engine)
+  Copyright (c) 2026 Niko1221 and the Strata contributors
+  License: MIT. Models from strata-engine/* on Hugging Face and Strata's release binaries are
+  downloaded by the user, not redistributed. tools/strata_reader.py is our own code written from
+  the public MIT reader/writer (engine/include/strata/artifact/strata_layout.hpp,
+  engine/include/strata/artifact/strata_reader.hpp, engine/src/artifact/strata_reader.cpp,
+  terminal/strata_control/strata_manifest.py at 1503ce9) to read the `.strata` v1.x container and
+  its Section 0 manifest; no Strata code is linked, copied or shipped, and the format facts are
+  attributed there and in the tool's header. Thanks to Niko1221 and the Strata contributors for
+  publishing the format and the packs.
+
+libosmos (https://github.com/mrsirg97-rgb/libosmos, https://huggingface.co/mrsirg97-rgb)
+  Copyright (c) 2026 mrsirg97-rgb
+  License: MIT. Pack files on Hugging Face are downloaded by the user, not redistributed.
+  tools/osmos_pack_reader.py and app/osmos_pack.{h,cpp} are our own code written from the public MIT
+  tools (tools/install/manifest.py, tools/install/overlay_q4x.py, tools/convert/gguf_assemble.py,
+  tools/convert/gguf_delta.py at 0d26ae1) to read a pack's `osmos.json`, assemble base/delta/patch
+  shards bit-exactly and decode the XOR overlay; no libosmos code is linked, copied or shipped, and
+  the format facts are attributed there and in the file headers. Thanks to mrsirg97-rgb for
+  publishing the format and the packs.
+
 Qwen3.8 Flash DGX UltraFast (https://github.com/dime-online/qwen3.8-Flash-DGX-UltraFast)
   Copyright 2026 dime-online (https://github.com/dime-online)
   License: Apache-2.0. config/draft-vocab/qwen38-en-code-65536.txt is its 65,536-id

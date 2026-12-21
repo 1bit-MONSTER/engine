@@ -138,6 +138,7 @@
 #include "embed_serve.h"  // the embedding role served in-process from a 1-bit container (engine#1311)
 #include "hf2gguf.h"  // engine#3857 item 2: an HF safetensors checkpoint converts itself on `serve -m`
 #include "hf_pack.h"  // the cache layer of that conversion (app/hf_pack.cpp, mirrors genai_pack)
+#include "osmos_pack.h"  // engine#3855: a libosmos pack (osmos.json) resolves itself on `serve -m`
 #ifdef ONEBIT_LAYA
 #include "encoder.h"
 #include "models.h"
@@ -622,16 +623,9 @@ bool strata_file(const std::string& model) {
     return f.read(magic, 8) && std::memcmp(magic, "STRATA\0\1", 8) == 0;
 }
 
-// A libosmos pack (osmos.json, MIT): a folder its installer writes. `model` is a stock GGUF shard; everything
-// else in the folder -- `picks`, a `drafter` (.bin, a `dspark/` dir, or the literal "inline"), `lsa`, an
-// `overlay` the installer merged in, an external Engram table, an `npu` kernel set -- is read by libosmos' own
-// runtime. None of it is read here, so serving a pack would be the base model and not the pack. The structure
-// is the folder's manifest; a path that does not exist is named the same way.
-bool osmos_pack(const std::string& model) {
-    std::error_code ec;
-    if (fs::is_directory(model, ec)) return fs::exists(fs::path(model) / "osmos.json", ec);
-    return fs::path(model).filename() == "osmos.json";
-}
+// A libosmos pack (osmos.json, MIT) is read natively by app/osmos_pack.*: its model/shards are stock GGUF (or a
+// delta/patch assembled once into the model cache), its Engram table maps to --ple, a GGUF drafter maps to
+// --mtp/--dflash, and libosmos-only sidecars are validated and named rather than silently dropped.
 
 // A DSpark draft head (antirez/deepseek-v4-gguf, general.architecture = "deepseek4-dspark"): an mtp.* block of
 // three stages that taps a DeepSeek-V4-Flash trunk and drafts for it, so it cannot generate on its own. Judged by
@@ -7022,14 +7016,23 @@ int run_serve(int argc, char** argv) {
             "Inkling-2-Mini, Hy4-Flash and Ling-3.2-Air each have one. Qwen4-35B-A3B's -PLE-*.gguf beside the pack "
             "is only its PLE table -- attach it with --ple beside that GGUF, it is not a model (docs/serve.md)");
     }
-    if (osmos_pack(o.model)) {
-        // engine#3855: a pack is a folder with a manifest, so it is refused by structure, before any route decides.
-        // Its GGUF does load here; the pack does not, because the side files that make it a pack are libosmos' own.
-        throw std::runtime_error(o.model + " is a libosmos pack (osmos.json): the pack is the stock GGUF that "
-            "\"model\" names plus the side files libosmos' own runtime reads -- picks, a drafter, lsa, an overlay, an "
-            "external Engram table, an npu kernel set -- and none of those are read here, so serving it would be the "
-            "base model and not the pack. Serve the GGUF that osmos.json names (--device hrx or cpu), and pass the "
-            "pack's Engram table with --ple (docs/serve.md)");
+    if (onebit::osmos::is_pack(o.model)) {
+        // engine#3855: libosmos pack (osmos.json). Its model/shards are stock GGUF (or delta/patch reconstructed
+        // once into the model cache); the pack reader maps table/engram to --ple, a GGUF drafter to --mtp/--dflash,
+        // and names sidecars this engine does not consume instead of silently dropping them.
+        if (o.device == "npu")
+            throw std::runtime_error("--device npu serves an NPU pack or a Q4NX model directory; " +
+                                     fs::path(o.model).filename().string() +
+                                     " is a libosmos pack whose model is a GGUF, which the llama.cpp devices serve -- "
+                                     "pass --device hrx or cpu (nothing was assembled)");
+        onebit::osmos::Plan plan = onebit::osmos::prepare(o.model, q4nx_cache_root());
+        for (const auto& note : plan.notes) std::fprintf(stderr, "%s\n", note.c_str());
+        o.model = plan.model;
+        if (o.ple.empty()) o.ple = plan.ple;
+        else o.ple.insert(o.ple.end(), plan.ple.begin(), plan.ple.end());
+        if (o.mmproj.empty()) o.mmproj = plan.mmproj;
+        if (o.mtp.empty()) o.mtp = plan.mtp;
+        if (o.dflash.empty()) o.dflash = plan.dflash;
     }
 #ifdef ONEBIT_NPU_HOST
     // engine#3864: a vendor-compiled image pack is refused by name and structure, before any route decides.

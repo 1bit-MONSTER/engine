@@ -374,7 +374,7 @@ the box could not run the gate (lock timeout, a model or base file missing, memo
 
 ## The NPU serve check (`tools/npu_serve_smoke.py`)
 
-The `npu` phase above checks the NPU engine through a private checker. It does not start `1bit serve`,
+The `npu` phase above checks the NPU engine through a closed-source checker. It does not start `1bit serve`,
 so it cannot see what engine#2102 and #2106 are about: a shipped binary whose serve quietly takes the
 slow per-op route. That serve still answers, correctly, at about 2 tok/s where the fast route gives 80
 to 100, so a check that asks "did it answer" passes on the wrong route.

@@ -443,8 +443,11 @@ def _golden_self_test() -> int:
     c0 = float(decode_codebook(np.array([0], dtype=np.uint16), "mul1")[0])
     want = np.zeros((kd, 128), dtype=np.float64)
     want[0, 0] = c0 * 128.0
+    # The two float64 Hadamard matmuls cancel otherwise-exact zero entries; BLAS reduction order
+    # leaves ~1e-12 here on some numpy/BLAS builds (review: numpy 2.5.2 measured wd[0,0] off by
+    # 1.7e-12 from -442.0), so compare with an absolute tolerance that covers that cancellation.
     one("dense oracle: all-zero trellis gives c0 * (H 1)(H 1)^T / 128 = c0 at [0,0] only",
-        wd.shape == (kd, 128) and np.allclose(wd, want, rtol=0, atol=1e-12))
+        wd.shape == (kd, 128) and np.allclose(wd, want, rtol=0, atol=1e-9))
     # Non-square orientation: trellis (in/16, out/16) -> W (in, out); 256 out = two 128 blocks.
     tz2 = np.zeros((kd // 16, 256 // 16, 64), dtype=np.int16)
     wn = dequant(tz2, np.ones(kd, np.float16), np.ones(256, np.float16), 4, "mul1")
@@ -452,7 +455,7 @@ def _golden_self_test() -> int:
     want2[0, 0] = c0 * 128.0
     want2[0, 128] = c0 * 128.0
     one("dense oracle keeps (in, out) orientation on a 128x256 rectangular tensor",
-        wn.shape == (128, 256) and np.allclose(wn, want2, rtol=0, atol=1e-12))
+        wn.shape == (128, 256) and np.allclose(wn, want2, rtol=0, atol=1e-9))
 
     # 7. Golden decode + tiled/rotated digests on deterministic fixtures, pinned against the
     #    ExLlamaV3 reference reconstruction. `dequant_rotated` is fp16 (exact bytes portable).

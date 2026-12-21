@@ -785,11 +785,14 @@ add_test(NAME exl3_inventory_selftest COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/
 # (engine#4166).
 add_test(NAME exl3_tile_selftest COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/exl3_tile.py --self-test
          WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
-# S0 EXL3 CPU reference decoder / kernel test oracle: every codebook (3INST/MCG/MUL1), K=1..8 and half
-# rates, legacy su/sv signs, suh/svh + 128-block Sylvester Hadamard, tile permutation and SWAP16 ring
-# windows. `dequant(trellis, suh, svh, K, codebook)` is the numpy oracle; its self-test pins codebook,
-# window and rotated-decoded digests against the ExLlamaV3 CPU reference and dense samples within 1e-11
-# (the reference float64 agreement is ~4e-16 relative). numpy only, no model, no device; skip (77) without it.
+# S0/S3-prep EXL3 CPU reference decoder / kernel test oracle: every codebook (3INST/MCG/MUL1) across every
+# bitrate (K=1..8 and half 1.5..7.5 -- 45 codebook x K pairs), shapes (rotated 1x1/1x4/4x1/8x8/5x7 tile
+# grids, dense non-square 128x256 and multi-block 256x384/256x128, legacy su/sv across codebooks), suh/svh
+# + 128-block Sylvester Hadamard, tile permutation and SWAP16 ring windows. `dequant(trellis, suh, svh, K, codebook)` is
+# the numpy oracle; its self-test pins codebook, window and rotated-decoded digests against the ExLlamaV3
+# CPU reference and dense samples within 1e-11 (the reference float64 agreement is ~4e-16 relative). Real
+# tensors are checked only for checkpoints on disk (currently ZR1 mul1 K=4/K=6; other codebook/rate real
+# checkpoints need sizes first before any pull). numpy only, no model, no device; skip (77) without it.
 add_test(NAME exl3_oracle_selftest COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/exl3_oracle.py --self-test
          WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 set_tests_properties(exl3_oracle_selftest PROPERTIES SKIP_RETURN_CODE 77)

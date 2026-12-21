@@ -254,8 +254,16 @@ def main(argv):
     mc_emb = subprocess.run(mc_cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=30)
     mc_child = subprocess.run(mc_cmd + ["--llama-child"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                               text=True, timeout=30)
-    check(mc_emb.returncode == 0 and mc_emb.stdout == mc_child.stdout,
-          "--mem-check --parallel 8 embedded prices the same as the child", mc_emb.stdout[-300:])
+    def mem_price(out):
+        # The line ends with ", free <X> GiB (MemAvailable <Y> GiB)"; that reading moves between the two
+        # processes with box memory, so compare only the price itself ("need ... at ..."), not the whole
+        # stdout (comparing full output made this row order/timing-sensitive; pin bump #4717 exposed it).
+        return [line.split(", free ", 1)[0] for line in out.splitlines()
+                if ": fits:" in line or ": does not fit:" in line]
+    price_emb, price_child = mem_price(mc_emb.stdout), mem_price(mc_child.stdout)
+    check(mc_emb.returncode == 0 and mc_child.returncode == 0 and bool(price_emb) and price_emb == price_child,
+          "--mem-check --parallel 8 embedded prices the same as the child",
+          f"embedded={price_emb!r} child={price_child!r} emb_rc={mc_emb.returncode} child_rc={mc_child.returncode}")
     emb = Serve(binary, model, [], os.path.join(scratch, "embed.log"))
     ref = Serve(binary, model, ["--llama-child", "--llama-server", child], os.path.join(scratch, "child.log"))
     try:

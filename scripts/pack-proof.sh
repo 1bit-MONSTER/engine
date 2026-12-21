@@ -31,17 +31,26 @@
 # The version is normalized exactly as the packer normalizes it (scripts/pack-version.sh), so the tag a
 # cut carries works here too: rc-2026-11-07-c32 finds 1bit-engine_2026.11.07.c32_amd64.deb.
 #
-# The rows and what each one means:
-#   deb      ubuntu:26.04          apt-get install ./1bit-engine_<version>_amd64.deb
-#   rpm      fedora:latest         dnf install ./1bit-engine-<version>-1.x86_64.rpm
-#   rpm      opensuse/tumbleweed   zypper install ./... (the same file: one rpm for both families)
-#   arch     archlinux:latest      pacman -U ./1bit-engine-<version>-1-x86_64.pkg.tar.zst
-#   tarball  ubuntu:26.04          tar -C / --zstd --no-same-owner --no-overwrite-dir -xf ...
-#   same     ubuntu:26.04          the four unpacked as root: paths, modes, owner, sizes, sha256
+# The rows and what each one means (images pinned by manifest-list digest; linux/amd64 pull sizes
+# at 2026-12-21: ubuntu ~40.2 MiB, fedora ~68.6 MiB, opensuse/tumbleweed ~41.8 MiB, archlinux ~127.5 MiB):
+#   deb      ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
+#            apt-get install ./1bit-engine_<version>_amd64.deb
+#   rpm      fedora:45@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c
+#            dnf install ./1bit-engine-<version>-1.x86_64.rpm (fedora:latest is the same digest today)
+#   rpm      opensuse/tumbleweed@sha256:dd7e9edd19338c24d47f6cc6b3f256abb2792e7f143de8b796e3e27a131a7a4d
+#            zypper install ./... (the same file: one rpm for both families)
+#   arch     archlinux@sha256:41533ff3bb032b592d715e3b9cb77853bb2135778af096eb618cec6e80eac08c
+#            pacman -U ./1bit-engine-<version>-1-x86_64.pkg.tar.zst (pack-distro builds with the pinned
+#            archlinux:base-20261108.0.623074@sha256:d4594bb2300cba11f41c2f27923eb56f63d9988909c402f9c95517d1e362c899)
+#   tarball  ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
+#            tar -C / --zstd --no-same-owner --no-overwrite-dir -xf ...
+#   same     ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
+#            the four unpacked as root: paths, modes, owner, sizes, sha256
 #
 # The deb/rpm/arch rows check removal too (nothing of the payload may be left); the tarball row does
 # not, because a tarball has nothing to uninstall. The images are the distributions the release says
-# it supports, named once here so a release cannot quietly prove itself on something else.
+# it supports, named once here and pinned by digest so a release cannot quietly prove itself on
+# something else.
 set -uo pipefail
 
 # usage(): the header comment as prose, anchored on the comment block rather than a line range -- two of these ranges had
@@ -95,7 +104,7 @@ case $shim in *"version: "*"("*) ;; *) echo "the shim did not run: $shim"; exit 
 echo "shim: $shim"
 '
 
-run_row "deb, ubuntu 26.04" ubuntu:26.04 "
+run_row "deb, ubuntu 26.04" ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd "
 apt-get update -qq >/dev/null 2>&1 || { echo 'apt-get update failed'; exit 1; }
 apt-get install -y -qq /pkg/$deb >/dev/null 2>&1 || { echo 'apt-get install failed'; exit 1; }
 $body
@@ -103,16 +112,14 @@ apt-get remove -y -qq 1bit-engine >/dev/null 2>&1 || { echo 'apt-get remove fail
 [ ! -e /opt/1bit/engine/1bit ] || { echo 'the payload survived the removal'; exit 1; }
 "
 
-# moving-ref: the proof is that the package installs on this distro as a user pulls it today, so the newest image is the point
-run_row "rpm, fedora" fedora:latest "
+run_row "rpm, fedora" fedora:45@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c "
 dnf -y -q install /pkg/$rpm >/dev/null 2>&1 || { echo 'dnf install failed'; exit 1; }
 $body
 dnf -y -q remove 1bit-engine >/dev/null 2>&1 || { echo 'dnf remove failed'; exit 1; }
 [ ! -e /opt/1bit/engine/1bit ] || { echo 'the payload survived the removal'; exit 1; }
 "
 
-# moving-ref: the proof is that the package installs on this distro as a user pulls it today, so the newest image is the point
-run_row "rpm, opensuse tumbleweed" opensuse/tumbleweed:latest "
+run_row "rpm, opensuse tumbleweed" opensuse/tumbleweed@sha256:dd7e9edd19338c24d47f6cc6b3f256abb2792e7f143de8b796e3e27a131a7a4d "
 zypper --non-interactive --gpg-auto-import-keys install --allow-unsigned-rpm /pkg/$rpm >/dev/null 2>&1 ||
     { echo 'zypper install failed'; exit 1; }
 $body
@@ -120,8 +127,7 @@ zypper --non-interactive remove 1bit-engine >/dev/null 2>&1 || { echo 'zypper re
 [ ! -e /opt/1bit/engine/1bit ] || { echo 'the payload survived the removal'; exit 1; }
 "
 
-# moving-ref: the proof is that the package installs on this distro as a user pulls it today, so the newest image is the point
-run_row "arch, pacman" archlinux:latest "
+run_row "arch, pacman" archlinux@sha256:41533ff3bb032b592d715e3b9cb77853bb2135778af096eb618cec6e80eac08c "
 pacman -Sy --noconfirm >/dev/null 2>&1 || { echo 'pacman -Sy failed'; exit 1; }
 pacman -U --noconfirm /pkg/$arch_pkg >/dev/null 2>&1 || { echo 'pacman -U failed'; exit 1; }
 $body
@@ -131,7 +137,7 @@ pacman -R --noconfirm 1bit-engine >/dev/null 2>&1 || { echo 'pacman -R failed'; 
 
 # the tarball, exactly as the guide documents it, as root: the archive's members are root's, and the
 # extraction leaves the directories that are not ours alone even without the flags that would protect them
-run_row "tarball, extracted as root" ubuntu:26.04 "
+run_row "tarball, extracted as root" ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd "
 apt-get update -qq >/dev/null 2>&1 || { echo 'apt-get update failed'; exit 1; }
 apt-get install -y -qq zstd libgomp1 libssl3t64 libzstd1 libpcre2-8-0 >/dev/null 2>&1 ||
     { echo 'installing the deps the .deb declares failed'; exit 1; }
@@ -147,7 +153,7 @@ $body
 "
 
 # and the four carry the same thing, compared as root so each archive's own owner is what is read
-run_row "the four packages are one payload" ubuntu:26.04 "
+run_row "the four packages are one payload" ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd "
 apt-get update -qq >/dev/null 2>&1 && apt-get install -y -qq rpm2cpio cpio zstd >/dev/null 2>&1 ||
     { echo 'installing rpm2cpio/cpio/zstd failed'; exit 1; }
 w=\$(mktemp -d); cd \"\$w\"; mkdir deb rpm arch tar

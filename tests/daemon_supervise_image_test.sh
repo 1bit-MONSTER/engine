@@ -115,7 +115,8 @@ check $? "the scripts are at the image's own absolute paths and /data is a mount
 # ── a real crash on the image layout: lemond and the companions watcher ───────────────────────────────────────────
 /etc/init.d/10lemonade start > "$w/lem-start.out" 2>&1; rc=$?
 wait_for alive /run/lemond-onebit-supervisor.pid && wait_for alive /run/lemond-onebit.pid &&
-    wait_for alive /run/1bit-loom-companions.pid && alive /run/1bit-loom-companions-supervisor.pid
+    wait_for alive /run/1bit-loom-companions.pid && alive /run/1bit-loom-companions-supervisor.pid &&
+    wait_for grep -q "lemond-stderr-" /var/log/lemond-onebit.log 2> /dev/null
 check $? "10lemonade start (image path): lemond and companions run under 1bit-supervise (rc $rc)"
 [ "$rc" = 0 ] && [ "$(count /data/started-lemond)" = 1 ] && [ "$(count /data/started-companions)" = 1 ] &&
     grep -q "started under 1bit-supervise" "$w/lem-start.out"
@@ -123,7 +124,8 @@ check $? "10lemonade start: both started once on the image layout, message says 
 [ "$(/etc/init.d/10lemonade status 2> /dev/null)" = running ]; check $? "10lemonade status: running"
 lp=$(cat /run/lemond-onebit.pid 2> /dev/null)
 kill -9 "$lp" 2> /dev/null
-wait_for sh -c "test \"\$(cat /run/lemond-onebit.pid 2> /dev/null)\" != '$lp' && kill -0 \"\$(cat /run/lemond-onebit.pid 2> /dev/null)\" 2> /dev/null"
+wait_for sh -c "test \"\$(cat /run/lemond-onebit.pid 2> /dev/null)\" != '$lp' && kill -0 \"\$(cat /run/lemond-onebit.pid 2> /dev/null)\" 2> /dev/null" &&
+    wait_for sh -c "[ \"\$(wc -l < /data/started-lemond)\" -ge 2 ]"
 check $? "image layout: kill -9 lemond -> a new lemond pid is alive without anyone restarting the service (old $lp)"
 [ "$(count /data/started-lemond)" = 2 ] &&
     grep -q "1bit-supervise\[lemond\]: child exited rc=137 after .*s; restart 1/5 in 120s" /var/log/lemond-onebit.log
@@ -132,19 +134,22 @@ grep -q "lemond-stdout-$lp" /var/log/lemond-onebit.log && grep -q "lemond-stderr
 check $? "image layout: lemond's stdout AND stderr are in /var/log/lemond-onebit.log (the supervisor does not discard fd 2)"
 cp_=$(cat /run/1bit-loom-companions.pid 2> /dev/null)
 kill -9 "$cp_" 2> /dev/null
-wait_for sh -c "test \"\$(cat /run/1bit-loom-companions.pid 2> /dev/null)\" != '$cp_' && kill -0 \"\$(cat /run/1bit-loom-companions.pid 2> /dev/null)\" 2> /dev/null"
+wait_for sh -c "test \"\$(cat /run/1bit-loom-companions.pid 2> /dev/null)\" != '$cp_' && kill -0 \"\$(cat /run/1bit-loom-companions.pid 2> /dev/null)\" 2> /dev/null" &&
+    wait_for sh -c "[ \"\$(wc -l < /data/started-companions)\" -ge 2 ]"
 check $? "image layout: kill -9 the companions watcher -> it comes back too"
 grep -q "1bit-supervise\[companions\]: child exited rc=137" /var/log/1bit-loom-companions.log
 check $? "image layout: the companions restart is in /var/log/1bit-loom-companions.log"
 
 # ── clean stop during 1bit-update: the updater's web-password path + a crashed proxy on the image layout ───────────
 /etc/init.d/24onboard-webapp start > "$w/web-start.out" 2>&1; rc=$?
-wait_for alive /run/1bit-webapp-supervisor.pid && wait_for alive /run/1bit-webapp.pid
+wait_for alive /run/1bit-webapp-supervisor.pid && wait_for alive /run/1bit-webapp.pid &&
+    wait_for grep -q "proxy-stderr-" /var/log/1bit-webapp.log 2> /dev/null
 check $? "24onboard-webapp start (image path): the proxy runs under 1bit-supervise (rc $rc)"
 [ "$rc" = 0 ] && [ "$(count /data/started-proxy)" = 1 ]; check $? "24onboard-webapp start: one proxy process"
 wp=$(cat /run/1bit-webapp.pid 2> /dev/null)
 kill -9 "$wp" 2> /dev/null
-wait_for sh -c "test \"\$(cat /run/1bit-webapp.pid 2> /dev/null)\" != '$wp' && kill -0 \"\$(cat /run/1bit-webapp.pid 2> /dev/null)\" 2> /dev/null"
+wait_for sh -c "test \"\$(cat /run/1bit-webapp.pid 2> /dev/null)\" != '$wp' && kill -0 \"\$(cat /run/1bit-webapp.pid 2> /dev/null)\" 2> /dev/null" &&
+    wait_for sh -c "[ \"\$(wc -l < /data/started-proxy)\" -ge 2 ]"
 check $? "image layout: kill -9 the web app proxy -> a new proxy pid is alive"
 grep -q "1bit-supervise\[webapp\]: child exited rc=137" /var/log/1bit-webapp.log
 check $? "image layout: the webapp restart is in /var/log/1bit-webapp.log"
@@ -153,7 +158,8 @@ check $? "image layout: the proxy's stdout AND stderr are in /var/log/1bit-webap
 # the exact command 1bit-update --web-password / --web-password-off runs after the credential changes
 old=$(cat /run/1bit-webapp-supervisor.pid 2> /dev/null); n0=$(count /data/started-proxy)
 sh /etc/init.d/24onboard-webapp restart > /dev/null 2>&1; rc=$?
-wait_for alive /run/1bit-webapp-supervisor.pid && wait_for alive /run/1bit-webapp.pid && sleep 1
+wait_for alive /run/1bit-webapp-supervisor.pid && wait_for alive /run/1bit-webapp.pid &&
+    wait_for sh -c "[ \"\$(wc -l < /data/started-proxy)\" -ge $((n0 + 1)) ]" && sleep 0.5
 new=$(cat /run/1bit-webapp-supervisor.pid 2> /dev/null)
 r=1
 if [ "$rc" = 0 ] && [ -n "$new" ] && [ "$new" != "$old" ] && ! kill -0 "$old" 2> /dev/null &&

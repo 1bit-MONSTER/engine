@@ -75,7 +75,7 @@ wait_for alive "$T1/pid"; check $? "helper: starts the daemon, writes supervisor
 c1=$(cat "$T1/pid" 2> /dev/null)
 [ "$(cat "$T1/sup" 2> /dev/null)" = "$sup1" ]
 check $? "helper: the pidfile holds the supervisor's own pid ($sup1)"
-[ "$(awk '{print $4}' "/proc/$c1/stat" 2> /dev/null)" = "$sup1" ]
+[ "$(sed 's/.*) //' "/proc/$c1/stat" 2> /dev/null | cut -d ' ' -f 2)" = "$sup1" ]
 check $? "helper: the child is a direct child of the supervisor (ppid = supervisor pid)"
 grep -q "start $c1 argv1=\[two words\]" "$T1/starts"
 check $? "helper: an argument with spaces reaches the child as ONE argument (no sh -c, argv kept)"
@@ -96,6 +96,7 @@ check $? "helper: the daemon's stdout AND stderr reach the log the init script r
 kill -9 "$c1" 2> /dev/null
 wait_for sh -c "test \"\$(cat '$T1/pid' 2>/dev/null)\" != '$c1' && kill -0 \"\$(cat '$T1/pid' 2>/dev/null)\" 2>/dev/null"
 check $? "helper: a killed daemon (SIGKILL) is restarted (new child pid, alive)"
+wait_for sh -c "[ \"\$(wc -l < '$T1/starts')\" -ge 2 ]"
 [ "$(count "$T1/starts")" = 2 ] && grep -q "child exited rc=137 after .*s; restart 1/5 in 120s" "$T1/log"
 check $? "helper: the restart is counted and logged (restart 1/5, rc 137)"
 c2=$(cat "$T1/pid" 2> /dev/null)
@@ -234,12 +235,14 @@ check $? "10lemonade start again while running: refused as already running, no s
 lc1=$(cat "$TL/lemond.pid" 2> /dev/null)
 kill -9 "$lc1" 2> /dev/null
 wait_for sh -c "test \"\$(cat '$TL/lemond.pid' 2>/dev/null)\" != '$lc1' && kill -0 \"\$(cat '$TL/lemond.pid' 2>/dev/null)\" 2>/dev/null"
+wait_for sh -c "[ \"\$(wc -l < '$TL/lemond.starts')\" -ge 2 ]"
 check $? "10lemonade: a crashed lemond (SIGKILL) comes back on its own (new pid, alive)"
-grep -q "1bit-supervise\[lemond\]: child exited rc=137 after .*s; restart 1/5 in 120s" "$TL/lemond.log"
+wait_for sh -c "grep -q 'restart 1/5' '$TL/lemond.log' 2>/dev/null" && grep -q "1bit-supervise\[lemond\]: child exited rc=137 after .*s; restart 1/5 in 120s" "$TL/lemond.log"
 check $? "10lemonade: the restart is in lemond's own log (/var/log/lemond-onebit.log)"
 cc1=$(cat "$TL/comp.pid" 2> /dev/null)
 kill -9 "$cc1" 2> /dev/null
 wait_for sh -c "test \"\$(cat '$TL/comp.pid' 2>/dev/null)\" != '$cc1' && kill -0 \"\$(cat '$TL/comp.pid' 2>/dev/null)\" 2>/dev/null"
+wait_for sh -c "[ \"\$(wc -l < '$TL/comp.starts')\" -ge 2 ]"
 check $? "10lemonade: a crashed companions watcher comes back too"
 sh "$TL/10lemonade" stop > /dev/null 2>&1; rc=$?
 dead "$TL/lemond.sup" && dead "$TL/lemond.pid" && dead "$TL/comp.sup" && dead "$TL/comp.pid" &&
@@ -300,22 +303,30 @@ WEB_STARTS=$TW/web.starts ONEBIT_SUPERVISE=$SUP ONEBIT_WEBAPP_PORT=18099 \
 wait_for alive "$TW/web.pid" && alive "$TW/web.sup"
 r2=$?
 check $r2 "24onboard-webapp start: the proxy runs under a supervisor (rc $rc)"
+wait_for sh -c "[ \"\$(wc -l < '$TW/web.starts')\" -ge 1 ]"
 [ "$(count "$TW/web.starts")" = 1 ]; check $? "24onboard-webapp start: one proxy process"
 WEB_STARTS=$TW/web.starts ONEBIT_SUPERVISE=$SUP ONEBIT_WEBAPP_PORT=18099 \
     sh "$TW/24onboard-webapp" start > /dev/null 2>&1
 [ "$(count "$TW/web.starts")" = 1 ]
 check $? "24onboard-webapp start again while running: no second proxy"
 wp1=$(cat "$TW/web.pid" 2> /dev/null)
+n_disc=$(count "$TW/web.starts")
 kill -9 "$wp1" 2> /dev/null
 wait_for sh -c "test \"\$(cat '$TW/web.pid' 2>/dev/null)\" != '$wp1' && kill -0 \"\$(cat '$TW/web.pid' 2>/dev/null)\" 2>/dev/null"
 check $? "24onboard-webapp: a crashed proxy (SIGKILL) comes back on its own (new pid, alive)"
+# wait for the restarted proxy's own start line (it is written when the new process runs, a moment after its pid
+# exists), so n_before counts it: otherwise the restart arms race and read one proxy too many
+wait_for sh -c "[ \"\$(wc -l < '$TW/web.starts')\" -ge $((n_disc + 1)) ]"
 grep -q "1bit-supervise\[webapp\]: child exited rc=137 after .*s; restart 1/5 in 120s" "$TW/web.log"
 check $? "24onboard-webapp: the restart is in the webapp log"
 # restart: exactly what 1bit-update --web-password / --web-password-off runs after the credential changes
 old_sup=$(cat "$TW/web.sup" 2> /dev/null); n_before=$(count "$TW/web.starts")
+[ "$n_before" -ge $((n_disc + 1)) ]
+check $? "24onboard-webapp: the crashed proxy's start line has landed before the restart arm counts (n_before=$n_before)"
 WEB_STARTS=$TW/web.starts ONEBIT_SUPERVISE=$SUP ONEBIT_WEBAPP_PORT=18099 \
     sh "$TW/24onboard-webapp" restart > /dev/null 2>&1; rc=$?
-wait_for alive "$TW/web.sup" && wait_for alive "$TW/web.pid" && sleep 1
+wait_for alive "$TW/web.sup" && wait_for alive "$TW/web.pid" &&
+    wait_for sh -c "[ \"\$(wc -l < '$TW/web.starts')\" -ge $((n_before + 1)) ]" && sleep 0.5
 new_sup=$(cat "$TW/web.sup" 2> /dev/null)
 r3=1
 if [ "$rc" = 0 ] && [ -n "$new_sup" ] && [ "$new_sup" != "$old_sup" ] && ! kill -0 "$old_sup" 2> /dev/null &&

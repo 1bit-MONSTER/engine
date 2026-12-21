@@ -129,7 +129,9 @@ say() {   # a timestamped line in the service's own log (stderr if no log was gi
 now() { date +%s; }
 pid_alive() {   # a pid that exists and is not a zombie (a reaped-away child still answers kill -0)
     [ -n "${1:-}" ] && [ -d "/proc/$1" ] || return 1
-    _st=$(cut -d ' ' -f 3 "/proc/$1/stat" 2> /dev/null)
+    # /proc/pid/stat is "pid (comm) state ppid ...": comm may hold spaces or ')' (e.g. "(Web Content)"), so drop
+    # everything through the LAST ") " and read the state field that follows
+    _st=$(sed 's/.*) //' "/proc/$1/stat" 2> /dev/null | cut -d ' ' -f 1)
     [ "$_st" != Z ]
 }
 ticks_for() {   # SECONDS -> whole TICK slices (at least 1)

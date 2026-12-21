@@ -609,5 +609,47 @@ if command -v mksquashfs > /dev/null 2>&1 && command -v unsquashfs > /dev/null 2
     check $? "shadow_move_plan: no list in either release warns too (rc $rc)"
 fi
 
+# ── the other puppy_*.sfs readers (set_tag, installed_pub, shadow_move_plan) use the same SHA256SUMS record ───────
+# A slot or set directory holding two puppy_*.sfs: the one its SHA256SUMS names is read; with no record naming one
+# the reader gets nothing (and the REFUSED line on stderr) instead of `ls | head -1`'s name order.
+tT=$t/sfs2; mkdir -p "$tT/dir"
+: > "$tT/dir/puppy_a.sfs"; : > "$tT/dir/puppy_b.sfs"
+sf2() {  # fn args...: runs fn in a library subshell with a stub unsquashfs answering for puppy_a / puppy_b
+    ( ONEBIT_UPDATE_LIB=1 LOG=/dev/null; export ONEBIT_UPDATE_LIB LOG; . "$script"
+      unsquashfs() { case "$*" in
+          *-ll*) printf 'drwxr-xr-x squashfs-root\n-rw-r--r-- squashfs-root/etc/init.d/05onboard-data\n' ;;
+          *puppy_a.sfs*release-identity*) printf 'payload=lemonade-onebit-v2026.49\n' ;;
+          *puppy_b.sfs*release-identity*) printf 'payload=lemonade-onebit-v2026.50\n' ;;
+          *puppy_a.sfs*release-pub*) printf '%064d\n' 1 ;;
+          *puppy_b.sfs*release-pub*) printf '%064d\n' 2 ;;
+          *puppy_b.sfs*release-owned*) printf 'etc/init.d/05onboard-data\n' ;;
+      esac; }
+      "$@" ) ; }
+printf 'aa  ./puppy_b.sfs\n' > "$tT/dir/SHA256SUMS"
+[ "$(sf2 set_tag "$tT/dir" 2> "$tT/e1")" = v2026.50 ] && [ ! -s "$tT/e1" ]
+check $? "set_tag: two puppy_*.sfs, SHA256SUMS names puppy_b.sfs -> b's identity (v2026.50), not ls head -1's a"
+[ "$(sf2 installed_pub "$tT/dir" 2> "$tT/e2")" = "$(printf '%064d' 2)" ] && [ ! -s "$tT/e2" ]
+check $? "installed_pub: the same record picks puppy_b.sfs's release key"
+mkdir -p "$tT/one"; : > "$tT/one/puppy_a.sfs"
+[ "$(sf2 set_tag "$tT/one" 2> "$tT/e3")" = v2026.49 ] && [ ! -s "$tT/e3" ]
+check $? "set_tag: one puppy_*.sfs needs no record and is used (as before)"
+rm -f "$tT/dir/SHA256SUMS"
+[ -z "$(sf2 set_tag "$tT/dir" 2> "$tT/e4")" ] && grep -q "REFUSED:" "$tT/e4"
+check $? "set_tag: two puppy_*.sfs and no SHA256SUMS -> no tag, REFUSED on stderr"
+[ -z "$(sf2 installed_pub "$tT/dir" 2> "$tT/e5")" ] && grep -q "REFUSED:" "$tT/e5"
+check $? "installed_pub: two puppy_*.sfs and no SHA256SUMS -> no key, REFUSED on stderr"
+U=$tT/upper; mkdir -p "$U/etc/init.d"; printf 'hand edit\n' > "$U/etc/init.d/05onboard-data"
+printf 'aa  ./puppy_b.sfs\n' > "$tT/dir/SHA256SUMS"
+sf2 shadow_move_plan "$U" "$tT/dir" /nonexistent > "$tT/p1" 2> "$tT/p1.err"; rc=$?
+[ $rc = 0 ] && grep -q "^plan: save layer moves, checked against the new release's etc/1bit/release-owned" "$tT/p1" &&
+    grep -q "^plan: would move /etc/init.d/05onboard-data (file) out of the save layer" "$tT/p1" &&
+    [ -f "$U/etc/init.d/05onboard-data" ]
+check $? "shadow_move_plan: two puppy_*.sfs + SHA256SUMS naming b -> b's list is read, plan printed, nothing moved"
+rm -f "$tT/dir/SHA256SUMS"
+sf2 shadow_move_plan "$U" "$tT/dir" /nonexistent > "$tT/p2" 2> "$tT/p2.err"; rc=$?
+[ $rc = 0 ] && grep -q "^plan: WARNING: the set's puppy_\*\.sfs cannot be told from its SHA256SUMS" "$tT/p2" &&
+    grep -q "REFUSED:" "$tT/p2.err" && [ -f "$U/etc/init.d/05onboard-data" ]
+check $? "shadow_move_plan: two puppy_*.sfs and no SHA256SUMS -> plan WARNING, nothing checked or moved"
+
 echo "update_shadow_test: $([ $bad = 0 ] && echo ok || echo FAIL)"
 [ $bad = 0 ]

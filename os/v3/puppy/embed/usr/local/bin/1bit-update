@@ -392,7 +392,9 @@ shadow_move() {
 # without one (an older image) falls back to FALLBACK-OWNED (the running release's list), as the install does. A set
 # with no puppy_*.sfs or no list in either release prints a WARNING saying nothing could be checked. Always returns 0.
 shadow_move_plan() {
-    _mp_sfs=$(ls "$2"/puppy_*.sfs 2> /dev/null | head -1)
+    _mp_sfs=$(slot_puppy_sfs "$2") || {
+        echo "plan: WARNING: the set's puppy_*.sfs cannot be told from its SHA256SUMS (above): save-layer copies of release files were NOT checked"
+        return 0; }
     if [ -z "$_mp_sfs" ]; then
         echo "plan: WARNING: the set carries no puppy_*.sfs: save-layer copies of release files were NOT checked"
         return 0
@@ -550,12 +552,13 @@ shadow_restore() {
 # holds now: the pick is named in the log, and NOTHING overwrites an upper path holding different content - the walk
 # keeps it (the KEPT line in shadow_restore_walk) and so does the manifest path (shadow_restore), so a wrong pick can
 # add nothing silent, whatever it holds, and the choice is named in the log before it runs.
-# slot_puppy_sfs SLOT: prints the slot's puppy SFS. One match is it. More than one match (a slot can hold the old
-# set's SFS beside the new one: an update copies the new set's names in and does not delete the old names) is decided
-# by the slot's own SHA256SUMS - the record of the set it installed names its files, one of them a puppy_*.sfs; that
-# one wins. With more than one match and no record naming exactly one of them the slot's set cannot be told, so the
-# call is REFUSED (rc 1, reason on stderr) instead of taking `ls | head -1`. No puppy_*.sfs at all: prints nothing,
-# rc 0 (the caller's no-identity path).
+# slot_puppy_sfs DIR: prints the puppy SFS of a slot's directory or of a set's directory (both carry SHA256SUMS).
+# Every reader that picks "the" puppy_*.sfs goes through here. One match is it. More than one match (a slot can hold
+# the old set's SFS beside the new one: an update copies the new set's names in and does not delete the old names) is
+# decided by the directory's own SHA256SUMS - the record of the set it holds/installed names its files, one of them a
+# puppy_*.sfs; that one wins. With more than one match and no record naming exactly one of them the set cannot be
+# told, so the call is REFUSED (rc 1, reason on stderr) instead of taking `ls | head -1`. No puppy_*.sfs at all:
+# prints nothing, rc 0 (the caller's no-identity path).
 slot_puppy_sfs() {
     _sp_sfs=$(ls "$1"/puppy_*.sfs 2> /dev/null)
     case $(printf '%s\n' "$_sp_sfs" | grep -c .) in
@@ -1058,7 +1061,7 @@ target_default_slot() {
 }
 # set_tag SETDIR: the release tag a frugal set carries (etc/1bit/release-identity in its puppy SFS), or empty
 set_tag() {
-    _f=$(ls "$1"/puppy_*.sfs 2> /dev/null | head -1)
+    _f=$(slot_puppy_sfs "$1") || return 0   # >1 puppy_*.sfs and no SHA256SUMS naming one: no tag (the REFUSED line is on stderr)
     [ -n "$_f" ] || return 0
     unsquashfs -q -cat "$_f" etc/1bit/release-identity 2> /dev/null | sed -n 's/^payload=lemonade-onebit-//p' | head -1
 }
@@ -1081,7 +1084,7 @@ target_version_check() {
 # engine#3914: the key an INSTALLED system trusts, read from its running slot's puppy SFS the way set_tag reads its
 # identity. Empty on an install that predates the release key, which the caller says out loud.
 installed_pub() {   # SLOTDIR -> the hex public key, or empty
-    _f=$(ls "$1"/puppy_*.sfs 2> /dev/null | head -1)
+    _f=$(slot_puppy_sfs "$1") || return 0   # >1 puppy_*.sfs and no SHA256SUMS naming one: no key (REFUSED on stderr)
     [ -n "$_f" ] || return 0
     unsquashfs -q -cat "$_f" etc/1bit/release-pub 2> /dev/null | tr -d '[:space:]' | sed -n 's/^\([0-9a-f]\{64\}\)$/\1/p' | head -1
 }
@@ -1360,7 +1363,8 @@ find_save_layer "$DATA" "$active"
 # there, not from /etc, where a save-layer copy of that list would itself win
 run_base=/initrd/pup_ro2
 [ -n "$tdev" ] && run_base=/nonexistent   # engine#3909: /initrd/pup_ro2 is the STICK's release, not the install's
-[ -d "$run_base/etc" ] || run_base=$(ls "$DATA/$active"/puppy_*.sfs 2> /dev/null | head -1)
+[ -d "$run_base/etc" ] || run_base=$(slot_puppy_sfs "$DATA/$active") ||
+    die "the running slot /$active holds more than one puppy_*.sfs and its SHA256SUMS does not name exactly one of them: cannot tell which release is running"
 run_owned=$run_base/etc/1bit/release-owned
 # when the lower is not mounted, run_base is the slot's .sfs FILE: read the list out of it, not from a path under a file
 # (that path cannot exist, so the check fell through to /etc - where a save-layer copy of the list would win - and
@@ -1630,7 +1634,7 @@ if [ -n "$tdev" ]; then
 fi
 # --latest: the image must be the release that was asked for, newer than this one (rollback protection)
 if [ -n "${expect_tag:-}" ]; then
-    isfs=$(ls "$src"/puppy_*.sfs 2> /dev/null | head -1)
+    isfs=$(slot_puppy_sfs "$src") || die "the set holds more than one puppy_*.sfs and its SHA256SUMS does not name exactly one of them: cannot check the release identity it carries"
     itag=
     [ -n "$isfs" ] && itag=$(unsquashfs -q -cat "$isfs" etc/1bit/release-identity 2> /dev/null | sed -n 's/^payload=lemonade-onebit-//p' | head -1)
     why=$(update_identity_check "$itag" "$expect_tag" "$expect_run" "$expect_ch") || die "$why"
@@ -1786,34 +1790,40 @@ got=$(awk -v want="$idx" -v slot="$target" '
 # This edits the overlay's upper dir while it is mounted: the kernel calls that undefined (never a crash or a
 # deadlock); the moved files are renamed, not deleted, so open ones stay readable, and the next boot - the reboot
 # into the new slot - mounts the layer afresh. Machine state is not on the list and is never touched.
-nsfs=$(ls "$DATA/$target"/puppy_*.sfs 2> /dev/null | head -1)
-pf=$(mktemp)
-if [ -n "$nsfs" ] && unsquashfs -q -cat "$nsfs" etc/1bit/release-owned > "$pf" 2> /dev/null && [ -s "$pf" ]; then
-    owned_from="the new release's etc/1bit/release-owned"
-else
-    cp "$run_owned" "$pf" 2> /dev/null; owned_from="the RUNNING release's list (the new one carries none)"
-fi
-pats=$(owned_pats "$pf"); rm -f "$pf"
-if [ -z "$upper" ] || [ ! -d "$upper" ]; then
+nsfs=
+nsfs_rc=0
+nsfs=$(slot_puppy_sfs "$DATA/$target") || nsfs_rc=$?   # the slot's SHA256SUMS names the new set's SFS (old names may still sit beside it)
+if [ "$nsfs_rc" != 0 ]; then
+    say "   WARNING: /$target holds more than one puppy_*.sfs and its SHA256SUMS does not name exactly one of them: the save layer's copies of release files were NOT checked or moved, and the account files were NOT merged (engine#3342)"
+elif [ -z "$upper" ] || [ ! -d "$upper" ]; then
     say "   save layer: no upper dir, nothing shadows the new release"
-elif [ -z "$pats" ]; then
-    say "   WARNING: no release-owned list in either release: save-layer copies of release files were NOT checked (engine#3342)"
 else
-    shadow_report "$nsfs" "$pats" | tee -a "$LOG"
-    n=$(shadow_scan "$upper" "$pats" | grep -c .)
-    if [ "$n" = 0 ]; then
-        say "   save layer: no copy of a release file (checked against $owned_from)"
+    pf=$(mktemp)
+    if [ -n "$nsfs" ] && unsquashfs -q -cat "$nsfs" etc/1bit/release-owned > "$pf" 2> /dev/null && [ -s "$pf" ]; then
+        owned_from="the new release's etc/1bit/release-owned"
     else
-        ntag=$(unsquashfs -q -cat "$nsfs" etc/1bit/release-identity 2> /dev/null | sed -n 's/^payload=lemonade-onebit-//p' | head -1)
-        dest=$DATA/$save_slot/$savename/1bit-shadowed/${ntag:-new}-$(date -u +%Y%m%dT%H%M%SZ)
-        say "   save layer: $n copy(ies) of release files would keep the OLD code over the new release; moving them to $dest"
-        mv_out=$(mktemp)
-        shadow_move "$upper" "$pats" "$dest" "$nsfs" > "$mv_out" 2>&1; mv_rc=$?
-        tee -a "$LOG" < "$mv_out"; rm -f "$mv_out"
-        if [ "$mv_rc" != 0 ]; then
-            say "   WARNING: not every copy moved (above): the new release runs the old bytes of those paths until they are moved by hand"
+        cp "$run_owned" "$pf" 2> /dev/null; owned_from="the RUNNING release's list (the new one carries none)"
+    fi
+    pats=$(owned_pats "$pf"); rm -f "$pf"
+    if [ -z "$pats" ]; then
+        say "   WARNING: no release-owned list in either release: save-layer copies of release files were NOT checked (engine#3342)"
+    else
+        shadow_report "$nsfs" "$pats" | tee -a "$LOG"
+        n=$(shadow_scan "$upper" "$pats" | grep -c .)
+        if [ "$n" = 0 ]; then
+            say "   save layer: no copy of a release file (checked against $owned_from)"
+        else
+            ntag=$(unsquashfs -q -cat "$nsfs" etc/1bit/release-identity 2> /dev/null | sed -n 's/^payload=lemonade-onebit-//p' | head -1)
+            dest=$DATA/$save_slot/$savename/1bit-shadowed/${ntag:-new}-$(date -u +%Y%m%dT%H%M%SZ)
+            say "   save layer: $n copy(ies) of release files would keep the OLD code over the new release; moving them to $dest"
+            mv_out=$(mktemp)
+            shadow_move "$upper" "$pats" "$dest" "$nsfs" > "$mv_out" 2>&1; mv_rc=$?
+            tee -a "$LOG" < "$mv_out"; rm -f "$mv_out"
+            if [ "$mv_rc" != 0 ]; then
+                say "   WARNING: not every copy moved (above): the new release runs the old bytes of those paths until they are moved by hand"
+            fi
+            say "   (a hand edit among them is kept there: compare it with the new file and re-apply it if it is still wanted)"
         fi
-        say "   (a hand edit among them is kept there: compare it with the new file and re-apply it if it is still wanted)"
     fi
 fi
 

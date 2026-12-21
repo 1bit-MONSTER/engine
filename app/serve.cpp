@@ -2018,7 +2018,11 @@ static bool inproc_route_possible(const Options& o, const std::string& device, s
     }
     if (o.moe_slots != 0 || o.moe_prefetch != 0 || !o.moe_predict.empty()) { why_not = "MoE streaming is the child's"; return false; }
     if (!o.embed.empty() || !o.rerank.empty()) { why_not = "RAG (--embed/--rerank) is the child's"; return false; }
-    if (o.parallel > 1) { why_not = "--parallel > 1 is the child's"; return false; }
+    // engine#3848 parallel row: on ONEBIT_LLAMA_EMBED the fork server allocates the N slots itself (-np N,
+    // one process); the older inproc_cfg route (no ONEBIT_LLAMA_EMBED) carries one slot and keeps the refusal.
+#if !defined(ONEBIT_LLAMA_EMBED)
+    if (o.parallel > 1) { why_not = "--parallel > 1 is the child's (this in-process route carries one slot)"; return false; }
+#endif
     // engine#3848 PR 0 review (cl-strixguide): --laya builds one backend per device (hrx + cpu); the
     // embedded instance is one per process (the fork's stream-session manager is process-global), so the
     // device router keeps every backend a child as it was before the embed.
@@ -6128,7 +6132,7 @@ void usage(FILE* out) {
                  "                  [--llama-child]   serve the GGUF route with the HRX llama-server child instead of\n"
                  "                  in this process. The default since 12-13: one process, one binary, no child;\n"
                  "                  features only the child implements (--mmproj, --mtp, --systemone,\n"
-                 "                  MoE streaming, RAG beside a chat model, --parallel > 1, a DFlash drafter) select it on their own\n"
+                 "                  MoE streaming, RAG beside a chat model, a DFlash drafter) select it on their own\n"
                  "                  and say why. Kept for one release (engine#3847)\n"
                  "                  [--print-backend-env]   as --print-backend, but only the environment, one\n"
                  "                  NAME=VALUE line each (lemonade-hrx, stock Lemonade's HRX recipe: docs/lemonade.md)\n"

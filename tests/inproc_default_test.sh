@@ -280,12 +280,22 @@ sleep 3
 check "a GGML_HRX_DISABLE the caller set wins in-process" 'grep -q "embedded in this process on cpu: ngl 0, GGML_HRX_DISABLE=0" "$scratch/dis.log"'
 kill -9 $pdis 2>/dev/null; wait $pdis 2>/dev/null
 
-# a child-only feature must be named rather than silently served differently
-"$bin" serve -m "$model" --device cpu --parallel 4 --port 0 >"$scratch/childonly.log" 2>&1 &
+# a child-only feature must be named rather than silently served differently (DFlash; --parallel is embedded now)
+"$bin" serve -m "$model" --device cpu --dflash "$scratch/nonexistent.gguf" --port 0 >"$scratch/childonly.log" 2>&1 &
 p3=$!; PIDS="$PIDS $p3"
 sleep 3
-check "a child-only feature (--parallel 4) names why the child is used" 'grep -q "on the llama-server child: --parallel" "$scratch/childonly.log"'
+check "a child-only feature (--dflash) names why the child is used" 'grep -q "on the llama-server child: a DFlash drafter" "$scratch/childonly.log"'
 kill -9 $p3 2>/dev/null; wait $p3 2>/dev/null; p3=
+
+# engine#3848 parallel row: --parallel N stays in the embedded server (N slots in one process)
+for par in 2 4; do
+    "$bin" serve -m "$model" --device cpu --parallel $par --port 0 >"$scratch/par$par.log" 2>&1 &
+    ppar=$!; PIDS="$PIDS $ppar"
+    for _ in $(seq 1 120); do grep -q "embedded in this process" "$scratch/par$par.log" && break; sleep 0.25; done
+    check "--parallel $par stays in the embedded server" \
+        'grep -q "embedded in this process" "$scratch/par$par.log" && ! grep -q "on the llama-server child" "$scratch/par$par.log"'
+    kill -9 $ppar 2>/dev/null; wait $ppar 2>/dev/null; ppar=
+done
 
 # engine#3848 PLE row: --ple and --ple-sidecar stay in the embedded server (the old gate selected the child).
 mkdir -p "$scratch/ple-sidecar"

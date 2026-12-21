@@ -27,7 +27,7 @@ names, one HTTP hop ([below](#one-hop-from-lemonade---print-backend)).
 > implements select it on their own, printing why: `--mmproj`, `--mtp`,
 > a GGUF's own MTP head (it drafts by default on `hrx`), `--systemone`,
 > MoE streaming (`--moe-slots`/`--moe-prefetch`/`--moe-predict`), RAG beside a chat model (`--embed`/`--rerank`),
-> `--parallel` above 1, and a DFlash drafter. PLE (`--ple`/`--ple-sidecar`) runs in the embedded
+> a DFlash drafter. PLE (`--ple`/`--ple-sidecar`) runs in the embedded
 > server: its extra GGUF shards and the CIRUPLE1 sidecar directory reach the server on the same argv
 > the child gets. LoRA adapters (`--lora`/`--lora-scaled`) also run in the embedded server: serve validates
 > each adapter GGUF against the base model before launch (`check_lora_adapters`) and passes the same
@@ -35,8 +35,10 @@ names, one HTTP hop ([below](#one-hop-from-lemonade---print-backend)).
 > Linux), the older in-process route has no adapter support and keeps sending `--lora`/`--lora-scaled` to the
 > child. The single-model RAG roles (`--embedding`/`--reranking`) run in the embedded server too: the role
 > flag reaches the server on the same argv the child gets; RAG beside a chat model (`--embed`/`--rerank`)
-> needs up to three servers in one process and stays the child's until multi-instance support. The measured
-> basis: on
+> needs up to three servers in one process and stays the child's until multi-instance support.
+> `--parallel N` above 1 also runs in the embedded server: the fork's llama-server allocates the N slots
+> in this one process (`-np N`); the older in-process route on a build without `ONEBIT_LLAMA_EMBED`
+> carries one slot and keeps sending `--parallel` to the child. The measured basis: on
 > Qwen3-0.6B both routes answer the **same 135 characters of reasoning and the same content, field for
 > field**, with the child's only edge being its prompt-prefix cache (warm 0.094 s vs 0.107 s).
 > Child-only still, therefore `--llama-child`: `GET /slots`, `GET /props`, the backend half of

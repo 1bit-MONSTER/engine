@@ -54,11 +54,12 @@ count() { grep -c . "$1" 2> /dev/null || true; }
 feed_fake_daemon() {  # <path>
     cat > "$1" <<'FAKED'
 #!/bin/sh
-echo "start $$" >> "$STARTS"
+echo "start $$ argv1=[${1:-}]" >> "$STARTS"
 echo "daemon OUT $$"
 echo "daemon ERR $$" >&2
 case ${MODE:-run} in
     exit) exit "${RC:-1}" ;;
+    ignore) trap '' TERM; while :; do sleep 1; done ;;
     *) trap 'exit 0' TERM; while :; do sleep 1; done ;;
 esac
 FAKED
@@ -68,9 +69,27 @@ FAKED
 # ── the helper on its own: restart a daemon that exits, stop cleanly, give up on a crash loop ─────────────────────
 feed_fake_daemon "$T/daemon"
 T1=$T/h1; mkdir -p "$T1"
-STARTS=$T1/starts MODE=run "$SUP" --name t1 --log "$T1/log" --pidfile "$T1/sup" --child-pidfile "$T1/pid" --delay 0 -- "$T/daemon" >> "$T1/std.log" 2>&1 &
+STARTS=$T1/starts MODE=run "$SUP" --name t1 --log "$T1/log" --pidfile "$T1/sup" --child-pidfile "$T1/pid" --delay 0 -- "$T/daemon" "two words" >> "$T1/std.log" 2>&1 &
+sup1=$!
 wait_for alive "$T1/pid"; check $? "helper: starts the daemon, writes supervisor and child pidfiles"
 c1=$(cat "$T1/pid" 2> /dev/null)
+[ "$(cat "$T1/sup" 2> /dev/null)" = "$sup1" ]
+check $? "helper: the pidfile holds the supervisor's own pid ($sup1)"
+[ "$(awk '{print $4}' "/proc/$c1/stat" 2> /dev/null)" = "$sup1" ]
+check $? "helper: the child is a direct child of the supervisor (ppid = supervisor pid)"
+grep -q "start $c1 argv1=\[two words\]" "$T1/starts"
+check $? "helper: an argument with spaces reaches the child as ONE argument (no sh -c, argv kept)"
+# a pidfile holding a live pid refuses the start (and the running pair is not touched)
+"$SUP" --name t1b --log "$T1/live.log" --pidfile "$T1/sup" -- "$T/daemon" > /dev/null 2>&1; rc=$?
+[ "$rc" = 1 ] && grep -q "refusing to start: pidfile .* holds live pid $sup1" "$T1/live.log" && alive "$T1/pid" && kill -0 "$sup1" 2> /dev/null
+check $? "helper: a pidfile holding a live pid refuses the start with exit 1, first pair untouched (rc $rc)"
+# a stale pidfile (pid gone) is replaced and said
+echo 999999 > "$T1/stale.pid"
+STARTS=$T1/starts.s MODE=run "$SUP" --name t1c --log "$T1/stale.log" --pidfile "$T1/stale.pid" --child-pidfile "$T1/stale.child" --delay 0 -- "$T/daemon" > /dev/null 2>&1 &
+wait_for sh -c "test \"\$(cat '$T1/stale.pid' 2>/dev/null)\" != 999999 && grep -q . '$T1/stale.child' 2>/dev/null"
+[ "$(cat "$T1/stale.pid" 2> /dev/null)" != 999999 ] && grep -q "replacing stale pidfile" "$T1/stale.log" && alive "$T1/stale.pid"
+check $? "helper: a stale pidfile is replaced and the replacement logged"
+"$SUP" --stop "$T1/stale.pid" > /dev/null 2>&1
 wait_for grep -q "daemon ERR $c1" "$T1/std.log"
 grep -q "daemon OUT $c1" "$T1/std.log" && grep -q "daemon ERR $c1" "$T1/std.log"
 check $? "helper: the daemon's stdout AND stderr reach the log the init script redirected the supervisor to (fd 2 not /dev/null)"
@@ -91,10 +110,63 @@ STARTS=$T1/starts MODE=exit RC=3 ONEBIT_SUPERVISE_MAX=3 ONEBIT_SUPERVISE_WINDOW=
     "$SUP" --name t2 --log "$T1/crash.log" --pidfile "$T1/crash.sup" -- "$T/daemon" > /dev/null 2>&1 &
 sup2=$!
 wait "$sup2"; rc=$?
-[ "$rc" = 1 ] && [ "$(count "$T1/starts")" = 4 ] && grep -q "restart 3/3" "$T1/crash.log" &&
+[ "$rc" = 75 ] && [ "$(count "$T1/starts")" = 4 ] && grep -q "restart 3/3" "$T1/crash.log" &&
     grep -q "crash loop: 3 restart(s) within 60s" "$T1/crash.log" && [ ! -e "$T1/crash.sup" ]
-check $? "helper: a daemon that keeps crashing gets MAX=3 restarts, then the supervisor logs the crash loop and exits 1 (rc $rc, $(count "$T1/starts") runs)"
+check $? "helper: a daemon that keeps crashing gets MAX=3 restarts, then the supervisor logs the crash loop and exits 75 (rc $rc, $(count "$T1/starts") runs)"
 "$SUP" --stop "$T/nonexistent.pid"; check $? "helper: --stop on a missing pidfile is not an error"
+
+# TERM-ignoring child: TERM forwarded, then KILL after the grace (1 s here), no orphan, supervisor exits 0
+T3=$T/h3; mkdir -p "$T3"
+STARTS=$T3/starts MODE=ignore ONEBIT_SUPERVISE_GRACE_S=1 ONEBIT_SUPERVISE_TICK_S=0.05 \
+    "$SUP" --name t3 --log "$T3/log" --pidfile "$T3/sup" --child-pidfile "$T3/pid" --delay 0 -- "$T/daemon" > /dev/null 2>&1 &
+sp3=$!
+wait_for alive "$T3/pid"
+c3=$(cat "$T3/pid" 2> /dev/null)
+t0=$(date +%s)
+kill -TERM "$sp3"
+wait "$sp3"; rc=$?
+t1=$(date +%s)
+! kill -0 "$c3" 2> /dev/null && [ "$rc" = 0 ] && ! alive "$sp3" && [ ! -e "$T3/sup" ] && [ ! -e "$T3/pid" ] &&
+    grep -q "stopped (pid $c3)" "$T3/log" && [ $((t1 - t0)) -ge 1 ] && [ $((t1 - t0)) -le 5 ]
+check $? "helper: a TERM-ignoring child gets TERM, then KILL after the grace (1 s): no orphan, pidfile gone, exit 0 (rc $rc, $((t1 - t0))s)"
+sleep 1; [ "$(count "$T3/starts")" = 1 ]
+check $? "helper: no restart after the stop of a TERM-ignoring child"
+
+# backoff list: the 1 s first entry is honoured (restart 1 sleeps 1 s, restart 2 sleeps 0.2 s)
+T4=$T/h4; mkdir -p "$T4"
+t0=$(date +%s)
+STARTS=$T4/starts MODE=exit RC=1 ONEBIT_SUPERVISE_DELAY= "$SUP" --name t4 --log "$T4/log" --pidfile "$T4/sup" \
+    --max 2 --window 60 --backoff 1,0.2 -- "$T/daemon" > /dev/null 2>&1 &
+sp4=$!
+wait "$sp4"; rc=$?
+t1=$(date +%s)
+[ "$rc" = 75 ] && [ "$(count "$T4/starts")" = 3 ] && [ $((t1 - t0)) -ge 1 ] && grep -q "restart 2/2" "$T4/log"
+check $? "helper: --backoff 1,0.2 pauses 1 s then 0.2 s (3 runs, give-up 75 in $((t1 - t0))s, rc $rc)"
+
+# stop during the backoff pause takes effect at once (30 s list entry): exit 0, no further run
+T5=$T/h5; mkdir -p "$T5"
+STARTS=$T5/starts MODE=exit RC=1 "$SUP" --name t5 --log "$T5/log" --pidfile "$T5/sup" --child-pidfile "$T5/pid" \
+    --max 5 --window 60 --backoff 30 -- "$T/daemon" > /dev/null 2>&1 &
+sp5=$!
+wait_for sh -c "grep -q . '$T5/starts' 2>/dev/null"; sleep 0.4
+t0=$(date +%s)
+kill -TERM "$sp5"
+wait "$sp5"; rc=$?
+t1=$(date +%s)
+[ "$rc" = 0 ] && [ $((t1 - t0)) -le 2 ] && [ "$(count "$T5/starts")" = 1 ] && [ ! -e "$T5/sup" ] && [ ! -e "$T5/pid" ] &&
+    grep -q "stopped during the restart pause: no restart" "$T5/log"
+check $? "helper: stop during a 30 s backoff pause exits at once (exit 0 in $((t1 - t0))s, no second run, pidfiles gone)"
+
+# SIGHUP is a clean stop too
+T6=$T/h6; mkdir -p "$T6"
+STARTS=$T6/starts MODE=run "$SUP" --name t6 --log "$T6/log" --pidfile "$T6/sup" --child-pidfile "$T6/pid" --delay 0 -- "$T/daemon" > /dev/null 2>&1 &
+sp6=$!
+wait_for alive "$T6/pid"
+c6=$(cat "$T6/pid" 2> /dev/null)
+kill -HUP "$sp6"
+wait "$sp6"; rc=$?
+! kill -0 "$c6" 2> /dev/null && [ "$rc" = 0 ] && [ ! -e "$T6/sup" ] && [ ! -e "$T6/pid" ] && grep -q "stopped (pid $c6)" "$T6/log"
+check $? "helper: SIGHUP is a clean stop too (child gone, pidfiles removed, exit 0; rc $rc)"
 
 # ── 10lemonade: lemond and the companions watcher under the supervisor ────────────────────────────────────────────
 TL=$T/lem; mkdir -p "$TL/loom-cards"

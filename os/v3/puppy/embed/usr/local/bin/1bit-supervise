@@ -22,32 +22,44 @@
 # new pid and the chat page returning 502 until 10lemonade was started by hand. This is the loop that restarts them.
 #
 # usage: 1bit-supervise --name NAME --log LOG [--pidfile FILE] [--child-pidfile FILE]
-#                       [--max N] [--window SECONDS] [--delay SECONDS] -- CMD [ARG...]
+#                       [--max N] [--window SECONDS] [--backoff SECONDS[,SECONDS...]] [--delay SECONDS] -- CMD [ARG...]
 #       1bit-supervise --stop PIDFILE...
 #
 #   --name NAME           the daemon's name in the log lines (e.g. lemond, webapp, companions)
 #   --log LOG             restart / crash-loop / stopped lines are appended here (the daemon's own output is
 #                         redirected to its log by the init script, not here)
-#   --pidfile FILE        the supervisor's own pid, written before the first launch; `--stop FILE` reads it
+#   --pidfile FILE        the supervisor's own pid, written before the first launch; `--stop FILE` reads it. A
+#                         pidfile holding a LIVE pid refuses the start (exit 1, the running pair is not touched);
+#                         a stale one (its pid is gone) is replaced and said
 #   --child-pidfile FILE  the current child's pid, rewritten at every launch (the PIDFILE contract the init
 #                         scripts' status and older tooling read)
 #   --max N               restarts allowed inside --window (default 5; env ONEBIT_SUPERVISE_MAX)
 #   --window SECONDS      the window the restarts are counted in (default 120; env ONEBIT_SUPERVISE_WINDOW)
-#   --delay SECONDS       pause between a child's exit and its restart (default 1; env ONEBIT_SUPERVISE_DELAY; 0 none)
-#   -- CMD [ARG...]       what to run and keep running
+#   --backoff LIST        comma-separated pauses between a child's exit and its restart; the last value repeats
+#                         (default 1; env ONEBIT_SUPERVISE_BACKOFF; e.g. 1,2,5,10). --delay SECONDS is a single-value
+#                         alias (0 = no pause)
+#   -- CMD [ARG...]       what to run and keep running (run directly, never through sh -c: arguments with spaces
+#                         and quoting survive as the argv of the child)
 #
 # Behaviour:
-#   - a child that exits is restarted; every restart is a log line ("child exited rc=R after Ns; restart K/MAX");
-#   - once MAX restarts happened inside WINDOW the supervisor gives up: it logs the crash loop and exits 1, and the
+#   - a child that exits is restarted after the backoff pause; every restart is a log line
+#     ("child exited rc=R after Ns; restart K/MAX in WINDOWs", with "(killed by signal S)" when the rc is 128+S);
+#   - once MAX restarts happened inside WINDOW the supervisor gives up: it logs the crash loop and exits 75, and the
 #     service stays down until the init script's start/restart or a reboot. A daemon that dies instantly for a
 #     reason nobody fixed would otherwise spin forever (and fill the log);
-#   - SIGTERM/SIGINT is a clean stop: the child gets SIGTERM (SIGKILL if it is still there after 10 s), the
-#     supervisor exits 0 without restarting and removes the pidfiles. That is what `10lemonade stop`, rc.shutdown
-#     (which calls every /etc/init.d/* stop), `24onboard-webapp restart` and `1bit-update --web-password` rely on;
+#   - SIGTERM/SIGINT/SIGHUP is a clean stop: the child gets SIGTERM, SIGKILL if it is still there after the grace
+#     (10 s; ONEBIT_SUPERVISE_GRACE_S for tests), the supervisor exits 0 without restarting, removes the pidfiles
+#     and leaves no orphan. A stop during the backoff pause takes effect at once (the pause is slept in
+#     ONEBIT_SUPERVISE_TICK_S slices, 0.1 s default). That is what `10lemonade stop`, rc.shutdown (which calls
+#     every /etc/init.d/* stop), `24onboard-webapp restart` and `1bit-update --web-password` rely on;
 #   - `--stop PIDFILE...`: stop the supervisor(s) recorded there the same way (SIGTERM, wait up to 15 s, SIGKILL if
 #     it is still there, remove the pidfile); exit 0 when every pid is gone, 1 otherwise.
+#   - exit codes: 0 stopped by signal / --stop, 1 refused (live pidfile) or a pid that would not go away, 2 usage,
+#     75 crash loop (give-up).
 #
-# POSIX sh (the image's scripts run under /bin/sh): the window is a list of epoch seconds, no arrays, no files.
+# POSIX sh (the image's scripts run under /bin/sh): the window is a list of epoch seconds, no arrays, no files. No
+# `set --` anywhere in a function: a function shares the caller's positionals in POSIX sh, so a `set --` there
+# would silently replace the supervised command's argv.
 set -u
 # close box-hold's lock descriptors only (engine#3642) - fd 2 stays as the caller gave it: the init scripts point
 # the supervisor's stdout+stderr at the service log and the daemon must inherit both (lemond and the webapp
@@ -79,7 +91,10 @@ if [ "${1:-}" = "--stop" ]; then
 fi
 
 name= log= pidfile= childpidfile=
-max=${ONEBIT_SUPERVISE_MAX:-5} window=${ONEBIT_SUPERVISE_WINDOW:-120} delay=${ONEBIT_SUPERVISE_DELAY:-1}
+max=${ONEBIT_SUPERVISE_MAX:-5} window=${ONEBIT_SUPERVISE_WINDOW:-120}
+backoff=${ONEBIT_SUPERVISE_BACKOFF:-${ONEBIT_SUPERVISE_DELAY:-1}}
+GRACE=${ONEBIT_SUPERVISE_GRACE_S:-10}
+TICK=${ONEBIT_SUPERVISE_TICK_S:-0.1}
 while [ $# -gt 0 ]; do
     case $1 in
         --name) name=${2:-}; shift ;;
@@ -88,7 +103,8 @@ while [ $# -gt 0 ]; do
         --child-pidfile) childpidfile=${2:-}; shift ;;
         --max) max=${2:-}; shift ;;
         --window) window=${2:-}; shift ;;
-        --delay) delay=${2:-}; shift ;;
+        --backoff) backoff=${2:-}; shift ;;
+        --delay) backoff=${2:-}; shift ;;
         --) shift; break ;;
         *) echo "1bit-supervise: unknown option $1" >&2; exit 2 ;;
     esac
@@ -98,7 +114,9 @@ done
 [ -n "$name" ] || name=${1##*/}
 case $max in ''|*[!0-9]*) max=5 ;; esac
 case $window in ''|*[!0-9]*) window=120 ;; esac
-case $delay in ''|*[!0-9]*) delay=1 ;; esac
+case $GRACE in ''|*[!0-9.]*) GRACE=10 ;; esac
+case $TICK in ''|*[!0-9.]*) TICK=0.1 ;; esac
+backoff_list=$(printf '%s' "$backoff" | tr ',' ' ')
 
 say() {   # a timestamped line in the service's own log (stderr if no log was given)
     _line="$(date -u +%Y-%m-%dT%H:%M:%SZ) 1bit-supervise[$name]: $*"
@@ -109,6 +127,16 @@ say() {   # a timestamped line in the service's own log (stderr if no log was gi
     fi
 }
 now() { date +%s; }
+pid_alive() {   # a pid that exists and is not a zombie (a reaped-away child still answers kill -0)
+    [ -n "${1:-}" ] && [ -d "/proc/$1" ] || return 1
+    _st=$(cut -d ' ' -f 3 "/proc/$1/stat" 2> /dev/null)
+    [ "$_st" != Z ]
+}
+ticks_for() {   # SECONDS -> whole TICK slices (at least 1)
+    _tc=$(awk -v v="$1" -v t="$TICK" 'BEGIN { n = int(v / t + 0.5); if (n < 1) n = 1; print n }' 2> /dev/null)
+    case $_tc in ''|*[!0-9]*) _tc=1 ;; esac
+    printf '%s\n' "$_tc"
+}
 recent= rcount=0
 prune() {   # drop restart timestamps older than the window; sets recent and rcount
     _cut=$(( $(now) - window ))
@@ -125,26 +153,66 @@ cleanup_files() {
     if [ -n "$pidfile" ] && [ "$(cat "$pidfile" 2> /dev/null)" = "$$" ]; then rm -f "$pidfile" 2> /dev/null; fi
 }
 child= stopping=0
-child_gone() {   # TERM the child, wait up to 10 s, KILL if it is still there, reap it
+child_gone() {   # TERM the child, wait up to GRACE s (TICK slices), KILL if it is still there, reap it
     [ -n "$child" ] || return 0
     kill -TERM "$child" 2> /dev/null
-    _n=0
-    while kill -0 "$child" 2> /dev/null && [ "$_n" -lt 100 ]; do
-        sleep 0.1 2> /dev/null || sleep 1
-        _n=$((_n + 1))
+    _waited=0 _max=$(ticks_for "$GRACE")
+    while pid_alive "$child" && [ "$_waited" -lt "$_max" ]; do
+        sleep "$TICK" 2> /dev/null || sleep 1
+        _waited=$((_waited + 1))
     done
-    if kill -0 "$child" 2> /dev/null; then kill -KILL "$child" 2> /dev/null; fi
+    if pid_alive "$child"; then kill -KILL "$child" 2> /dev/null; fi
     wait "$child" 2> /dev/null
     child=
 }
-trap 'stopping=1; [ -n "$child" ] && kill -TERM "$child" 2> /dev/null' TERM INT
+backoff_sleep() {   # N (1-based restart number): sleep the N-th backoff entry (last value repeats) in TICK slices,
+                    # stopping as soon as a stop signal was trapped. Pure shell, NO `set --` (a function shares
+                    # the caller's positionals; the supervised command is in them)
+    _i=1 _pick= _last=
+    for _x in $backoff_list; do
+        _last=$_x
+        if [ "$_i" -ge "$1" ]; then _pick=$_x; break; fi
+        _i=$((_i + 1))
+    done
+    [ -n "$_pick" ] || _pick=$_last
+    case $_pick in ''|*[!0-9.]*|*.*.*) _pick=1 ;; esac
+    _map=$(awk -v v="$_pick" -v t="$TICK" 'BEGIN { n = int(v / t + 0.5); print (n > 0 ? n : 0) }' 2> /dev/null)
+    case $_map in ''|*[!0-9]*) _map=0 ;; esac
+    _k=0
+    while [ "$_k" -lt "$_map" ] && [ "$stopping" = 0 ]; do
+        sleep "$TICK" 2> /dev/null || sleep 1
+        _k=$((_k + 1))
+    done
+}
+trap 'stopping=1; [ -n "$child" ] && kill -TERM "$child" 2> /dev/null' TERM INT HUP
+# a pidfile holding a LIVE pid refuses the start (a second lemond must not fight the first); a stale one is replaced
+if [ -n "$pidfile" ] && [ -s "$pidfile" ]; then
+    _old=$(cat "$pidfile" 2> /dev/null)
+    case $_old in ''|*[!0-9]*) _old= ;; esac
+    if [ -n "$_old" ] && [ "$_old" != "$$" ] && pid_alive "$_old"; then
+        say "refusing to start: pidfile $pidfile holds live pid $_old"
+        exit 1
+    fi
+    say "replacing stale pidfile $pidfile (pid ${_old:-?} is gone)"
+fi
 [ -n "$pidfile" ] && printf '%s\n' "$$" > "$pidfile" 2> /dev/null
-say "supervising: $* (max $max restart(s) in ${window}s, delay ${delay}s)"
+say "supervising: $* (max $max restart(s) in ${window}s, backoff $backoff)"
+_nr=0
 while :; do
+    if [ "$stopping" = 1 ]; then
+        cleanup_files
+        say "stopped before the next start: no restart"
+        exit 0
+    fi
     _t0=$(now)
     "$@" &
     child=$!
     [ -n "$childpidfile" ] && printf '%s\n' "$child" > "$childpidfile" 2> /dev/null
+    if [ "$_nr" = 0 ]; then
+        say "start: pid $child ($*)"
+    else
+        say "restart #$_nr: pid $child"
+    fi
     wait "$child"; rc=$?
     if [ "$stopping" = 1 ]; then
         _stopped=$child
@@ -158,15 +226,20 @@ while :; do
     if [ "$rcount" -ge "$max" ]; then
         say "crash loop: $rcount restart(s) within ${window}s, last child exited rc=$rc after ${_lived}s - giving up, service stays down"
         cleanup_files
-        exit 1
+        exit 75
     fi
     recent="${recent:+$recent }$(now)"
     prune
-    say "child exited rc=$rc after ${_lived}s; restart $rcount/$max in ${window}s"
-    [ "$delay" -gt 0 ] && sleep "$delay"
+    _nr=$((_nr + 1))
+    if [ "$rc" -ge 128 ]; then
+        say "child exited rc=$rc after ${_lived}s; restart $rcount/$max in ${window}s (killed by signal $((rc - 128)))"
+    else
+        say "child exited rc=$rc after ${_lived}s; restart $rcount/$max in ${window}s"
+    fi
+    backoff_sleep "$_nr"
     if [ "$stopping" = 1 ]; then
         cleanup_files
-        say "stopped during the restart delay: no restart"
+        say "stopped during the restart pause: no restart"
         exit 0
     fi
 done

@@ -1262,13 +1262,65 @@ upper=
 shadow_report() {
     nshadow=0 l=$(mktemp) || return 1
     shadow_scan "$upper" "$2" > "$l"
+    # shadow scan batching: the per-path cost was shadow_kind spawning awk + cmp/unsquashfs -cat per matched
+    # path (~3 subprocesses per file; ~988 of them = the >7 min stall on a busy box). The per-path
+    # DECISIONS do not change, so they are computed here without per-path subprocess fan-out:
+    #   - membership: one awk pass over the cached release_list (release_list is already one call per
+    #     release per run) loading a lookup the shell reads per path - no awk per path;
+    #   - regular files: the release copies of exactly the scanned paths are extracted once into a mirror
+    #     (cp per path for a tree base, unsquashfs -cat per path for a .sfs) and compared with cmp per
+    #     path - the per-path awk over the release listing was the heavy part;
+    #   - links: compared by target, as before.
+    # The kind lines and the identical/differs decisions are the same ones shadow_kind makes
+    # (shadow_kind above states them); tests/update_shadow_test.sh pins them (synthetic base/upper pair).
+    # shadow_kind's first two checks: `[ -e base ]` and release_list's success decide "unknown"; an existing
+    # base whose listing is EMPTY is not unknown - the release ships nothing, so every path is local.
+    _rl_path= _rl_ok=0
+    if [ -e "$1" ] && _rl_path=$(release_list "$1" 2> /dev/null) && [ -f "$_rl_path" ]; then _rl_ok=1; fi
+    # POSIX sh has no associative arrays (this is a #!/bin/sh script): the release-membership lookup is ONE awk
+    # pass over the cached listing (release_list hands back the PATH of its cache) and the scan list, written to a
+    # temp file read IN LOCKSTEP with the scan list: one line per scan line, "<release kind><TAB><release target>"
+    # or "-" when the release does not ship the path. The scan line itself is read as <kind> + the REST of the line
+    # as the path, so a TAB in a path name keeps its full path (as the per-entry scan read it). No awk per path.
+    _j=$(mktemp) || { rm -f "$l"; return 1; }
+    if [ "$_rl_ok" = 1 ] && [ -s "$_rl_path" ]; then
+        awk -F'	' -v OFS='	' 'NR == FNR { m[$1] = $2 OFS $3; next }
+            { i = index($0, "	"); path = substr($0, i + 1)
+              e = m[path]; if (e == "") print "-"; else print e }' "$_rl_path" "$l" > "$_j"
+    else
+        awk '{ print "-" }' "$l" > "$_j"
+    fi
+    _mirr=
+    _file_paths=$(awk -F'	' '$1=="file"{print $2}' "$l")
+    if [ -n "$_file_paths" ]; then
+        _mirr=$(mktemp -d) || _mirr=
+        if [ -n "$_mirr" ]; then
+            printf '%s\n' "$_file_paths" | while IFS= read -r p; do
+                mkdir -p "$_mirr/$(dirname "$p")" 2> /dev/null
+                if [ -d "$1" ]; then cp "$1/$p" "$_mirr/$p" 2> /dev/null
+                else unsquashfs -q -cat "$1" "$p" > "$_mirr/$p" 2> /dev/null; fi
+            done
+        fi
+    fi
+    exec 8< "$_j"
     while IFS='	' read -r kind p; do
+        rkind= rtgt=
+        IFS='	' read -r rkind rtgt <&8 || :
         nshadow=$((nshadow + 1))
         case $kind in
             whiteout) k="a whiteout hides the release's file" ;;
             opaque) k="an opaque directory hides the release's whole directory" ;;
             unchecked) k="getfattr/setfattr missing: opaque directories under it were NOT checked" ;;
-            *) k=$(shadow_kind "$1" "$p" "$upper") ;;
+            *)
+                if [ "$_rl_ok" != 1 ]; then k="unknown"
+                elif [ -z "${rkind:-}" ] || [ "$rkind" = "-" ]; then k="not in the release"
+                elif [ ! -e "$upper/$p" ] && [ ! -L "$upper/$p" ]; then k="not in the save layer"
+                elif [ "$rkind" = link ]; then
+                    if [ -L "$upper/$p" ] && [ "$(readlink "$upper/$p")" = "$rtgt" ]; then k=identical; else k=differs; fi
+                elif [ -L "$upper/$p" ]; then k=differs
+                elif [ -n "$_mirr" ] && [ -f "$_mirr/$p" ]; then
+                    cmp -s "$upper/$p" "$_mirr/$p" && k=identical || k=differs
+                else k=differs; fi ;;
         esac
         # a path the release does not ship is the machine's own file: nothing shadows anything, and the next
         # update leaves it where it is (engine#3925)
@@ -1279,7 +1331,10 @@ shadow_report() {
         fi
         echo "   shadowed /$p ($kind; $k)"
     done < "$l"
-    rm -f "$l"
+    exec 8<&-
+    rm -f "$l" "$_j"
+    [ -n "$_mirr" ] && rm -rf "$_mirr"
+    return 0
 }
 if [ "$mode" = shadowed ]; then
     [ -n "$upper" ] && [ -d "$upper" ] || { echo "1bit-update: no save layer upper dir: nothing can shadow the release"; exit 0; }

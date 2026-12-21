@@ -388,5 +388,65 @@ cat "$t/restored9"
 [ $rc = 0 ] && grep -q "   0 entr(ies) of $S9 put back into the save layer" "$t/restored9"
 check $? "a shadow dir whose entries are all already in the save layer restores cleanly (rc 0) and counts 0 put back (rc $rc)"
 
+# ── shadow_report (what `1bit-update --shadowed` runs): the batched scan keeps shadow_kind's per-path decisions ─────
+# shadow_report is defined after the library-mode return, so it is pulled out of this script here. A synthetic
+# base/upper pair hits every decision arm: identical file and link, differing file and link target, a plain file
+# where the release has a link, a link where the release has a file, absent from the save layer, absent from the
+# release (a local addition, not counted).
+eval "$(awk '/^shadow_report\(\) \{/{p=1} p{print; if($0=="}")exit}' "$script")"
+shadow_have_attr_tools() { return 0; }   # opaque/attr tools stubs again: the opaque rows above redefined them
+shadow_is_opaque() { return 1; }
+B8=$t/rel8; U8=$t/up8
+mkdir -p "$B8/etc/rel" "$U8/etc/rel"
+printf 'same\n' > "$B8/etc/rel/same";   printf 'same\n'    > "$U8/etc/rel/same"
+printf 'rel\n'  > "$B8/etc/rel/diff";   printf 'machine\n' > "$U8/etc/rel/diff"
+printf 'rel\n'  > "$B8/etc/rel/absent"
+ln -s target1 "$B8/etc/rel/lsame";      ln -s target1 "$U8/etc/rel/lsame"
+ln -s target2 "$B8/etc/rel/ldiff";      ln -s other   "$U8/etc/rel/ldiff"
+ln -s target3 "$B8/etc/rel/linrel";     printf 'file where the release has a link\n' > "$U8/etc/rel/linrel"
+printf 'rel\n' > "$B8/etc/rel/fileref"; ln -s whatever "$U8/etc/rel/fileref"
+printf 'mine\n' > "$U8/etc/rel/local"
+upper=$U8
+shadow_report "$B8" 'etc/rel/*' > "$t/report8"    # not in $( ): nshadow is set in this shell
+grep -q "shadowed /etc/rel/same (file; identical)" "$t/report8" &&
+    grep -q "shadowed /etc/rel/diff (file; differs)" "$t/report8" &&
+    grep -q "shadowed /etc/rel/lsame (link; identical)" "$t/report8" &&
+    grep -q "shadowed /etc/rel/ldiff (link; differs)" "$t/report8" &&
+    grep -q "shadowed /etc/rel/linrel (file; differs)" "$t/report8" &&
+    grep -q "shadowed /etc/rel/fileref (link; differs)" "$t/report8" &&
+    grep -q "/etc/rel/local is not a path this release ships (a local addition): it is left in place" "$t/report8" &&
+    ! grep -q "rel/absent" "$t/report8" &&
+    [ "${nshadow:-}" = 6 ]
+check $? "shadow_report: the batched scan keeps every per-path decision (identical / differs / link target / file-link cross / absent-from-upper not listed / local addition not counted)"
+
+# ── shadow_report output shapes: the per-entry scan's output is kept for a TAB path, an empty listing, a missing base ─
+tab8=$(printf '\t')
+# 1. a TAB in an upper-only path name: the whole path is reported as a local addition, never cut at the TAB
+TA=$t/rel8a; UA=$t/up8a
+mkdir -p "$TA/etc/rel" "$UA/etc/rel"
+printf 'rel\n' > "$TA/etc/rel/f1"; printf 'rel\n' > "$UA/etc/rel/f1"
+printf 'mine\n' > "$UA/etc/rel/a${tab8}b"
+upper=$UA; shadow_report "$TA" 'etc/rel/*' > "$t/report8a"
+grep -q "/etc/rel/a${tab8}b is not a path this release ships (a local addition): it is left in place" "$t/report8a" &&
+    grep -q "shadowed /etc/rel/f1 (file; identical)" "$t/report8a" &&
+    ! grep -q "rel/a (file" "$t/report8a"
+check $? "shadow_report: a TAB in a path name keeps the full path (local addition line, not split at the TAB)"
+
+# 2. the release listing exists but is EMPTY: every scanned upper entry is named as a local addition
+TE=$t/rel8e; UE=$t/up8e
+mkdir -p "$TE" "$UE/etc/rel"
+printf 'mine\n' > "$UE/etc/rel/x"; ln -s tgt "$UE/etc/rel/l"
+upper=$UE; shadow_report "$TE" 'etc/rel/*' > "$t/report8e"
+grep -q "/etc/rel/x is not a path this release ships (a local addition): it is left in place" "$t/report8e" &&
+    grep -q "/etc/rel/l is not a path this release ships (a local addition): it is left in place" "$t/report8e"
+check $? "shadow_report: an existing but EMPTY release listing names every upper entry (as the per-entry scan did)"
+
+# 3. a missing release base: "unknown" and counted, as shadow_kind reported it (a broken base stays loud)
+UM=$t/up8m
+mkdir -p "$UM/etc/rel"; printf 'mine\n' > "$UM/etc/rel/x"
+upper=$UM; shadow_report "$t/no-such-release" 'etc/rel/*' > "$t/report8m"
+grep -q "shadowed /etc/rel/x (file; unknown)" "$t/report8m" && [ "${nshadow:-}" = 1 ]
+check $? "shadow_report: a missing release base is 'unknown' and counted (a broken base stays loud)"
+
 echo "update_shadow_test: $([ $bad = 0 ] && echo ok || echo FAIL)"
 [ $bad = 0 ]

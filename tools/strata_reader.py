@@ -600,7 +600,8 @@ def _self_test() -> int:
             except StrataError:
                 check(f"{layout}: corrupted section caught", True)
         # malformed headers
-        bad = bytearray(open(os.path.join(td, "fixture-4k.strata"), "rb").read(PAGE_4K))
+        with open(os.path.join(td, "fixture-4k.strata"), "rb") as f:
+            bad = bytearray(f.read(PAGE_4K))
         cases = {
             "bad magic": bytes([0]) + bytes(bad[1:]),
             "short frame": bytes(bad[:64]),
@@ -623,7 +624,8 @@ def _self_test() -> int:
             check("reject unaligned section", True)
         # 16 KiB layout is taken only on the strict table (as in strata_layout.hpp); overlap / truncation there are refused
         p16 = os.path.join(td, "fixture-16k.strata")
-        frame16 = bytearray(open(p16, "rb").read(PAGE_16K))
+        with open(p16, "rb") as f:
+            frame16 = bytearray(f.read(PAGE_16K))
         off0_16 = struct.unpack_from("<Q", frame16, TABLE_OFFSET_16K)[0]
         overlap = bytearray(frame16)
         struct.pack_into("<Q", overlap, TABLE_OFFSET_16K + 64, off0_16)  # section 1 starts where section 0 starts

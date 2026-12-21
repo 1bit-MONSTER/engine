@@ -43,7 +43,6 @@ reconstruction byte for byte.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import os
 import re
@@ -169,7 +168,6 @@ def parse_gguf(path: str) -> dict:
             vstart = f.tell()
             _skip_value(f, vtype)
             end = f.tell()
-            raw = f.read(0)  # no-op: keep raw bytes below
             f.seek(start)
             raw = f.read(end - start)
             f.seek(end)
@@ -675,7 +673,9 @@ def _self_test() -> int:
         o_b, o_c = os.path.join(td, "o-ms1.gguf"), os.path.join(td, "o-ms2.gguf")
         r = reconstruct([base_b, base_c], [rep_c], [o_b, o_c])
         check("multi-shard: only touched shard rewritten", r[0]["linked"] and r[1]["replaced"] == 1, str(r))
-        check("multi-shard: replacement bytes", open(o_c, "rb").read() and
+        with open(o_c, "rb") as f:
+            out_c = f.read()
+        check("multi-shard: replacement bytes", out_c and
               parse_gguf(o_c)["tensors"][0]["nbytes"] == len(d2))
 
         # overlay: XOR-encrypted patch variants decoded into model tensor names

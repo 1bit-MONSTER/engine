@@ -280,7 +280,12 @@ kill -9 "$cc1" 2> /dev/null
 wait_for sh -c "test \"\$(cat '$TL/comp.pid' 2>/dev/null)\" != '$cc1' && kill -0 \"\$(cat '$TL/comp.pid' 2>/dev/null)\" 2>/dev/null"
 wait_for sh -c "[ \"\$(wc -l < '$TL/comp.starts')\" -ge 2 ]"
 check $? "10lemonade: a crashed companions watcher comes back too"
-sh "$TL/10lemonade" stop > /dev/null 2>&1; rc=$?
+# ONEBIT_SUPERVISE must be passed to stop as well as start: without it the script's SUPERVISE default is the image
+# path (/usr/local/bin/1bit-supervise, absent here), so `--stop` - which waits for each supervisor to exit and kill
+# its child - is skipped and only the unwaited fallback (kill by pidfile, rm the pidfile) runs. stop then returns
+# while the supervisors are still alive for up to a second; the pidfiles are gone so the checks below pass, and the
+# next arm can see the old companions supervisor in /proc (its argv contains "$COMPANIONS --watch ") and skip a launch.
+ONEBIT_SUPERVISE=$SUP sh "$TL/10lemonade" stop > /dev/null 2>&1; rc=$?
 dead "$TL/lemond.sup" && dead "$TL/lemond.pid" && dead "$TL/comp.sup" && dead "$TL/comp.pid" &&
     [ ! -e "$TL/lemond.sup" ] && [ ! -e "$TL/lemond.pid" ] && [ ! -e "$TL/comp.sup" ] && [ ! -e "$TL/comp.pid" ]
 check $? "10lemonade stop: both supervisors and both children are gone, pidfiles removed (rc $rc)"
@@ -293,36 +298,79 @@ check $? "10lemonade status after stop: stopped"
 # Deterministic under a loaded CI runner: each state is waited on separately by a poll with a generous deadline
 # (120 s; the companions watcher is started under nice -n 10 and can be scheduled late on a busy runner), and the
 # restarts are counted from the log and the daemon's start file - never from wall time.
-: > "$TL/lemond.starts"; : > "$TL/lemond.log"
-c_before=$(count "$TL/comp.starts")
+#
+# What bit CI here: the stop calls below used to run without ONEBIT_SUPERVISE=$SUP, so the script fell back to its
+# image default (/usr/local/bin/1bit-supervise, absent in a checkout/container) and skipped `--stop` - the waiting path.
+# The unwaited fallback (kill by pidfile, rm the pidfile) let `10lemonade stop` return while the supervisors were
+# still shutting their child down (up to a second; longer on a loaded runner), the pidfiles were gone so the stop
+# checks passed, and a second later the crash arm's `10lemonade start` saw the old companions supervisor in /proc
+# (its argv carries "$COMPANIONS --watch ", the pattern the "one watcher" scan matches) and skipped the launch, so no
+# companions watcher ever came up. The stop calls now pass ONEBIT_SUPERVISE, and this arm also runs on a FRESH
+# fixture directory (TL2, its own random paths): a process that outlived the earlier arms can only match the OLD
+# fixture's paths, never TL2's. The old fixture's processes are moreover waited for with a deadline (event poll, not
+# a fixed sleep) and anything left over is recorded for the diagnosis.
+lemonade_procs() {  # DIR: live (non-zombie) processes whose argv names this fixture, one "pid:argv" per line
+    ps -ww -eo pid=,stat=,args= 2> /dev/null | while read -r _id _st _rest; do
+        [ "$_id" = "$$" ] && continue
+        case $_st in Z*) continue ;; esac
+        case $_rest in
+            *"$1/fake-"*|*"$1/1bit-supervise"*|*"$1/10lemonade"*) printf '%s:%s\n' "$_id" "$_rest" ;;
+        esac
+    done
+}
+wait_gone() {  # DIR: poll until lemonade_procs DIR is empty, 60 s deadline
+    _n=0
+    while [ "$_n" -lt 600 ]; do
+        [ -z "$(lemonade_procs "$1")" ] && return 0
+        sleep 0.1 2> /dev/null || sleep 1
+        _n=$((_n + 1))
+    done
+    return 1
+}
+TL2=$T/lem2
+mkdir -p "$TL2/loom-cards"
+cp "$TL/fake-lemond" "$TL/fake-companions" "$TL2/"
+sed "s|$TL/|$TL2/|g" "$TL/10lemonade" > "$TL2/10lemonade"
+chmod +x "$TL2/10lemonade"
+leftover_before=$(lemonade_procs "$TL")
+wait_gone "$TL"; gone_rc=$?
+leftover_after=$(lemonade_procs "$TL")
+: > "$TL2/lemond.starts"; : > "$TL2/lemond.log"
+t_crash_pre=$(date -u +%H:%M:%S.%N 2> /dev/null)
 MODE=exit RC=1 ONEBIT_SUPERVISE_MAX=2 ONEBIT_SUPERVISE_WINDOW=60 ONEBIT_SUPERVISE_DELAY=0 \
-    STARTS=$TL/lemond.starts COMP_STARTS=$TL/comp.starts HF_HOME=$TL/hf ONEBIT_SUPERVISE=$SUP \
-    sh "$TL/10lemonade" start > /dev/null 2>&1
+    STARTS=$TL2/lemond.starts COMP_STARTS=$TL2/comp.starts HF_HOME=$TL2/hf ONEBIT_SUPERVISE=$SUP \
+    sh "$TL2/10lemonade" start > "$TL2/crash.out" 2>&1
+t_crash_done=$(date -u +%H:%M:%S.%N 2> /dev/null)
+post_scan=$(lemonade_procs "$TL2")
 crash_diag() {  # why a crash-loop state did not arrive; printed only when a check below fails
-    echo "     diag: comp.pid=[$(cat "$TL/comp.pid" 2> /dev/null)] comp.sup=[$(cat "$TL/comp.sup" 2> /dev/null)] comp.starts=$(count "$TL/comp.starts")"
-    echo "     diag: lemond.sup=[$(cat "$TL/lemond.sup" 2> /dev/null)] lemond.pid=[$(cat "$TL/lemond.pid" 2> /dev/null)] lemond.starts=$(count "$TL/lemond.starts")"
-    echo "     diag: lemond.log tail: $(tail -n 3 "$TL/lemond.log" 2> /dev/null | tr '\n' '|')"
-    echo "     diag: comp.log tail: $(tail -n 3 "$TL/comp.log" 2> /dev/null | tr '\n' '|')"
-    echo "     diag: ps: $(ps -eo pid,stat,ni,args 2> /dev/null | grep -E "$TL|1bit-supervise" | grep -v grep | tr '\n' '|' | cut -c1-400)"
+    echo "     diag: crash start pre=$t_crash_pre done=$t_crash_done"
+    echo "     diag: old fixture leftovers before the wait: [${leftover_before:-none}] wait_gone_rc=$gone_rc after: [${leftover_after:-none}]"
+    echo "     diag: fixture processes right after the crash start: [${post_scan:-none}]"
+    echo "     diag: crash.out: $(sed -n '1,8p' "$TL2/crash.out" 2> /dev/null | tr '\n' '|')"
+    echo "     diag: comp.pid=[$(cat "$TL2/comp.pid" 2> /dev/null)] comp.sup=[$(cat "$TL2/comp.sup" 2> /dev/null)] comp.starts=$(count "$TL2/comp.starts")"
+    echo "     diag: lemond.sup=[$(cat "$TL2/lemond.sup" 2> /dev/null)] lemond.pid=[$(cat "$TL2/lemond.pid" 2> /dev/null)] lemond.starts=$(count "$TL2/lemond.starts")"
+    echo "     diag: lemond.log tail: $(tail -n 3 "$TL2/lemond.log" 2> /dev/null | tr '\n' '|')"
+    echo "     diag: comp.log tail: $(tail -n 5 "$TL2/comp.log" 2> /dev/null | tr '\n' '|')"
+    echo "     diag: ps: $(ps -eo pid,stat,ni,args 2> /dev/null | grep -E "$T/lem" | grep -v grep | tr '\n' '|' | cut -c1-500)"
 }
 # 1. the companions watcher came up in this run (its start line is the state; the pidfile is alive once it wrote it)
-wait_for_slow alive "$TL/comp.pid" && [ "$(count "$TL/comp.starts")" -ge $((c_before + 1)) ]; r_comp=$?
+wait_for_slow alive "$TL2/comp.pid" && [ "$(count "$TL2/comp.starts")" -ge 1 ]; r_comp=$?
 # 2. the lemond supervisor logged the give-up
-wait_for_slow sh -c "grep -q 'crash loop: 2 restart(s) within 60s' '$TL/lemond.log' 2>/dev/null"; r_gave=$?
+wait_for_slow sh -c "grep -q 'crash loop: 2 restart(s) within 60s' '$TL2/lemond.log' 2>/dev/null"; r_gave=$?
 # 3. ...and exited (pidfile removed or pid gone/zombie)
-wait_for_slow dead "$TL/lemond.sup"; r_dead=$?
+wait_for_slow dead "$TL2/lemond.sup"; r_dead=$?
 check $r_comp "10lemonade crash loop: the companions watcher is alive again after the crash-loop start"
 [ "$r_comp" = 0 ] || crash_diag
 check $r_gave "10lemonade crash loop: the supervisor logs the give-up (crash loop: 2 restart(s) within 60s)"
 [ "$r_gave" = 0 ] || crash_diag
 check $r_dead "10lemonade crash loop: the supervisor has exited (pidfile gone)"
 [ "$r_dead" = 0 ] || crash_diag
-[ "$(grep -c 'child exited rc=1 after [0-9]*s; restart [0-9]*/2 in 60s' "$TL/lemond.log")" = 2 ] &&
-    [ "$(grep -c 'crash loop: 2 restart(s) within 60s' "$TL/lemond.log")" = 1 ] &&
-    [ "$(count "$TL/lemond.starts")" = 3 ]
+[ "$(grep -c 'child exited rc=1 after [0-9]*s; restart [0-9]*/2 in 60s' "$TL2/lemond.log")" = 2 ] &&
+    [ "$(grep -c 'crash loop: 2 restart(s) within 60s' "$TL2/lemond.log")" = 1 ] &&
+    [ "$(count "$TL2/lemond.starts")" = 3 ]
 check $? "10lemonade crash loop: exactly 2 restarts then the give-up, 3 runs (counted from the log and the start file)"
-sh "$TL/10lemonade" stop > /dev/null 2>&1
-dead "$TL/comp.sup" && dead "$TL/comp.pid"
+ONEBIT_SUPERVISE=$SUP sh "$TL2/10lemonade" stop > /dev/null 2>&1
+dead "$TL2/comp.sup" && dead "$TL2/comp.pid"
 check $? "10lemonade stop after the crash loop: the companions watcher is still stopped cleanly"
 
 # ── 24onboard-webapp: the web app proxy under the supervisor; restart = what 1bit-update --web-password does ────────

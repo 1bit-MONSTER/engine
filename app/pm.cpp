@@ -15,6 +15,7 @@
 
 // `1bit serve --pm`: the Project Manager tool loop (app/pm.h, docs/pm.md).
 #include "pm.h"
+#include "reasoning_budget_field.h"
 
 #include "pm_experts_default.h"
 #include "pm_plan.h"
@@ -603,6 +604,8 @@ void handle_chat(const Config& cfg, int backend_port, const std::string& our_id,
         return error(res, 400, "request body is not JSON");
     }
     if (!body.is_object()) return error(res, 400, "request body is not a JSON object");
+    if (const std::string why = onebit::reasoning_budget_refusal(body, "the --pm tool loop"); !why.empty())
+        return error(res, 400, why);
     // A `plan` field runs the plan executor instead of the tool loop (app/pm_plan.cpp, docs/zaya-plan.md
     // "Running a plan"). The plan is per-request data, so it is a field and not a serve option, and the
     // request needs no `messages`: nothing is asked of the PM model here. `plan_run` names the run, and

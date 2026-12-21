@@ -2051,6 +2051,13 @@ add_test(NAME think_split COMMAND think_split_test)
 add_executable(think_template_test tests/think_template_test.cpp)
 target_include_directories(think_template_test PRIVATE app)
 add_test(NAME think_template COMMAND think_template_test)
+# The reasoning-budget request field and the 400 a route without the sampler gives (app/reasoning_budget_field.h):
+# a budget field must never be accepted and silently ignored.
+add_executable(reasoning_budget_field_test tests/reasoning_budget_field_test.cpp)
+target_include_directories(reasoning_budget_field_test PRIVATE app)
+target_link_libraries(reasoning_budget_field_test PRIVATE nlohmann_json::nlohmann_json)
+add_test(NAME reasoning_budget_field COMMAND reasoning_budget_field_test)
+add_dependencies(onebit reasoning_budget_field_test)
 # ci.yml's build list is not ours to edit without `workflow` scope, so the test reaches CI as a build dependency of a
 # target it already builds (tools/ci/ci_targets_check.py follows this edge).
 add_dependencies(onebit think_template_test)

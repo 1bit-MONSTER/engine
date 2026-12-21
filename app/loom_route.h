@@ -892,6 +892,34 @@ inline LoomRequest loom_request(json& body, const std::string& loom_model) {
                   "drop it, or serve this model with --no-loom (docs/loom-route.md)";
         return r;
     }
+    // The reasoning budget is the llama.cpp route's sampler: loom-serve has none (hrx-loom 0.1.0 answers 400 for
+    // an unknown field, 0.2.0 accepts and ignores it). A real budget (0 or N > 0) is refused by name; -1/null asks
+    // for nothing and is dropped like the other neutral defaults.
+    for (const char* k : {"reasoning_budget_tokens", "thinking_budget_tokens"}) {
+        if (!body.contains(k)) continue;
+        const json& v = body[k];
+        if (v.is_null() || (v.is_number_integer() && v.get<long long>() < 0)) {
+            body.erase(k);
+            r.dropped.push_back(k);
+            continue;
+        }
+        r.ok = false;
+        r.error = std::string("\"") + k + "\" is not supported on the Loom route (loom-serve has no reasoning budget); "
+                  "drop it, or serve this model with --no-loom (docs/loom-route.md)";
+        return r;
+    }
+    if (body.contains("reasoning_budget_message")) {
+        const json& v = body["reasoning_budget_message"];
+        if (v.is_null() || (v.is_string() && v.get<std::string>().empty())) {
+            body.erase("reasoning_budget_message");
+            r.dropped.push_back("reasoning_budget_message");
+        } else {
+            r.ok = false;
+            r.error = "\"reasoning_budget_message\" is not supported on the Loom route (loom-serve has no reasoning "
+                      "budget); drop it, or serve this model with --no-loom (docs/loom-route.md)";
+            return r;
+        }
+    }
     body["model"] = loom_model;
     r.stream = body.contains("stream") && body["stream"].is_boolean() && body["stream"].get<bool>();
     if (r.stream) {

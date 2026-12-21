@@ -82,6 +82,8 @@ echo '<html></html>' > "$w/opt/1bit/webapp/index.html"
 cat > "$w/opt/1bit-package/lemond-onebit" <<'FAKEL'
 #!/bin/sh
 echo "lemond $$" >> /data/started-lemond
+echo "lemond-stdout-$$"
+echo "lemond-stderr-$$" >&2
 trap 'exit 0' TERM
 while :; do sleep 1; done
 FAKEL
@@ -96,6 +98,8 @@ cat > "$w/usr/local/bin/1bit-webapp-proxy" <<'FAKEW'
 import os, signal, sys, time
 with open("/data/started-proxy", "a") as f:
     f.write("proxy %d\n" % os.getpid())
+print("proxy-stdout-%d" % os.getpid(), flush=True)
+print("proxy-stderr-%d" % os.getpid(), file=sys.stderr, flush=True)
 signal.signal(signal.SIGTERM, lambda *a: sys.exit(0))
 while True:
     time.sleep(1)
@@ -124,6 +128,8 @@ check $? "image layout: kill -9 lemond -> a new lemond pid is alive without anyo
 [ "$(count /data/started-lemond)" = 2 ] &&
     grep -q "1bit-supervise\[lemond\]: child exited rc=137 after .*s; restart 1/5 in 120s" /var/log/lemond-onebit.log
 check $? "image layout: the restart is in /var/log/lemond-onebit.log and lemond ran twice"
+grep -q "lemond-stdout-$lp" /var/log/lemond-onebit.log && grep -q "lemond-stderr-$lp" /var/log/lemond-onebit.log
+check $? "image layout: lemond's stdout AND stderr are in /var/log/lemond-onebit.log (the supervisor does not discard fd 2)"
 cp_=$(cat /run/1bit-loom-companions.pid 2> /dev/null)
 kill -9 "$cp_" 2> /dev/null
 wait_for sh -c "test \"\$(cat /run/1bit-loom-companions.pid 2> /dev/null)\" != '$cp_' && kill -0 \"\$(cat /run/1bit-loom-companions.pid 2> /dev/null)\" 2> /dev/null"
@@ -142,6 +148,8 @@ wait_for sh -c "test \"\$(cat /run/1bit-webapp.pid 2> /dev/null)\" != '$wp' && k
 check $? "image layout: kill -9 the web app proxy -> a new proxy pid is alive"
 grep -q "1bit-supervise\[webapp\]: child exited rc=137" /var/log/1bit-webapp.log
 check $? "image layout: the webapp restart is in /var/log/1bit-webapp.log"
+grep -q "proxy-stdout-$wp" /var/log/1bit-webapp.log && grep -q "proxy-stderr-$wp" /var/log/1bit-webapp.log
+check $? "image layout: the proxy's stdout AND stderr are in /var/log/1bit-webapp.log"
 # the exact command 1bit-update --web-password / --web-password-off runs after the credential changes
 old=$(cat /run/1bit-webapp-supervisor.pid 2> /dev/null); n0=$(count /data/started-proxy)
 sh /etc/init.d/24onboard-webapp restart > /dev/null 2>&1; rc=$?

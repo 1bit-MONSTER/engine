@@ -49,7 +49,10 @@
 #
 # POSIX sh (the image's scripts run under /bin/sh): the window is a list of epoch seconds, no arrays, no files.
 set -u
-exec 8>&- 9>&- 2> /dev/null   # never hand the daemon box-hold's lock descriptors (engine#3642)
+# close box-hold's lock descriptors only (engine#3642) - fd 2 stays as the caller gave it: the init scripts point
+# the supervisor's stdout+stderr at the service log and the daemon must inherit both (lemond and the webapp
+# proxy log their diagnostics on stderr)
+exec 8>&- 9>&-
 
 if [ "${1:-}" = "--stop" ]; then
     shift

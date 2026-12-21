@@ -55,6 +55,8 @@ feed_fake_daemon() {  # <path>
     cat > "$1" <<'FAKED'
 #!/bin/sh
 echo "start $$" >> "$STARTS"
+echo "daemon OUT $$"
+echo "daemon ERR $$" >&2
 case ${MODE:-run} in
     exit) exit "${RC:-1}" ;;
     *) trap 'exit 0' TERM; while :; do sleep 1; done ;;
@@ -66,9 +68,12 @@ FAKED
 # ── the helper on its own: restart a daemon that exits, stop cleanly, give up on a crash loop ─────────────────────
 feed_fake_daemon "$T/daemon"
 T1=$T/h1; mkdir -p "$T1"
-STARTS=$T1/starts MODE=run "$SUP" --name t1 --log "$T1/log" --pidfile "$T1/sup" --child-pidfile "$T1/pid" --delay 0 -- "$T/daemon" > /dev/null 2>&1 &
+STARTS=$T1/starts MODE=run "$SUP" --name t1 --log "$T1/log" --pidfile "$T1/sup" --child-pidfile "$T1/pid" --delay 0 -- "$T/daemon" >> "$T1/std.log" 2>&1 &
 wait_for alive "$T1/pid"; check $? "helper: starts the daemon, writes supervisor and child pidfiles"
 c1=$(cat "$T1/pid" 2> /dev/null)
+wait_for grep -q "daemon ERR $c1" "$T1/std.log"
+grep -q "daemon OUT $c1" "$T1/std.log" && grep -q "daemon ERR $c1" "$T1/std.log"
+check $? "helper: the daemon's stdout AND stderr reach the log the init script redirected the supervisor to (fd 2 not /dev/null)"
 kill -9 "$c1" 2> /dev/null
 wait_for sh -c "test \"\$(cat '$T1/pid' 2>/dev/null)\" != '$c1' && kill -0 \"\$(cat '$T1/pid' 2>/dev/null)\" 2>/dev/null"
 check $? "helper: a killed daemon (SIGKILL) is restarted (new child pid, alive)"

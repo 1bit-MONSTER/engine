@@ -1262,7 +1262,7 @@ upper=
 shadow_report() {
     nshadow=0 l=$(mktemp) || return 1
     shadow_scan "$upper" "$2" > "$l"
-    # T25 speedup: the per-path cost was shadow_kind spawning awk + cmp/unsquashfs -cat per matched
+    # shadow scan batching: the per-path cost was shadow_kind spawning awk + cmp/unsquashfs -cat per matched
     # path (~3 subprocesses per file; ~988 of them = the >7 min stall on a busy box). The per-path
     # DECISIONS do not change, so they are computed here without per-path subprocess fan-out:
     #   - membership: one awk pass over the cached release_list (release_list is already one call per
@@ -1272,7 +1272,7 @@ shadow_report() {
     #     path - the per-path awk over the release listing was the heavy part;
     #   - links: compared by target, as before.
     # The kind lines and the identical/differs decisions are the same ones shadow_kind makes
-    # (shadow_kind above states them); byte-identical output proven by t25_scanperf.sh.
+    # (shadow_kind above states them); tests/update_shadow_test.sh pins them (synthetic base/upper pair).
     _rl_path=$(release_list "$1" 2> /dev/null) || _rl_path=
     # POSIX sh has no associative arrays (this is a #!/bin/sh script): the release-membership lookup is ONE awk
     # pass over the cached listing (release_list hands back the PATH of its cache) and the scan list, written to a

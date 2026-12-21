@@ -32,8 +32,18 @@
 namespace onebit {
 
 // the -fa value serve adds for this GGUF architecture when the user gave none, or "" for llama-server's own default
-inline std::string default_flash_attn(const std::string & arch) {
-    if (arch == "inkling2" || arch == "inkling2_loop") return "off";
+// engine#4644: the second family is HRX-only. Nemotron-H and its MoE variant have FLASH_ATTN nodes, but HRX does
+// not support them and llama.cpp resolves -fa auto to off at graph build ("resolve_fused_ops: Flash Attention not
+// supported, set to disabled"); the graph built there is the non-FA one (scores materialised, app/mem_admit.h). On
+// the CPU llama.cpp resolves auto to ON for the same graph, so the CPU keeps llama-server's own default. `device` is
+// the serve device string ("hrx", "hybrid", "hrx <role>", "cpu", ...); the default "" is not an HRX vehicle.
+inline bool is_hrx_vehicle(const std::string & device) {
+    return device == "hrx" || device == "hybrid" || device.rfind("hrx ", 0) == 0 || device.rfind("hybrid ", 0) == 0;
+}
+
+inline std::string default_flash_attn(const std::string & arch, const std::string & device = "") {
+    if (arch == "inkling2" || arch == "inkling2_loop") return "off";   // no FA node anywhere: off on every device
+    if (is_hrx_vehicle(device) && (arch == "nemotron_h" || arch == "nemotron_h_moe")) return "off";
     return "";
 }
 

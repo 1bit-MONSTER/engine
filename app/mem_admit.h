@@ -348,12 +348,18 @@ struct Need {
 // node) tiles the scores, and the flat term stands.
 constexpr uint64_t kComputeBase = 512 * kMiB;
 inline double no_fa_score_copies(const std::string& arch) {
-    return (arch == "inkling2" || arch == "inkling2_loop") ? 3.25 : 2.0;
+    if (arch == "inkling2" || arch == "inkling2_loop") return 3.25;
+    // engine#4644: Nemotron-H/MoE on HRX: the FLASH_ATTN node is unsupported and llama.cpp resolves -fa off, so the
+    // graph materialises the scores. Measured HRX0_HOST compute buffer: 68,626.52 MiB at 1,048,576 and 58,325.27 MiB
+    // at 891,136 (linearly, 0.0654 MiB/token = 1.047 x 32 heads x 512 ubatch x 4 B); 1.05 stays on the safe side.
+    if (arch == "nemotron_h" || arch == "nemotron_h_moe") return 1.05;
+    return 2.0;
 }
 // the graph has no flash attention: -fa off given, or an architecture with no FA node at all (app/fa_default.h: its
-// "on" and "auto" build the non-FA graph too)
-inline bool flash_attn_off(const std::string& fa_arg, const std::string& arch) {
-    if (default_flash_attn(arch) == "off") return true;
+// "on" and "auto" build the non-FA graph too), or an HRX launch of an architecture whose FA is unsupported on HRX
+// (engine#4644: nemotron_h / nemotron_h_moe resolve off there; a CPU launch of the same model stays auto)
+inline bool flash_attn_off(const std::string& fa_arg, const std::string& arch, bool hrx = false) {
+    if (default_flash_attn(arch, hrx ? "hrx" : "") == "off") return true;
     return fa_arg == "off" || fa_arg == "0" || fa_arg == "false";
 }
 inline uint64_t compute_need(const ModelNeed& m, long long n_ubatch, bool fa_off) {
@@ -407,7 +413,7 @@ inline void add_llama_server(Need& need, const std::vector<std::string>& argv) {
     const std::string ub = arg({"-ub", "--ubatch-size"}), b = arg({"-b", "--batch-size"});
     long long n_ubatch = ub.empty() ? 512 : std::atoll(ub.c_str());
     if (ub.empty() && !b.empty()) n_ubatch = std::min(n_ubatch, std::max(1LL, std::atoll(b.c_str())));
-    const bool fa_off = flash_attn_off(arg({"-fa", "--flash-attn"}), m.arch);
+    const bool fa_off = flash_attn_off(arg({"-fa", "--flash-attn"}), m.arch, gpu);
     const uint64_t compute = compute_need(m, n_ubatch, fa_off);
     if (need.parts.empty()) need.fa_off = fa_off;
     if (need.n_ctx == 0) { need.n_ctx = m.n_ctx; need.ctx_from_model = m.ctx_from_model && n_ctx <= 0; }

@@ -1592,7 +1592,21 @@ static void log_request_line(const std::string& path, const Launch& b, const htt
 // 2026-12-01, one greedy request gave the same ids and the same 80/139 acceptance as one slot, on four
 // prompts, so the guard is about a slot count the user asked for rather than that default), or
 // with --no-mtp / ONEBIT_NO_MTP=1.
+//
+// Release switch (v2026.52): own-head drafting is opt-in, ONEBIT_DEFAULT_DRAFT=1 (or build with
+// -DONEBIT_DEFAULT_DRAFT_ON=1) restores the old default.  The GPU route's verify batch is not
+// batch-invariant yet (HRX k=3 vs single-token target logits differ by 0.65 maxabs), so drafting
+// can change the greedy token stream rather than only the speed.  The speed feature returns as
+// the default when the route is batch-invariant.
+#ifndef ONEBIT_DEFAULT_DRAFT_ON
+#define ONEBIT_DEFAULT_DRAFT_ON 0
+#endif
+static bool defaults_to_draft() {
+    if (const char* e = std::getenv("ONEBIT_DEFAULT_DRAFT")) return std::string(e) == "1";
+    return ONEBIT_DEFAULT_DRAFT_ON != 0;
+}
 bool own_mtp_head(const Options& o, const std::string& device) {
+    if (!defaults_to_draft()) return false;
     if (device != "hrx" || o.no_mtp || !o.mtp.empty() || !o.dflash.empty() || !o.role.empty() || o.parallel > 1)
         return false;
     if (const char* e = std::getenv("ONEBIT_NO_MTP"); e && *e && std::string(e) != "0") return false;
@@ -1629,6 +1643,9 @@ bool own_mtp_head(const Options& o, const std::string& device) {
 // the trunk with the head unused is the no-op the audit found (acceptance 0, no drafted tokens). Returns the
 // reason text, or empty when something else (another drafter, --no-mtp, a role) already explains it.
 static std::string own_mtp_not_drafted(const Options& o, const std::string& device) {
+    // With own-head drafting opt-in (the release default), serving the trunk without drafting is
+    // the expected default, not a warning.
+    if (!defaults_to_draft()) return {};
     if (o.no_mtp || !o.mtp.empty() || !o.dflash.empty() || !o.role.empty()) return {};
     if (const char* e = std::getenv("ONEBIT_NO_MTP"); e && *e && std::string(e) != "0") return {};
     if (fs::path(o.model).extension() != ".gguf") return {};
@@ -2142,10 +2159,11 @@ static bool inproc_route_possible(const Options& o, const std::string& device, s
     // the child's own line).
     if (!o.llama_server.empty()) { why_not = "--llama-server"; return false; }
     if (device != "hrx" && device != "cpu") { why_not = "--device " + device; return false; }
-    // A GGUF carrying its own MTP head drafts with it by default on HRX (own_mtp_head). The in-process route has no
-    // drafting loop, so handing it such a model served the trunk with the head silently unused -- no acceptance, no
-    // drafted tokens, only llama's "unused tensor blk.NN.nextn..." lines in the log. A silent MTP no-op is a wrong
-    // route, not a slower one: hand the model to the child, which adds --spec-type draft-mtp, and print why.
+    // A GGUF carrying its own MTP head with ONEBIT_DEFAULT_DRAFT=1 drafts on HRX (own_mtp_head). The in-process route
+    // has no drafting loop, so handing it such a model served the trunk with the head silently unused -- no acceptance,
+    // no drafted tokens, only llama's "unused tensor blk.NN.nextn..." lines in the log. A silent MTP no-op is a wrong
+    // route, not a slower one: hand the model to the child, which adds --spec-type draft-mtp, and print why. With the
+    // release default (drafting opt-in, own_mtp_head false) the in-process route serves the trunk as requested.
     // This check comes before the HRX-device probe: on a build without the module the same model still belongs to
     // the child, and the reason the operator needs to see is the MTP head, not the missing device.
     if (own_mtp_head(o, device)) {
@@ -6374,8 +6392,8 @@ void usage(FILE* out) {
                  "                                          the think block at once, N > 0 tokens. A request field 0/N overrides\n"
                  "                                          it; a request -1 means 'use this default' (unlimited only when no\n"
                  "                                          --reasoning-budget is set)\n"
-                 "                  [--no-mtp]   a GGUF with its own MTP head drafts with it on hrx by default;\n"
-                 "                  this (or ONEBIT_NO_MTP=1) turns that off\n"
+                 "                  [--no-mtp]   with ONEBIT_DEFAULT_DRAFT=1 a GGUF's own MTP head drafts on hrx;\n"
+                 "                  this (or ONEBIT_NO_MTP=1) turns that off (drafting is opt-in by default)\n"
                  "                  [--dflash DRAFT.gguf]   DFlash draft model instead of --mtp; --mtp-max/--mtp-p-min apply\n"
                  "                  [--moe-slots N|auto] [--moe-subst R] [--moe-prefetch N]   stream MoE experts from the file,\n"
                  "                                    N held in RAM (auto: what fits); R: resident experts stand in for missing\n"

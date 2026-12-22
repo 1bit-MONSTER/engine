@@ -24,10 +24,10 @@
 #   - --device hrx: strict placement by default (GGML_HRX_STRICT=1 in env); --no-strict-device,
 #     ONEBIT_STRICT_DEVICE=0 and a GGML_HRX_STRICT the caller set leave it out,
 #   - --print-backend-env prints the same env as NAME=VALUE lines (scripts/lemonade-hrx),
-#   - a GGUF with its own MTP head (<arch>.nextn_predict_layers > 0) drafts with it on hrx
-#     (--spec-type draft-mtp, no -md), as Lemonade's llamacpp recipe does; --no-mtp, ONEBIT_NO_MTP=1,
-#     --device cpu, --parallel 2, --embedding and a file without the key leave it out,
-#   - an hrx chat plan carries "warmups" (serve's warm-up requests, in order: the chat request, then a
+#   - own-MTP drafting on hrx is opt-in (ONEBIT_DEFAULT_DRAFT=1): default starts the trunk alone; with
+#     the switch on a GGUF with its own MTP head (<arch>.nextn_predict_layers > 0) drafts with it
+#     (--spec-type draft-mtp, no -md); --no-mtp, ONEBIT_NO_MTP=1, --device cpu, --parallel 2, --embedding
+#     and a file without the key leave it out,
 #     16-token /completion prompt (" a" x 16, n_predict 0)) and "warmup" (the first one, for an older lemond),
 #   - ONEBIT_WARMUP=long|short|none picks which warm-up request(s) the plan carries (engine#1539's bisect)
 #   - a GGUF whose tensors are ROCmFP4 (ggml types 100/101) plans --dequant-rocmfp4 f16 and warns how far below
@@ -173,27 +173,37 @@ else
     check "hrx plan: HRX_SVM=1 keeps the trio out of the plan too (exit $rc)" '[ "$rc" = 0 ] && [ "$(env_of HSA_USE_SVM)" = - ]'
 fi
 
-# MTP by default from the model's own head, on hrx (docs/serve.md, "Multi-token prediction")
-mplan() { env -u ONEBIT_NO_MTP -u ONEBIT_NO_WARMUP "$bin" serve -m "$scratch/$1.gguf" --device "$2" \
+# Own-MTP drafting is opt-in (ONEBIT_DEFAULT_DRAFT=1) on hrx (docs/serve.md, "Multi-token prediction")
+mplan() { env -u ONEBIT_DEFAULT_DRAFT -u ONEBIT_NO_MTP -u ONEBIT_NO_WARMUP "$bin" serve -m "$scratch/$1.gguf" --device "$2" \
+          --llama-server "$here/fake_backend.py" --no-mem-check --port 43130 "${@:3}" --print-backend 2>"$scratch/err"; }
+mplan_sw() { env -u ONEBIT_NO_MTP -u ONEBIT_NO_WARMUP ONEBIT_DEFAULT_DRAFT=1 "$bin" serve -m "$scratch/$1.gguf" --device "$2" \
           --llama-server "$here/fake_backend.py" --no-mem-check --port 43130 "${@:3}" --print-backend 2>"$scratch/err"; }
 spec() { get '" ".join(d["argv"][i+1] for i, a in enumerate(d["argv"]) if a == "--spec-type") or "-"'; }
 out=$(mplan mtp hrx); rc=$?
-check "hrx plan: own MTP head drafts (exit $rc, --spec-type $(spec))" \
-    '[ "$rc" = 0 ] && [ "$(spec)" = draft-mtp ] && [ "$(get "\"-md\" in d[\"argv\"]")" = False ] && grep -q "own MTP head" "$scratch/err"'
+check "hrx plan: default is NO drafter (exit $rc, --spec-type $(spec))" \
+    '[ "$rc" = 0 ] && [ "$(spec)" = - ]'
 out=$(mplan mtp hrx --mtp-max 6); rc=$?
-check "hrx plan: --mtp-max applies to the own head" '[ "$rc" = 0 ] && [ "$(get "d[\"argv\"][d[\"argv\"].index(\"--spec-draft-n-max\")+1]")" = 6 ]'
-out=$(mplan mtp hrx --no-mtp); rc=$?
-check "hrx plan: --no-mtp leaves it out (exit $rc)" '[ "$rc" = 0 ] && [ "$(spec)" = - ]'
+check "hrx plan: --mtp-max alone implies no own-head draft either" '[ "$rc" = 0 ] && [ "$(spec)" = - ]'
+out=$(env ONEBIT_DEFAULT_DRAFT=0 "$bin" serve -m "$scratch/mtp.gguf" --device hrx --llama-server "$here/fake_backend.py" \
+      --no-mem-check --port 43132 --print-backend 2>"$scratch/err"); rc=$?
+check "hrx plan: ONEBIT_DEFAULT_DRAFT=0 keeps the no-drafter default (exit $rc)" '[ "$rc" = 0 ] && [ "$(spec)" = - ]'
+out=$(mplan_sw mtp hrx); rc=$?
+check "hrx plan: ONEBIT_DEFAULT_DRAFT=1 restores the own MTP head (exit $rc, --spec-type $(spec))" \
+    '[ "$rc" = 0 ] && [ "$(spec)" = draft-mtp ] && [ "$(get "\"-md\" in d[\"argv\"]")" = False ] && grep -q "own MTP head" "$scratch/err"'
+out=$(mplan_sw mtp hrx --mtp-max 6); rc=$?
+check "hrx plan: --mtp-max applies to the own head (switch on)" '[ "$rc" = 0 ] && [ "$(get "d[\"argv\"][d[\"argv\"].index(\"--spec-draft-n-max\")+1]")" = 6 ]'
+out=$(mplan_sw mtp hrx --no-mtp); rc=$?
+check "hrx plan: --no-mtp leaves it out with switch on (exit $rc)" '[ "$rc" = 0 ] && [ "$(spec)" = - ]'
+out=$(env ONEBIT_DEFAULT_DRAFT=1 ONEBIT_NO_MTP=1 "$bin" serve -m "$scratch/mtp.gguf" --device hrx \
+      --llama-server "$here/fake_backend.py" --no-mem-check --port 43131 --print-backend 2>"$scratch/err"); rc=$?
+check "hrx plan: ONEBIT_NO_MTP=1 leaves it out with switch on (exit $rc)" '[ "$rc" = 0 ] && [ "$(spec)" = - ]'
 # engine#3792: the key is a claim. A file that declares the head with no nextn tensor behind it must
 # serve without a drafter (the graph would abort on the missing block, before the port binds).
-out=$(mplan mtpclaim hrx); rc=$?
+out=$(mplan_sw mtpclaim hrx); rc=$?
 check "hrx plan: a declared head with no tensors drafts nothing (exit $rc, --spec-type $(spec))" \
     '[ "$rc" = 0 ] && [ "$(spec)" = - ]'
 check "  and serve says the key is unbacked" \
     'grep -q "no shard carries nextn.eh_proj/enorm/hnorm" "$scratch/err"'
-out=$(ONEBIT_NO_MTP=1 "$bin" serve -m "$scratch/mtp.gguf" --device hrx --llama-server "$here/fake_backend.py" \
-      --no-mem-check --port 43131 --print-backend 2>"$scratch/err"); rc=$?
-check "hrx plan: ONEBIT_NO_MTP=1 leaves it out (exit $rc)" '[ "$rc" = 0 ] && [ "$(spec)" = - ]'
 # engine#679: the KV cache type, passed through and never defaulted (a quantised cache is an accuracy decision)
 kv() { get '" ".join(d["argv"][i+1] for i, a in enumerate(d["argv"]) if a in ("-ctk", "-ctv")) or "-"'; }
 out=$(mplan mtp hrx --ctk q8_0 --ctv q8_0); rc=$?
@@ -250,11 +260,14 @@ check "hrx plan: an unknown ONEBIT_WARMUP keeps the shipped pair (exit $rc)" \
 # builds a host layout the verify pass does not use (Qwen3.8-27B Q4_K_M: ~5.6 GB, 10 s, inside a client request).
 # The third warm-up (n_predict 2) makes that step at load; only plans that speculate carry it.
 out=$(mplan mtp hrx); rc=$?
-check "hrx plan, own MTP head: warmups = the pair + a 2-token /completion (exit $rc)" \
+check "hrx plan, default (no drafting): warmups = the pair only (exit $rc)" \
+    '[ "$rc" = 0 ] && [ "$(get "len(d[\"warmups\"])")" = 2 ]'
+out=$(mplan_sw mtp hrx); rc=$?
+check "hrx plan, own MTP head (switch on): warmups = the pair + a 2-token /completion (exit $rc)" \
     '[ "$rc" = 0 ] && [ "$(get "len(d[\"warmups\"])")" = 3 ] && [ "$(get "(d[\"warmups\"][2][\"path\"], d[\"warmups\"][2][\"body\"][\"n_predict\"], d[\"warmups\"][2][\"body\"][\"prompt\"].count(\"a\"))")" = "('"'"'/completion'"'"', 2, 16)" ]'
-out=$(ONEBIT_WARMUP=spec mplan mtp hrx); rc=$?
-check "hrx plan, own MTP head: ONEBIT_WARMUP=spec sends only the 2-token request (exit $rc)" \
-    '[ "$rc" = 0 ] && [ "$(get "[(w[\"path\"], w[\"body\"][\"n_predict\"]) for w in d[\"warmups\"]]")" = "[('"'"'/completion'"'"', 2)]" ]'
+out=$(ONEBIT_WARMUP=spec mplan_sw mtp hrx); rc=$?
+check "hrx plan, own MTP head (switch on): ONEBIT_WARMUP=spec sends only the 2-token request (exit $rc)" \
+    '[ "$rc" = 0 ] && [ "$(get "[(w[\"path\"], w[\"body\"][\"n_predict\"]) for w in d[\"warmups\"]]")" = "[('"'"'/completion'"'"', 2)]" ]' 
 out=$(ONEBIT_WARMUP=spec "$bin" serve -m "$scratch/small.gguf" --device hrx --llama-server "$here/fake_backend.py" \
       --no-mem-check --port 43136 --print-backend 2>"$scratch/err"); rc=$?
 check "hrx plan without a drafter: ONEBIT_WARMUP=spec selects nothing (exit $rc)" \

@@ -3384,6 +3384,9 @@ if(ONEBIT_JINJA)
     add_test(NAME npu_template
              COMMAND npu_template_test ${CMAKE_SOURCE_DIR}/tests/data/templates/qwen3_flm.json
                                        ${CMAKE_SOURCE_DIR}/tests/data/templates/zr1.json
+                                       ${CMAKE_SOURCE_DIR}/tests/data/templates/gemma4.json
+                                       ${CMAKE_SOURCE_DIR}/tests/data/templates/qwen3.json
+                                       ${CMAKE_SOURCE_DIR}/tests/data/templates/glm53_flash.json
                                        --tokenizer ${CMAKE_SOURCE_DIR}/tests/data/tokenizer_chatml.json)
 else()
     add_test(NAME npu_template COMMAND npu_template_test --no-renderer)

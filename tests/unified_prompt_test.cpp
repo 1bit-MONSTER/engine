@@ -85,7 +85,7 @@ int main(int argc, char** argv) {
     // uses this renderer", not "the renderer equals itself".
     const std::string forward = onebit::npu::render_chat_template(
         tmpl, onebit::npu::messages_for_template(request.at("messages")), /*add_generation_prompt=*/true,
-        onebit::npu::request_template_vars(request, true), bos, eos);
+        onebit::npu::request_template_vars(request), bos, eos);
     check(prompt == forward, "engine#3193 the unified route's prompt is byte-identical to the per-op forward's");
     check(prompt.find("<|im_start|>system\n<|im_end|>\n") != std::string::npos,
           "engine#3193 …and it carries the template's empty system turn (the five tokens ChatML omitted)");

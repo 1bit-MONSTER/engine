@@ -335,8 +335,9 @@ void handle_generate_impl(ForwardEngine& e, const httplib::Request& req, httplib
                 if (npu::request_images(ordered.at("messages"), *images) && !e.vision)
                     throw std::runtime_error("this model has no vision component, so it takes no pictures");
                 // The functions the request offers go the same way (npu::request_template_vars): the
-                // template is where a model learns what it may call.
-                const nlohmann::ordered_json extra = npu::request_template_vars(ordered, npu::thinking_from_body(body));
+                // template is where a model learns what it may call.  `enable_thinking` is forwarded only
+                // when the request sends it; otherwise the template's own default applies.
+                const nlohmann::ordered_json extra = npu::request_template_vars(ordered);
                 // engine#2324: this route has no vision wiring, so a picture in the request is refused by name rather
                 // than rendered as text and answered. The chain it would call exists; the parse and the join here do not.
                 if (npu::message_carries_an_image(ordered.at("messages"))) {

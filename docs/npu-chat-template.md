@@ -206,10 +206,13 @@ France?" came back with `content` beginning `<|channel|>analysis<|message|>The u
 `reasoning_content`.
 
 **Tools go through the template (engine#1788).** A request's `tools` are a template variable, next to
-`chat_template_kwargs` and `enable_thinking` (`npu::request_template_vars`), in the caller's key order; an empty
-list is left out. The template is the only place a model is told what it may call: before this the route kept
-`tools` for the grammar and the answer parser only, so MiniCPM-V 4.7's 292-token tools prompt was rendered as 25
-tokens and the model answered in prose. Two things follow from rendering the pack's own template:
+the request's `chat_template_kwargs` (`npu::request_template_vars`), in the caller's key order; an empty list is
+left out. `enable_thinking` is forwarded only when the request sends it: when omitted the template's own default
+applies (Gemma 4's canonical template defaults it false; Qwen3's undefined branch is thinking on; GLM-5.3 has no
+switch), and the ChatML fallback keeps its thinking-on default. The template is the only place a model is told
+what it may call: before this the route kept `tools` for the grammar and the answer parser only, so MiniCPM-V
+4.7's 292-token tools prompt was rendered as 25 tokens and the model answered in prose. Two things follow from
+rendering the pack's own template:
 
 - The call form is the template's. Qwen3.5's and MiniCPM-V 4.7's teach `<function=NAME>` with one
   `<parameter=KEY>` block per argument; the `qwen3` markup reads both that and the JSON object. A parameter's

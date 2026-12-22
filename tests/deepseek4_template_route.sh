@@ -25,12 +25,13 @@
 #   - another architecture keeps its own template: serve adds none.
 # No model, no device, no port: every case ends in the plan.
 #
-# usage: tests/deepseek4_template_route.sh path/to/1bit path/to/deepseek4_template_test tests/data/deepseek4
+# usage: tests/deepseek4_template_route.sh path/to/1bit path/to/deepseek4_template_test tests/data/deepseek4 TOKENIZER.json
 set -uo pipefail
 
-bin=${1:?usage: deepseek4_template_route.sh 1bit deepseek4_template_test DATA}
-tester=${2:?usage: deepseek4_template_route.sh 1bit deepseek4_template_test DATA}
-data=${3:?usage: deepseek4_template_route.sh 1bit deepseek4_template_test DATA}
+bin=${1:?usage: deepseek4_template_route.sh 1bit deepseek4_template_test DATA TOKENIZER}
+tester=${2:?usage: deepseek4_template_route.sh 1bit deepseek4_template_test DATA TOKENIZER}
+data=${3:?usage: deepseek4_template_route.sh 1bit deepseek4_template_test DATA TOKENIZER}
+tokenizer=${4:?usage: deepseek4_template_route.sh 1bit deepseek4_template_test DATA TOKENIZER}
 here=$(cd "$(dirname "$0")" && pwd)
 command -v python3 >/dev/null || { echo "deepseek4_template_route: python3 is needed to write a GGUF header"; exit 1; }
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/ds4-template.XXXXXX") || { echo "deepseek4_template_route: no temp dir"; exit 1; }
@@ -73,7 +74,7 @@ check "a deepseek4 GGUF plans a child (exit $rc)" '[ "$rc" = 0 ]'
 child_template "$scratch/child.jinja"
 check "the child's template is config/templates/deepseek4.jinja, byte for byte (sha256)" \
     '[ "$(sha256sum <"$scratch/child.jinja" | cut -d" " -f1)" = "$(sha256sum <"$here/../config/templates/deepseek4.jinja" | cut -d" " -f1)" ]'
-"$tester" --data "$data" --template "$scratch/child.jinja" >"$scratch/render" 2>&1; rc=$?
+"$tester" --data "$data" --tokenizer "$tokenizer" --template "$scratch/child.jinja" >"$scratch/render" 2>&1; rc=$?
 sed 's/^/    /' "$scratch/render"
 [ "$rc" = 77 ] && { echo "skip: this build has no chat-template renderer (ONEBIT_JINJA=OFF)"; exit 77; }
 check "the deepseek4 child's template encodes deepseek-ai's vectors 1 and 2 (exit $rc)" '[ "$rc" = 0 ]'

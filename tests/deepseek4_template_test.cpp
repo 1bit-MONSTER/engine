@@ -23,12 +23,19 @@
 //   vector 2 (two user turns, thinking): the same two renders. This is the drop of the earlier turn's reasoning.
 //   vector 2 with an explicit drop_thinking=false (a request field beats the template's default), in chat mode,
 //     and with reasoning_effort "high" and "max" (the 0731 release's two prefixes; "low", the default, adds none).
+// Every case is checked twice: the rendered bytes against the golden text, then the token ids of the render (the
+// engine's tokenizer on deepseek-ai's own tokenizer.json) against token_ids.json, which DeepSeek's tokenizer wrote
+// from the golden (regen.py). Exact integer lists, BOS (id 0) included; a one-token difference fails.
+// Not asserted: vectors 3 and 4. They use DeepSeek's internal roles and fields (latest_reminder, developer with
+// tools, a user turn's task/mask), which its public API does not take; provenance.json lists them as out of scope.
 //
-// usage: deepseek4_template_test --data DIR (--builtin | --template FILE)
-//   --builtin renders the template serve compiles in; --template FILE renders FILE (tests/deepseek4_template_route.sh
-//   hands it the template serve really gives the child, so the route is tested, not only this file).
+// usage: deepseek4_template_test --data DIR --tokenizer TOKENIZER.json (--builtin | --template FILE)
+//   --builtin renders the template serve compiles in and checks its sha256 against provenance.json; --template FILE
+//   renders FILE (tests/deepseek4_template_route.sh hands it the template serve really gives the child, so the route
+//   is tested, not only this file).
 #include "chat_template_override.h"
 #include "npu_template.h"
+#include "tokenizer.h"
 
 #include <nlohmann/json.hpp>
 
@@ -37,6 +44,7 @@
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -50,7 +58,7 @@ std::string slurp(const std::string& path) {
 
 int fails = 0;
 
-void expect(const std::string& name, const std::string& got, const std::string& want) {
+void expect_text(const std::string& name, const std::string& got, const std::string& want) {
     if (got == want) {
         std::printf("ok   %s\n", name.c_str());
         return;
@@ -70,26 +78,60 @@ void expect(const std::string& name, const std::string& got, const std::string& 
     ++fails;
 }
 
+void expect_ids(const std::string& name, const std::vector<int>& got, const std::vector<int>& want) {
+    if (got == want) {
+        std::printf("ok   %s: %zu token ids\n", name.c_str(), got.size());
+        return;
+    }
+    size_t at = 0;
+    while (at < got.size() && at < want.size() && got[at] == want[at]) ++at;
+    auto around = [at](const std::vector<int>& v) {
+        std::string out;
+        for (size_t i = at > 2 ? at - 2 : 0; i < v.size() && i < at + 3; ++i) out += (i == at ? " [" : " ") + std::to_string(v[i]) + (i == at ? "]" : "");
+        return out;
+    };
+    std::printf("FAIL %s: token ids differ at index %zu (got %zu ids, want %zu)\n  got: %s\n  want:%s\n", name.c_str(), at,
+                got.size(), want.size(), around(got).c_str(), around(want).c_str());
+    ++fails;
+}
+
+// The render against the golden text, then its token ids against the ids DeepSeek's tokenizer gave that golden.
+struct Check {
+    const std::string& data;
+    const onebit::npu::Tokenizer& tok;
+    const nlohmann::json& ids;
+    void operator()(const std::string& name, const std::string& got, const std::string& golden) const {
+        expect_text(name, got, slurp(data + "/" + golden));
+        if (!ids.contains(golden)) {
+            std::printf("FAIL %s: token_ids.json has no ids for %s\n", name.c_str(), golden.c_str());
+            ++fails;
+            return;
+        }
+        expect_ids(name, tok.encode(got), ids.at(golden).get<std::vector<int>>());
+    }
+};
+
 }  // namespace
 
 int main(int argc, char** argv) {
-    std::string data, file;
+    std::string data, file, tokenizer;
     bool builtin = false;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--data" && i + 1 < argc) data = argv[++i];
         else if (a == "--template" && i + 1 < argc) file = argv[++i];
+        else if (a == "--tokenizer" && i + 1 < argc) tokenizer = argv[++i];
         else if (a == "--builtin") builtin = true;
         else if (a == "--no-renderer") {
             std::printf("skip: this build has no chat-template renderer (ONEBIT_JINJA=OFF)\n");
             return 77;
         } else {
-            std::fprintf(stderr, "usage: deepseek4_template_test --data DIR (--builtin | --template FILE)\n");
+            std::fprintf(stderr, "usage: deepseek4_template_test --data DIR --tokenizer TOKENIZER.json (--builtin | --template FILE)\n");
             return 2;
         }
     }
-    if (data.empty() || builtin == !file.empty()) {
-        std::fprintf(stderr, "usage: deepseek4_template_test --data DIR (--builtin | --template FILE)\n");
+    if (data.empty() || tokenizer.empty() || builtin == !file.empty()) {
+        std::fprintf(stderr, "usage: deepseek4_template_test --data DIR --tokenizer TOKENIZER.json (--builtin | --template FILE)\n");
         return 2;
     }
     if (!onebit::npu::renderer_built()) {
@@ -105,6 +147,16 @@ int main(int argc, char** argv) {
         }
         tmpl.text = t->text;
         tmpl.sha256 = t->sha256();
+        // the bytes serve compiles in are the ones provenance.json records
+        const auto prov = nlohmann::json::parse(slurp(data + "/provenance.json"));
+        const std::string want = prov.value("template_sha256", std::string());
+        if (tmpl.sha256 == want) {
+            std::printf("ok   the compiled-in template's sha256 is provenance.json's (%s)\n", want.c_str());
+        } else {
+            std::printf("FAIL the compiled-in template's sha256 %s is not provenance.json's %s\n", tmpl.sha256.c_str(),
+                        want.c_str());
+            ++fails;
+        }
         // the table names this architecture only: a neighbour keeps its GGUF's own template
         if (onebit::official_chat_template("deepseek41") || onebit::official_chat_template("qwen3")) {
             std::printf("FAIL the override reaches an architecture it was not written for\n");
@@ -118,6 +170,9 @@ int main(int argc, char** argv) {
     const std::string bos = "<｜begin▁of▁sentence｜>";
     const std::string eos = "<｜end▁of▁sentence｜>";
     try {
+        const onebit::npu::Tokenizer tok(tokenizer);
+        const auto ids = nlohmann::json::parse(slurp(data + "/token_ids.json"));
+        const Check expect{data, tok, ids};
         for (int n : {1, 2}) {
             const auto in = nlohmann::ordered_json::parse(slurp(data + "/test_input_" + std::to_string(n) + ".json"));
             nlohmann::ordered_json msgs = in.is_object() ? in.at("messages") : in;
@@ -137,27 +192,27 @@ int main(int argc, char** argv) {
             const std::string v = "vector " + std::to_string(n);
             expect(v + ": the whole conversation",
                    onebit::npu::render_chat_template(tmpl, msgs, false, vars, bos, eos),
-                   slurp(data + "/test_output_" + std::to_string(n) + ".txt"));
+                   "test_output_" + std::to_string(n) + ".txt");
             expect(v + ": the serving prompt (generation prompt after the last user turn)",
                    onebit::npu::render_chat_template(tmpl, head, true, vars, bos, eos),
-                   slurp(data + "/case_" + std::to_string(n) + ".prompt.txt"));
+                   "case_" + std::to_string(n) + ".prompt.txt");
             if (n == 2) {
                 nlohmann::ordered_json keep = vars;
                 keep["drop_thinking"] = false;
                 expect(v + ": a request's drop_thinking=false keeps the earlier reasoning",
                        onebit::npu::render_chat_template(tmpl, msgs, false, keep, bos, eos),
-                       slurp(data + "/case_2.keep.txt"));
+                       "case_2.keep.txt");
                 nlohmann::ordered_json chat = vars;
                 chat["enable_thinking"] = false;
                 expect(v + ": thinking off (chat mode)",
                        onebit::npu::render_chat_template(tmpl, msgs, false, chat, bos, eos),
-                       slurp(data + "/case_2.chat.txt"));
+                       "case_2.chat.txt");
                 for (const char* effort : {"high", "max"}) {
                     nlohmann::ordered_json e = vars;
                     e["reasoning_effort"] = effort;
                     expect(v + ": a request's reasoning_effort=" + effort + " (the encoder's prefix for it)",
                            onebit::npu::render_chat_template(tmpl, msgs, false, e, bos, eos),
-                           slurp(data + "/case_2." + effort + ".txt"));
+                           std::string("case_2.") + effort + ".txt");
                 }
             }
         }

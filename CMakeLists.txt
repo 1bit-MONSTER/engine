@@ -3442,6 +3442,11 @@ add_dependencies(onebit sampling_source_vectors_test)
 # serve compiles in, rendered by the fork's Jinja engine, against their vectors 1 and 2 and goldens their encoder wrote
 # (tests/data/deepseek4, regen.py). The route row renders the template serve's plan really hands the child for a
 # deepseek4 GGUF, so it is red wherever the child would still get the GGUF's own. Device-free.
+# deepseek-ai's tokenizer.json for the token-id half of the deepseek4 rows, kept packed in the tree
+# (tests/data/deepseek4/tokenizer.tar.xz, 1.3 MB for 6.4 MB) and unpacked into the build tree here
+set(ONEBIT_DS4_TOKENIZER_DIR ${CMAKE_BINARY_DIR}/test-data/deepseek4)
+file(ARCHIVE_EXTRACT INPUT ${CMAKE_SOURCE_DIR}/tests/data/deepseek4/tokenizer.tar.xz DESTINATION ${ONEBIT_DS4_TOKENIZER_DIR})
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/tests/data/deepseek4/tokenizer.tar.xz)
 add_executable(deepseek4_template_test tests/deepseek4_template_test.cpp)
 target_include_directories(deepseek4_template_test PRIVATE ${CMAKE_SOURCE_DIR}/app ${CMAKE_SOURCE_DIR}/npu
                             ${CMAKE_BINARY_DIR}/generated)
@@ -3450,10 +3455,12 @@ if(ONEBIT_JINJA)
     target_link_libraries(deepseek4_template_test PRIVATE onebit_jinja)
     target_compile_definitions(deepseek4_template_test PRIVATE ONEBIT_JINJA=1)
     add_test(NAME deepseek4_template
-             COMMAND deepseek4_template_test --builtin --data ${CMAKE_SOURCE_DIR}/tests/data/deepseek4)
+             COMMAND deepseek4_template_test --builtin --data ${CMAKE_SOURCE_DIR}/tests/data/deepseek4
+                     --tokenizer ${ONEBIT_DS4_TOKENIZER_DIR}/tokenizer.json)
     add_test(NAME deepseek4_template_route
              COMMAND ${CMAKE_SOURCE_DIR}/tests/deepseek4_template_route.sh $<TARGET_FILE:onebit>
-                     $<TARGET_FILE:deepseek4_template_test> ${CMAKE_SOURCE_DIR}/tests/data/deepseek4)
+                     $<TARGET_FILE:deepseek4_template_test> ${CMAKE_SOURCE_DIR}/tests/data/deepseek4
+                     ${ONEBIT_DS4_TOKENIZER_DIR}/tokenizer.json)
     set_tests_properties(deepseek4_template_route PROPERTIES SKIP_RETURN_CODE 77)
 else()
     add_test(NAME deepseek4_template COMMAND deepseek4_template_test --no-renderer)

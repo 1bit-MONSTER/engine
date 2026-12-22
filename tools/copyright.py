@@ -135,6 +135,7 @@ EXEMPT = ["third_party/*", "os/licenses/*", "config/draft-vocab/*", "config/temp
           # deepseek-ai's expected prompts (tests/data/deepseek4: their test_output_N.txt verbatim and strings their
           # encoder wrote): compared byte for byte, so a header would be part of the prompt. Their MIT notice is LICENSE.
           "tests/data/deepseek4/*.txt",
+          "tests/data/deepseek4/tokenizer.tar.xz",  # deepseek-ai's tokenizer.json packed unchanged (MIT, NOTICE); a binary takes no header
           # engine#2807: the duplicate-fix exemption list is one declared pair per line, all of it data. It does
           # carry '#' comments, so a header would be *legal* -- but every line of this file is meant to be read as
           # an exemption with its reason, and a five-line copyright banner in front of a file that is usually

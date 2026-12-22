@@ -1487,7 +1487,10 @@ Reach: the hrx and cpu routes, child and embedded alike. Not covered: a plan tak
 backend, [Served through Lemonade](#served-through-lemonade---native-only---through)), and the in-process route
 of a non-Linux build, which reads the GGUF's template itself. DeepSeek-V4.1's GGUFs carry no template at all and
 are not in the table. `tests/deepseek4_template_test.cpp` renders the compiled-in template against deepseek-ai's
-vectors 1 and 2 and goldens their own encoder wrote ([tests/data/deepseek4](../tests/data/deepseek4));
+vectors 1 and 2 and goldens their own encoder wrote ([tests/data/deepseek4](../tests/data/deepseek4)), checks
+each render's token ids against the ids deepseek-ai's own `tokenizer.json` gives the golden (exact, BOS
+included), and checks the template's sha256 against `provenance.json`. Vectors 3 and 4 are not asserted: they use
+DeepSeek's internal roles (`latest_reminder`, a developer turn with tools, a user turn's `task`);
 `tests/deepseek4_template_route.sh` renders the template serve's plan really hands the child.
 
 ## Served through Lemonade (`--native-only`, `--through`)

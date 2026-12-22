@@ -69,9 +69,11 @@ DeepSeek-V4 prompt encoding (https://huggingface.co/deepseek-ai/DeepSeek-V4-Flas
   prompt encoding of deepseek-ai's reference encoder (encoding/encoding_dsv4.py at 7872f01b), and the
   serve route hands it to llama-server for DeepSeek-V4 GGUFs (app/chat_template_override.h); no
   DeepSeek code is linked or shipped in the binary. tests/data/deepseek4 carries two of their test
-  vectors verbatim (test_input_{1,2}.json, test_output_{1,2}.txt) and strings their encoder wrote
-  (tests/data/deepseek4/regen.py), with their MIT notice in full (tests/data/deepseek4/LICENSE).
-  Thanks to DeepSeek for publishing the encoder and its test vectors.
+  vectors verbatim (test_input_{1,2}.json, test_output_{1,2}.txt), strings their encoder wrote, their
+  tokenizer.json unchanged inside tokenizer.tar.xz, and the token ids their tokenizer gives those strings
+  (token_ids.json; all written by tests/data/deepseek4/regen.py), with their MIT notice in full
+  (tests/data/deepseek4/LICENSE). Thanks to DeepSeek for publishing the encoder, its test vectors and
+  the tokenizer.
 
 libosmos (https://github.com/mrsirg97-rgb/libosmos, https://huggingface.co/mrsirg97-rgb)
   Copyright (c) 2026 mrsirg97-rgb

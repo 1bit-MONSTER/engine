@@ -78,7 +78,7 @@ inline std::string build_chat_prompt(const nlohmann::ordered_json& ordered, cons
     if (tmpl.present() && npu::renderer_built())
         return npu::render_chat_template(tmpl, npu::messages_for_template(ordered.at("messages")),
                                          /*add_generation_prompt=*/true,
-                                         npu::request_template_vars(ordered, thinking), bos_text, eos_text);
+                                         npu::request_template_vars(ordered), bos_text, eos_text);
     return chatml_prompt(ordered.at("messages"), plan.prompt);
 }
 

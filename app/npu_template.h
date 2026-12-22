@@ -109,18 +109,29 @@ inline bool renderer_built() {
 }
 
 // The template variables one chat request contributes, besides its messages: `chat_template_kwargs`
-// as sent, the functions the request offers (`tools`), and `enable_thinking`.  `tools` is here because
-// a template is the only place a model is told what it may call: a request whose tools never reach
-// the template is answered in prose (MiniCPM-V 4.7 rendered 25 tokens where its template, given the
+// as sent, and the functions the request offers (`tools`).  `tools` is here because
+// a template is the only place a model is told what it may call: a request whose tools never reach the
+// template is answered in prose (MiniCPM-V 4.7 rendered 25 tokens where its template, given the
 // same request, renders 292 -- engine#1788).  An empty or non-array `tools` is left out, so a
 // template's `{% if tools %}` reads it as "none offered".  `body` is the request as parsed in the
 // caller's key order (see render_chat_template below for why).
-inline nlohmann::ordered_json request_template_vars(const nlohmann::ordered_json& body, bool enable_thinking) {
+//
+// `enable_thinking` is NOT defaulted here.  A request that sends it gets its explicit value (and a
+// non-boolean throws into the route's 400); a request that omits it leaves the variable undefined so the
+// template's own default applies.  That follows the authors' templates: Gemma 4's canonical
+// chat_template.jinja sets `enable_thinking = enable_thinking | default(false)` (line 186); Qwen3-8B's
+// template reads an undefined switch as thinking on (`enable_thinking is defined and enable_thinking is
+// false`, line 86), and Qwen 3.6/3.8/4 do the same; GLM-5.3 / GLM-5.3-Flash have no enable_thinking switch
+// at all and always open `<think>` (flash chat_template.jinja:256).
+inline nlohmann::ordered_json request_template_vars(const nlohmann::ordered_json& body) {
     nlohmann::ordered_json extra = nlohmann::ordered_json::object();
-    if (body.contains("chat_template_kwargs") && body["chat_template_kwargs"].is_object())
+    if (body.contains("chat_template_kwargs") && body["chat_template_kwargs"].is_object()) {
         extra = body["chat_template_kwargs"];
+        // Validate without rewriting: an explicit boolean is forwarded exactly as sent, and a wrong type is
+        // refused here rather than reaching the template as a truthy/falsy value.
+        if (extra.contains("enable_thinking")) (void)extra["enable_thinking"].get<bool>();
+    }
     if (body.contains("tools") && body["tools"].is_array() && !body["tools"].empty()) extra["tools"] = body["tools"];
-    extra["enable_thinking"] = enable_thinking;
     return extra;
 }
 

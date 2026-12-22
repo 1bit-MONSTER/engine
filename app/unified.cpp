@@ -289,13 +289,14 @@ void handle_generate(Engine& e, const httplib::Request& req, httplib::Response& 
                                           e.open_think, e.think_tmpl);
         if (chat && e.tmpl.present() && npu::renderer_built()) {
             // engine#3193: the container's template, not ChatML. `request_template_vars` carries the request's
-            // enable_thinking/tools exactly as the per-op forward passes them, so the two routes agree token for token.
+            // chat_template_kwargs/tools exactly as the per-op forward passes them, so the two routes agree token for
+            // token; an omitted enable_thinking stays undefined so the template's own default applies.
             nlohmann::ordered_json ordered = nlohmann::ordered_json::parse(req.body);
             // the same drop as above, on the copy the template sees: dropped tools must not reach the prompt
             if (tools_ignored) npu::npu_drop_offered_tools(ordered);
             prompt = npu::render_chat_template(e.tmpl, npu::messages_for_template(ordered.at("messages")),
                                                /*add_generation_prompt=*/true,
-                                               npu::request_template_vars(ordered, thinking), e.bos_text, e.eos_text);
+                                               npu::request_template_vars(ordered), e.bos_text, e.eos_text);
         } else {
             prompt = chat ? chatml(body.at("messages"), plan.prompt) : body.at("prompt").get<std::string>();
         }

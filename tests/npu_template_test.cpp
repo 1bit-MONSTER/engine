@@ -30,6 +30,7 @@
 // template that cannot render is a TemplateError naming its sha256 rather than a fall back to ChatML,
 // and (4) a container with no template is refused by this layer rather than rendered with something.
 #include "npu_template.h"
+#include "unified_prompt.h"
 
 #include "../npu/tokenizer.h"
 
@@ -93,6 +94,32 @@ void check_empty_system_turn(const std::string& path) {
           "engine#3193 the FLM Qwen3 template renders an EMPTY SYSTEM TURN (the five tokens ChatML omitted; #3272)");
 }
 
+// The request's `chat_template_kwargs` reach the template as sent: when `enable_thinking` is omitted the
+// template's OWN default applies, and when the request sends it that value wins.  Golden expectations are
+// Jinja2 3.1.6's renders of the authors' official templates (gemma4.json: Gemma 4 default false; qwen3.json:
+// Qwen3 default true with an explicit-false switch; glm53_flash.json: no enable_thinking switch at all).
+void check_default_thinking(const std::string& path) {
+    const nlohmann::ordered_json fixture = nlohmann::ordered_json::parse(read_file(path));
+    const std::string name = path.substr(path.find_last_of('/') + 1);
+    const onebit::npu::ChatTemplate tmpl = template_of(fixture);
+    const std::string bos = fixture.at("provenance").value("bos_token", std::string());
+    const std::string eos = fixture.at("provenance").value("eos_token", std::string());
+    const onebit::ThinkTemplate no_pack_template{};
+    for (const auto& c : fixture.at("cases")) {
+        const std::string label = name + " " + c.at("name").get<std::string>();
+        try {
+            const nlohmann::ordered_json request = c.at("request");
+            const std::string got = onebit::unified::build_chat_prompt(
+                request, tmpl, bos, eos, /*route_opens_think=*/false, no_pack_template);
+            const std::string want = c.at("expect").get<std::string>();
+            check(got == want, label + ": the route prompt matches Jinja2's render of the authors' template");
+            if (got != want) std::printf("     got:  %s\n     want: %s\n", got.c_str(), want.c_str());
+        } catch (const std::exception& e) {
+            check(false, label + ": rendered (" + e.what() + ")");
+        }
+    }
+}
+
 void run_fixture(const std::string& path) {
     // ordered: the fixtures carry the request order a caller sends, and `tojson` renders it
     const nlohmann::ordered_json fixture = nlohmann::ordered_json::parse(read_file(path));
@@ -136,6 +163,13 @@ int main(int argc, char** argv) {
             tokenizer_path = argv[++i];
             continue;
         }
+        // The default-thinking goldens carry OpenAI-shaped requests (`chat_template_kwargs`), so they go through
+        // the route helper rather than `run_fixture`, which expands top-level request keys as template variables.
+        if (a.find("gemma4.json") != std::string::npos || a.find("qwen3.json") != std::string::npos ||
+            a.find("glm53_flash.json") != std::string::npos) {
+            check_default_thinking(a);
+            continue;
+        }
         run_fixture(a);
         if (a.find("qwen3_flm") != std::string::npos) check_empty_system_turn(a);
     }
@@ -177,20 +211,34 @@ int main(int argc, char** argv) {
                  "{{ k }}{{ messages[0].content }}";
         t.source = "test";
         const nlohmann::ordered_json body = nlohmann::ordered_json::parse(
-            R"({"messages":[{"role":"user","content":"hi"}],"chat_template_kwargs":{"k":"K "},)"
+            R"({"messages":[{"role":"user","content":"hi"}],"chat_template_kwargs":{"k":"K ","enable_thinking":true},)"
             R"("tools":[{"type":"function","function":{"name":"get_weather","description":"d","parameters":{"type":"object","properties":{"zeta":{"type":"string"},"alpha":{"type":"string"}}}}}]})");
         try {
-            const nlohmann::ordered_json vars = onebit::npu::request_template_vars(body, true);
+            const nlohmann::ordered_json vars = onebit::npu::request_template_vars(body);
             const std::string out = onebit::npu::render_chat_template(t, body.at("messages"), true, vars);
             check(out.find("get_weather") != std::string::npos, "request tools: the template sees the request's tools");
             const size_t z = out.find("zeta"), a = out.find("alpha");
             check(z != std::string::npos && a != std::string::npos && z < a, "request tools: in the caller's key order");
-            check(out.find("think K hi") != std::string::npos, "request tools: kwargs and enable_thinking still arrive");
+            check(out.find("think K hi") != std::string::npos, "request tools: explicit enable_thinking true arrives");
             nlohmann::ordered_json none = body;
             none["tools"] = nlohmann::ordered_json::array();
+            none["chat_template_kwargs"]["enable_thinking"] = false;
             const std::string plain = onebit::npu::render_chat_template(
-                t, none.at("messages"), true, onebit::npu::request_template_vars(none, false));
-            check(plain == "K hi", "request tools: an empty list renders no tools block");
+                t, none.at("messages"), true, onebit::npu::request_template_vars(none));
+            check(plain == "K hi", "request tools: an empty list renders no tools block and explicit false wins");
+            // Omitting enable_thinking must leave the template variable undefined (no engine-forced true).
+            nlohmann::ordered_json omitted = none;
+            omitted["chat_template_kwargs"].erase("enable_thinking");
+            const nlohmann::ordered_json omitted_vars = onebit::npu::request_template_vars(omitted);
+            check(!omitted_vars.contains("enable_thinking"),
+                  "request tools: an omitted enable_thinking is left undefined for the template default");
+            const std::string undef = onebit::npu::render_chat_template(t, omitted.at("messages"), true, omitted_vars);
+            check(undef == "K hi", "request tools: the template's own default applies to the omitted variable");
+            nlohmann::ordered_json bad = body;
+            bad["chat_template_kwargs"]["enable_thinking"] = 1;
+            bool threw = false;
+            try { (void)onebit::npu::request_template_vars(bad); } catch (const std::exception&) { threw = true; }
+            check(threw, "request tools: a non-boolean enable_thinking still throws");
         } catch (const std::exception& e) {
             check(false, std::string("request tools: rendered (") + e.what() + ")");
         }

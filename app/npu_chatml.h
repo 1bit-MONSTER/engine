@@ -27,6 +27,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <optional>
 #include <string>
 
 namespace onebit::npu {
@@ -35,12 +36,23 @@ namespace onebit::npu {
 // block, so the model answers directly instead of opening one.  Same literal as app/unified.cpp:112-117.
 inline constexpr const char* kEmptyThink = "<think>\n\n</think>\n\n";
 
-// `chat_template_kwargs.enable_thinking`, default true -- a client that never sent the field gets the
-// prompt it always got.  A non-boolean throws, and the caller answers 400 rather than guessing.
+// `chat_template_kwargs.enable_thinking` when the request names it, else nullopt.  The template route
+// forwards a named value unchanged and leaves an omitted one out, so the container's own template default
+// applies (Gemma 4 `default(false)`, Qwen3 undefined-as-thinking-on, GLM-5.3 has no switch).  A non-boolean
+// throws, and the caller answers 400 rather than guessing.
+inline std::optional<bool> optional_thinking_from_body(const nlohmann::json& body) {
+    if (body.contains("chat_template_kwargs") && body["chat_template_kwargs"].is_object()) {
+        const auto& kwargs = body["chat_template_kwargs"];
+        if (kwargs.contains("enable_thinking"))
+            return kwargs.at("enable_thinking").get<bool>();
+    }
+    return std::nullopt;
+}
+
+// The ChatML fallback has no template whose default could apply; keep its legacy default (thinking on).
+// A client that never sent the field gets the prompt it always got.  Explicit false still wins.
 inline bool thinking_from_body(const nlohmann::json& body) {
-    if (body.contains("chat_template_kwargs") && body["chat_template_kwargs"].is_object())
-        return body["chat_template_kwargs"].value("enable_thinking", true);
-    return true;
+    return optional_thinking_from_body(body).value_or(true);
 }
 
 inline std::string chatml(const nlohmann::json& messages, bool thinking = true) {

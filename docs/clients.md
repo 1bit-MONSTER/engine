@@ -287,10 +287,11 @@ tokens): on the llama.cpp routes it is passed to llama-server as `--reasoning-bu
 variable `LLAMA_ARG_THINK_BUDGET` still works there too), on the NPU routes the same option is the default.
 `1bit llama-serve --reasoning-budget N` is the same default on the in-process route. The request field
 overrides the CLI default (`0` and `N > 0`); `-1` in a request means "use the server default" (the vendored
-llama-server's own rule), so it is unrestricted only when no CLI default is set. Routes where a default cannot
-be honoured refuse the flag at startup instead of ignoring it: `--through llamacpp`, the Loom route, a RAG role
-(`--embed`/`--rerank`/`--embedding`/`--reranking`) and the private NPU route. The request field also answers
-to the alias `thinking_budget_tokens`.
+llama-server's own rule), so it is unrestricted only when no CLI default is set — a request `-1` **cannot
+cancel** a CLI default; to run truly unlimited, restart the server without `--reasoning-budget`. Routes where a
+default cannot be honoured refuse the flag at startup instead of ignoring it: `--through llamacpp`, the Loom
+route, a RAG role (`--embed`/`--rerank`/`--embedding`/`--reranking`) and the private NPU route. The request
+field also answers to the alias `thinking_budget_tokens`.
 
 **Which rows.** The budget is enforced on `/v1/chat/completions` of this tree's engine builds:
 
@@ -304,7 +305,10 @@ to the alias `thinking_budget_tokens`.
 Routes with no place to force a token answer **400** naming the field instead of ignoring it: the private
 NPU route, the Loom route (where `-1`/null and an empty `reasoning_budget_message` are neutral and dropped)
 and the `--pm` loop. A budget on a raw `/v1/completions` (or `/completion`) request is refused with 400 naming
-the field on every route here (there is no chat template or think block to budget). Engine builds from before
+the field on every route here (there is no chat template or think block to budget); the sentence is the same on
+every route (only the field spelling the caller used changes, alias included):
+`<key> is only supported on /v1/chat/completions on this route (a raw completion has no chat template or think
+block to budget)`. Engine builds from before
 this change (the 2026-12-20 package `abb4f8dc`) accept and ignore the field: on those, use
 `chat_template_kwargs.enable_thinking: false` to turn thinking off.
 

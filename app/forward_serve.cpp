@@ -277,7 +277,7 @@ void handle_generate_impl(ForwardEngine& e, const httplib::Request& req, httplib
     if (budget_on) {
         if (!chat) {
             res.status = 400;
-            res.set_content(nlohmann::json{{"error", {{"message", budget_field + " is only supported on /v1/chat/completions on this route"}}}}.dump(),
+            res.set_content(nlohmann::json{{"error", {{"message", onebit::reasoning_budget_raw_completion_refusal(budget_field)}}}}.dump(),
                             "application/json");
             return;
         }
@@ -1546,8 +1546,8 @@ int run_forward_serve(int argc, char** argv) {
             const long long n = std::stoll(v, &pos);
             if (pos == v.size() && n >= -1 && n <= 0x7fffffffLL) return int(n);
         } catch (...) {}
-        throw std::runtime_error("--reasoning-budget takes -1 (unrestricted), 0 (close the thinking block at once) "
-                                 "or N > 0 tokens, not '" + v + "'");
+        throw std::runtime_error("--reasoning-budget takes -1 (no default/unrestricted), 0 (close the thinking block "
+                                 "at once) or N > 0 tokens, not '" + v + "'");
     };
     for (int i = 0; i < argc; i++) {
         const std::string a = argv[i];

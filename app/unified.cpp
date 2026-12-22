@@ -238,7 +238,7 @@ void handle_generate(Engine& e, const httplib::Request& req, httplib::Response& 
     if (budget_on) {
         if (!chat) {
             res.status = 400;
-            res.set_content(json{{"error", {{"message", budget_field + " is only supported on /v1/chat/completions on this route"}}}}.dump(),
+            res.set_content(json{{"error", {{"message", onebit::reasoning_budget_raw_completion_refusal(budget_field)}}}}.dump(),
                             "application/json");
             return;
         }
@@ -555,8 +555,8 @@ int run_unified(int argc, char** argv) {
             const long long n = std::stoll(v, &pos);
             if (pos == v.size() && n >= -1 && n <= 0x7fffffffLL) return int(n);
         } catch (...) {}
-        throw std::runtime_error("--reasoning-budget takes -1 (unrestricted), 0 (close the thinking block at once) "
-                                 "or N > 0 tokens, not '" + v + "'");
+        throw std::runtime_error("--reasoning-budget takes -1 (no default/unrestricted), 0 (close the thinking block "
+                                 "at once) or N > 0 tokens, not '" + v + "'");
     };
     for (int i = 0; i < argc; ++i) {
         const std::string a = argv[i];
@@ -590,7 +590,8 @@ int run_unified(int argc, char** argv) {
                         "              time tells them apart (engine #1085, a per-client partition)\n"
                         "  --opt       an option for a private route (docs/npu.md, \"Private routes\")\n"
                         "  --reasoning-budget N  default thinking budget for chat requests without the field\n"
-                        "              (-1 unrestricted, 0 close at once, N > 0 tokens; request field overrides)\n");
+                        "              (-1 no default/unrestricted, 0 close at once, N > 0 tokens; a request\n"
+                        "              field 0/N overrides it, a request -1 means use this default)\n");
             return 0;
         } else throw std::runtime_error("unknown option " + a);
     }

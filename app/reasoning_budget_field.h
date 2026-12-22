@@ -75,6 +75,14 @@ inline long long effective_reasoning_budget(const ReasoningBudgetRequest& r, lon
     return route_default;
 }
 
+// The 400 message for a budget on a raw completion (/v1/completions, /completion) on a route that honours the
+// budget only on /v1/chat/completions. One shared sentence so the llama.cpp, in-process, NPU unified and
+// forward-serve routes cannot drift apart; `key` is the field spelling the caller used (alias included).
+inline std::string reasoning_budget_raw_completion_refusal(const std::string& key) {
+    return key + " is only supported on /v1/chat/completions on this route (a raw completion has no chat template "
+                 "or think block to budget)";
+}
+
 // The 400 message for a route that has no reasoning-budget sampler, or "" when the request does not ask for a
 // budget at all. `route` names the route in the sentence (e.g. "the NPU route").
 inline std::string reasoning_budget_refusal(const nlohmann::json& body, const std::string& route) {

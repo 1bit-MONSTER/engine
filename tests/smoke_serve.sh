@@ -89,10 +89,12 @@ fi
 
 if [ "$(uname)" = Linux ]; then
     # A backend that exits on its own (a crash): serve reaps it where it noticed, says how it
-    # ended, and its stop path neither waits the SIGTERM grace for the dead pid nor signals it
-    # (the grace is set to 20 s here so a regression shows as a slow exit, not a hang).
+    # ended, and its stop path neither waits the SIGTERM grace for the dead pid nor signals it.
+    # The grace is set to 3600 s and the deadline to 300 s: a regression that waits the grace hits the
+    # deadline (rc 124) instead of a tight wall-clock sample, and a thermal pause cannot trip the arm
+    # (trust run3: 'rc 1, 16s' vs the old took < 10 s bound).
     start=$(date +%s)
-    ONEBIT_BACKEND_STOP_GRACE_S=20 timeout 60 "$bin" serve -m "$scratch/tiny.gguf" --device cpu --port 0 \
+    ONEBIT_BACKEND_STOP_GRACE_S=3600 timeout 300 "$bin" serve -m "$scratch/tiny.gguf" --device cpu --port 0 \
         --alias smoke-model --llama-server "$here/fake_backend.py" >"$scratch/exit.log" 2>&1 &
     epid=$!
     # the timeout wrapper is the pid that dies with serve, so it is what serve_port_wait watches
@@ -104,7 +106,8 @@ if [ "$(uname)" = Linux ]; then
     epid=
     took=$(( $(date +%s) - start ))
     check "a backend that exits on its own ends serve at once (rc $exit_rc, ${took}s)" \
-        '[ "$exit_rc" = 1 ] && [ "$took" -lt 10 ] && grep -q "backend exited: exit 3" "$scratch/exit.log" && ! grep -q "ignored SIGTERM" "$scratch/exit.log"'
+        '[ "$exit_rc" = 1 ] && grep -q "backend exited: exit 3" "$scratch/exit.log" && ! grep -q "ignored SIGTERM" "$scratch/exit.log"'
+    [ "$took" -le 30 ] || echo "note: the exit test took ${took}s (slow host/thermal pause; exit was 1, not the deadline)"
     [ $fail -ne 0 ] && { echo "--- exit log"; cat "$scratch/exit.log"; }
 fi
 

@@ -384,7 +384,7 @@ power state they were taken in. **lemonade bench standard** = Lemonade's own CI 
 before every run); **ours** = our sampler/batched standard (see the table legend in
 the auto-opt database).
 
-**HRX speed (ours).** Qwen3.8-27B UD-Q4_K_XL with MTP, greedy 256-token chats: **36.0 / 26.8 / 29.9
+**HRX speed (ours; historical — own-MTP drafting was the default then, but is opt-in with `ONEBIT_DEFAULT_DRAFT=1` since v2026.52).** Qwen3.8-27B UD-Q4_K_XL with MTP, greedy 256-token chats: **36.0 / 26.8 / 29.9
 tok/s** on code / prose / short, from 25.9 / 20.5 / 21.9 before the speculative verify pass was
 reworked — the step it took is 121 ms to 88 ms per step (`#487`). Decode without MTP stays 12.2 tok/s.
 

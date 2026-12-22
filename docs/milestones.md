@@ -23,7 +23,7 @@ Dated, newest last. The short list is in the [README](../README.md#milestones); 
 |---|---|
 | 2026-10-04 | The engine becomes HRX + our HIP kernels + the NPU engine, embedded in Lemonade; Vulkan, ROCm and CUDA builds removed ([RFC #213](https://github.com/1bit-MONSTER/engine/discussions/213), [#306](https://github.com/1bit-MONSTER/engine/pull/306)) |
 | 2026-10-20 | One HTTP hop from Lemonade to the engine's server; the stock Ubuntu `lemond` runs the engine with no patch ([#475](https://github.com/1bit-MONSTER/engine/pull/475), [#483](https://github.com/1bit-MONSTER/engine/pull/483)) |
-| 2026-10-21 | Every HRX pin change passes a hardware gate on Strix Halo before merge; Qwen3.8-27B decodes at 36 tok/s with MTP on our kernels ([#478](https://github.com/1bit-MONSTER/engine/pull/478), [hw-gate.md](hw-gate.md)) |
+| 2026-10-21 | Every HRX pin change passes a hardware gate on Strix Halo before merge; Qwen3.8-27B decodes at 36 tok/s with MTP on our kernels (own-MTP drafting became opt-in with `ONEBIT_DEFAULT_DRAFT=1` in v2026.52) ([#478](https://github.com/1bit-MONSTER/engine/pull/478), [hw-gate.md](hw-gate.md)) |
 | 2026-10-23 | First release candidate built, booted from USB on the hardware with Secure Boot on ([releases.md](releases.md)) |
 | 2026-10-25 | Microsoft BitNet b1.58 (TQ1_0 / TQ2_0) runs fully on HRX ([models.md](models.md)) |
 | 2026-10-30 | The HRX pin carries the DeepSeek-V4.1 port; ONNX Runtime runs in-process with our own execution provider on the NPU; the NPU and the GPU are measured running at the same time ([#672](https://github.com/1bit-MONSTER/engine/pull/672), [#647](https://github.com/1bit-MONSTER/engine/pull/647), [hybrid.md](hybrid.md)) |

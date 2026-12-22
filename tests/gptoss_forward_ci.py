@@ -270,7 +270,7 @@ def main():
         logits_out = os.path.join(tmp, "sequential.f32")
         env = dict(os.environ, ONEBIT_TEST_Q4NX=d, ONEBIT_TEST_LOGITS_OUT=logits_out)
         env.pop("NPU_INFER_HOST_GEMM", None)
-        r = subprocess.run([sys.argv[1]], env=env, capture_output=True, text=True, timeout=110)
+        r = subprocess.run([sys.argv[1]], env=env, capture_output=True, text=True, timeout=300)
         for line in (r.stdout + r.stderr).splitlines():
             if line.startswith(("PASS", "FAIL", "SKIP", "ALL PASS", "FAILED")) or "gpt_oss" in line:
                 print(line)

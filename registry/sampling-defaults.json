@@ -1,0 +1,81 @@
+{
+  "about": "Authors' recommended sampling defaults, carried per model family and applied by 1bit serve only when the request omits the field. Each entry cites the authors' own file and lines; a third-party GGUF is never the reference. Sources checked in ~/briefs/SOURCE-CHECK-QWEN.md, SOURCE-CHECK-GEMMA.md, SOURCE-CHECK-GLM.md and DEEPSEEK-SOURCE-FACTS.md. Fields absent from the authors' generation_config (e.g. top_k/min_p for GLM/DeepSeek) are recorded as 0/off so the engine's own truncation defaults do not narrow the authors' distribution.",
+  "models": [
+    {
+      "id": "qwen3",
+      "match": {
+        "patterns": ["qwen3-0.6b", "qwen3-1.7b", "qwen3-4b", "qwen3-8b", "qwen3-14b", "qwen3-32b", "qwen3-30b-a3b"]
+      },
+      "sampling": {"temperature": 0.6, "top_p": 0.95, "top_k": 20, "min_p": 0.0},
+      "source": "Qwen/Qwen3-8B@b968826d9c46dd6066d109eabc6255188de91218 generation_config.json:9-11 (temperature 0.6, top_k 20, top_p 0.95); same values in Qwen3-0.6B/1.7B/4B/14B/32B/30B-A3B generation_config.json; README.md:327-328"
+    },
+    {
+      "id": "qwen3-instruct-2507",
+      "match": {
+        "patterns": ["qwen3-4b-instruct-2507", "qwen3-30b-a3b-instruct-2507"]
+      },
+      "sampling": {"temperature": 0.7, "top_p": 0.8, "top_k": 20, "min_p": 0.0},
+      "source": "Qwen/Qwen3-4B-Instruct-2507@cdbee75f17c01a7cc42f958dc650907174af0554 generation_config.json:9-11 (temperature 0.7, top_k 20, top_p 0.8); README.md:188"
+    },
+    {
+      "id": "qwen3.6",
+      "match": {
+        "patterns": ["qwen3.6"]
+      },
+      "sampling": {"temperature": 1.0, "top_p": 0.95, "top_k": 20, "min_p": 0.0},
+      "source": "Qwen/Qwen3.6-27B@1cda14dd71a3f47115850eb790f416f165da1cb5 and Qwen/Qwen3.6-35B-A3B@345d467b117d1fd5eda9b879a5988de9ae5f47a7 generation_config.json:9-11 (temperature 1.0, top_k 20, top_p 0.95)"
+    },
+    {
+      "id": "qwen3.8",
+      "match": {
+        "patterns": ["qwen3.8"]
+      },
+      "sampling": {"temperature": 1.0, "top_p": 0.95, "top_k": 20, "min_p": 0.0},
+      "source": "Qwen/Qwen3.8-27B@37561816e66b5b9153b1b64c10968c18c1e6f4a0 and Qwen/Qwen3.8-Flash-Next@812d96e10a0dd82b69d749e68693698cf6c36daa generation_config.json:9-11 (temperature 1.0, top_k 20, top_p 0.95); README.md:502-503"
+    },
+    {
+      "id": "qwen4",
+      "match": {
+        "patterns": ["qwen4"]
+      },
+      "sampling": {"temperature": 1.0, "top_p": 0.95, "top_k": 20, "min_p": 0.0},
+      "source": "Qwen/Qwen4-35B-A3B@c93e56b88723044caa5fb44d752795e41f7a0cc8 generation_config.json:9-11 (temperature 1.0, top_k 20, top_p 0.95); README.md:257"
+    },
+    {
+      "id": "gemma3",
+      "match": {
+        "patterns": ["gemma-3"],
+        "architectures": ["gemma3"]
+      },
+      "sampling": {"temperature": 1.0, "top_p": 0.95, "top_k": 64, "min_p": 0.0},
+      "source": "google/gemma-3-4b-it@093f9f388b31de276ce2de164bdc2081324b9767 generation_config.json:10-11 (top_k 64, top_p 0.95; temperature absent -> HF default 1.0); google/gemma-3-1b-it and gemma-3-270m-it same top_k/top_p"
+    },
+    {
+      "id": "gemma4",
+      "match": {
+        "patterns": ["gemma-4"],
+        "architectures": ["gemma4"]
+      },
+      "sampling": {"temperature": 1.0, "top_p": 0.95, "top_k": 64, "min_p": 0.0},
+      "source": "google/gemma-4-12B-it@43c9d014b231474fa7212dbb48a762566c2b255d generation_config.json:14-16 (temperature 1.0, top_k 64, top_p 0.95) and README.md:364-368 (standardized sampling); 26B-A4B/31B/E2B/E4B generation_config.json same"
+    },
+    {
+      "id": "glm5.3",
+      "match": {
+        "patterns": ["glm-5.3", "glm5.3", "glm53"],
+        "architectures": ["glm5-next", "glm-dsa"]
+      },
+      "sampling": {"temperature": 1.0, "top_p": 0.95, "top_k": 0, "min_p": 0.0},
+      "source": "zai-org/GLM-5.3-Flash@83c03d317378f86f0a012f7c4cd48b6243c7e69b and zai-org/GLM-5.3@ba32f8c19c8738e2c57c71798c601d477a7bf844 generation_config.json:9-10 (temperature 1.0, top_p 0.95; top_k/min_p absent -> off/0)"
+    },
+    {
+      "id": "deepseek-v4",
+      "match": {
+        "patterns": ["deepseek-v4"],
+        "architectures": ["deepseek4", "deepseek41"]
+      },
+      "sampling": {"temperature": 1.0, "top_p": 1.0, "top_k": 0, "min_p": 0.0},
+      "source": "deepseek-ai/DeepSeek-V4-Flash-DSpark@62af8fff generation_config.json:6-7 (temperature 1.0, top_p 1.0; top_k/min_p absent -> off/0); DeepSeek-V4.1-Flash-1214@1589ebaa same per ~/briefs/DEEPSEEK-SOURCE-FACTS.md item 10"
+    }
+  ]
+}

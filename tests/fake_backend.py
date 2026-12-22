@@ -250,8 +250,11 @@ class H(BaseHTTPRequestHandler):
                                 else {"timings": timings}),
                              "fake_id_slot": req.get("id_slot", -1),
                              "fake_cache_prompt": req.get("cache_prompt", None),
-                             # the sampling fields serve forwards (tests/greedy_shortcut.sh)
+                             # the sampling fields serve forwards (tests/greedy_shortcut.sh,
+                             # tests/sampling_defaults.sh)
                              "fake_top_k": req.get("top_k", None),
+                             "fake_top_p": req.get("top_p", None),
+                             "fake_min_p": req.get("min_p", None),
                              "fake_temperature": req.get("temperature", None)})
             # "fake_exit": N: the backend exits with status N shortly after this reply, on its own
             # (a crashed backend; serve must notice and not wait its SIGTERM grace for a dead pid)

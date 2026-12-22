@@ -1055,6 +1055,24 @@ any other temperature is forwarded untouched, so sampling behaviour is unchanged
 `tests/greedy_shortcut.sh` (ctest `greedy_shortcut`) pins all four cases against `tests/fake_backend.py`
 without a GPU.
 
+## Sampling defaults
+
+`registry/sampling-defaults.json` carries the authors' recommended sampling defaults per model family, each
+entry citing the authors' own `generation_config.json` or model card. serve compiles that file in (like
+`config/template-pins.json`) and fills in **only fields the request omits** before forwarding:
+
+- Qwen3 thinking families: `temperature 0.6`, `top_p 0.95`, `top_k 20`; Qwen3-*-Instruct-2507: `0.7 / 0.8 / 20`;
+  Qwen3.6, Qwen3.8 and Qwen4: `temperature 1.0`, `top_p 0.95`, `top_k 20`; `min_p 0`.
+- Gemma 3 and Gemma 4: `temperature 1.0`, `top_p 0.95`, `top_k 64`; `min_p 0`.
+- GLM-5.3: `temperature 1.0`, `top_p 0.95`, `top_k 0`; `min_p 0`.
+- DeepSeek-V4/V4.1: `temperature 1.0`, `top_p 1.0`, `top_k 0`; `min_p 0`.
+
+A field the request sends always wins, including an explicit `top_p: 1` or `top_k: 0`. A request naming
+`temperature <= 0` is left greedy (the `temperature 0` `top_k: 1` short-circuit above) and never receives a
+default `top_p` or `min_p`. Models with no matching registry entry keep the engine's previous untouched
+forwarding. The route logs one `1bit serve: sampling defaults <family>: ...` line at load, and
+`tests/sampling_defaults.sh` covers defaults, per-field overrides, greedy requests and an unregistered model.
+
 ## Multi-token prediction (`--mtp`)
 
 `--mtp <head.gguf>` turns on llama-server's `draft-mtp` speculative decoding: the model's

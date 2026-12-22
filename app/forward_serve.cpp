@@ -56,6 +56,7 @@
 #include "npu_stop_tokens.h"
 #include "reasoning_budget.h"        // reasoning_budget_tokens honoured on chat completions (forced close tag)
 #include "reasoning_budget_field.h"  // request-field parsing + the 400s
+#include "sampling_defaults.h"       // authors' recommended sampling defaults (registry/sampling-defaults.json)
 #include "stream_bridge.h"
 #include "npu_systemone.h"
 #include "tokenizer.h"
@@ -103,6 +104,8 @@ using json = nlohmann::json;
 
 struct ForwardEngine {
     std::string id;
+    onebit::SamplingRule sampling_rule;
+    bool has_sampling_defaults = false;
     int lock_fd = -1;  // app/npu_device_lock.h: the device lock, held for the process's life
     std::unique_ptr<npu::Tokenizer> tok;
     // engine#2324: the pack's vision component (vision_weight.q4nx), when it has one: a chat request with pictures is
@@ -261,6 +264,7 @@ void handle_generate_impl(ForwardEngine& e, const httplib::Request& req, httplib
         res.set_content(R"({"error":{"message":"request body is not JSON"}})", "application/json");
         return;
     }
+    if (e.has_sampling_defaults) onebit::apply_sampling_defaults(body, e.sampling_rule);
     // Reasoning budget (`reasoning_budget_tokens`, the llama.cpp route's field): honoured on chat completions
     // below by forcing the closing think tag into the context (app/reasoning_budget.h); a wrong type is refused,
     // and a budget on a raw completion is refused by name (no chat template / think block to budget there).
@@ -1622,6 +1626,19 @@ int run_forward_serve(int argc, char** argv) {
 
     ForwardEngine e;
     e.id = alias.empty() ? std::filesystem::path(dir).filename().string() : alias;
+    {
+        onebit::SamplingDefaults sampling_defaults;
+        std::string err;
+        if (!sampling_defaults.parse(onebit::default_sampling_defaults_json(), err))
+            throw std::runtime_error("built-in sampling defaults (registry/sampling-defaults.json): " + err);
+        const onebit::SamplingFacts facts = onebit::sampling_facts(model, e.id);
+        if (const onebit::SamplingRule* rule = sampling_defaults.find(facts)) {
+            e.sampling_rule = *rule;
+            e.has_sampling_defaults = true;
+            std::fprintf(stderr, "1bit forward-serve: sampling defaults %s: %s\n", rule->id.c_str(),
+                         rule->summary().c_str());
+        }
+    }
     e.reasoning_budget = reasoning_budget;
     e.spec_lookup = spec_lookup;
     e.spec_fallback = spec_fallback;

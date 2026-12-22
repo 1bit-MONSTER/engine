@@ -27,6 +27,7 @@
 #   3. it runs AFTER the model copy and BEFORE `mkfs.ext4 -d "$d"`, which is what makes the record travel in the image;
 #   4. a failure REFUSES the image instead of leaving a record-less stick.
 set -u
+export PYTHONDONTWRITEBYTECODE=1   # running the embed python tools must not leave __pycache__ in the source tree
 here=$(cd "$(dirname "$0")" && pwd)
 mk="$here/../os/v3/puppy/mkimage.sh"
 get="$here/../os/v3/puppy/embed/usr/local/bin/1bit-model-get"

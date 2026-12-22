@@ -220,6 +220,7 @@ check $? "and the move fails, naming why"
 # the shipped list covers every code file the image takes from embed/ (machine defaults the machine may change are not code)
 miss=
 for f in $(cd "$here/os/v3/puppy/embed" && find . -type f | sed 's|^\./||' | sort); do
+    case $f in */__pycache__/*|*.pyc) continue ;; esac   # host bytecode caches are not release code
     case $f in etc/hostname|etc/keymap|etc/localtime|etc/timezone|etc/personal_settings_popup_disabled|root/*) continue ;; esac
     hit=
     set -f

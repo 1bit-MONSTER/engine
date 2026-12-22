@@ -79,6 +79,7 @@ class H(BaseHTTPRequestHandler):
         n = int(self.headers.get("Content-Length") or 0)
         self.rfile.read(n)
         time.sleep(float(open(stall_file).read()))   # a held turn: Lemonade sends nothing while the hold lasts
+        open(stall_file + ".done", "w").write("done")   # only if the stall ran to the end by itself
         data = json.dumps({"answered": True}).encode()
         self.send_response(200); self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(data))); self.end_headers(); self.wfile.write(data)
@@ -109,20 +110,24 @@ ask() {  # -> sets code, elapsed s; a POST the page would send, through the prox
     elapsed=$(( $(date +%s) - t0 ))
 }
 
-# 2a. a silent upstream inside the bound is a held turn still waiting, not an error: forwarded and answered
-start_proxy 4
+# 2a. a silent upstream inside the bound is a held turn still waiting, not an error: forwarded and answered.
+# Bound 60 s with a 1 s stall: generous against a thermal freeze stretching the proxy's socket timeout past 4 s
+# (final5 run3 answered 502 at 4 s after a freeze); it is still a silent upstream inside the bound.
+start_proxy 60
 ask
 [ "$code" = 200 ] && grep -q '"answered": true' "$t/body"
 check $? "a silent (held) upstream inside the bound is forwarded: HTTP $code after ${elapsed} s, $(head -c 60 "$t/body")"
 stop_proxy
 
-# 2b. a silence PAST the bound answers 502 at the bound, not at the stall. The pre-fix proxy has no such knob, so its
-#     hardcoded 900 s socket waits out the stall and answers 200 where this arm wants 502.
-echo 3 > "$t/stall"
+# 2b. a silence PAST the bound answers 502 before the stall ends. The pre-fix proxy has no such knob, so its hardcoded
+#     900 s socket waits out the stall and answers 200 where this arm wants 502. A 60 s fake stall + a donefile (written
+#     only if the stall ends by itself) proves the proxy returned before the upstream did, without a wall-clock bound:
+#     a thermal freeze stretched the old elapsed <= 2 s assertion to 11 s though the 1 s bound had fired.
+echo 60 > "$t/stall"; rm -f "$t/stall.done"
 start_proxy 1
 ask
-[ "$code" = 502 ] && [ "$elapsed" -le 2 ]
-check $? "a stall past the bound answers 502 at the bound (HTTP $code after ${elapsed} s for a 3 s stall, bound 1 s)"
+[ "$code" = 502 ] && [ ! -e "$t/stall.done" ]
+check $? "a stall past the bound answers 502 before the upstream stall ends (HTTP $code after ${elapsed} s for a 60 s stall, bound 1 s)"
 stop_proxy
 
 # 3. a bad ONEBIT_WEBAPP_UPSTREAM_TIMEOUT falls back to the default with a note, instead of crashing the proxy at start

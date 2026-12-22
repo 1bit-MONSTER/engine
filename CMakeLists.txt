@@ -160,7 +160,7 @@ target_include_directories(onebit_q4nx_cache PUBLIC ${CMAKE_SOURCE_DIR}/npu)
 add_executable(onebit app/main.cpp app/serve.cpp app/recipes.cpp app/pm.cpp app/pm_plan.cpp app/zaya_plan.cpp
                      app/route_serve.cpp app/route_eval.cpp app/laya_checkpoint.cpp app/laya_first.cpp
                      app/embed_serve.cpp app/embed_model.cpp app/q4nx_cache.cpp app/ple_shards.cpp
-                     app/hf2gguf.cpp app/hf_pack.cpp app/osmos_pack.cpp app/image_pack.cpp app/image_gen.cpp app/image_serve.cpp)
+                     app/hf2gguf.cpp app/hf_pack.cpp app/osmos_pack.cpp app/exl3_loader.cpp app/image_pack.cpp app/image_gen.cpp app/image_serve.cpp)
 # config/recipes.json (tuned llama-server settings per model and route, docs/recipes.md) is
 # compiled in as serve's default recipes; --recipes replaces them at run time.
 file(READ ${CMAKE_SOURCE_DIR}/config/recipes.json ONEBIT_RECIPES_JSON)
@@ -205,6 +205,13 @@ file(WRITE ${CMAKE_BINARY_DIR}/generated/loom_routes_default.h
      "// generated from config/loom-routes.json by CMakeLists.txt\n#pragma once\n"
      "static const char kDefaultLoomRoutesJson[] = R\"ONEBITLOOM(${ONEBIT_LOOM_ROUTES_JSON})ONEBITLOOM\";\n")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/config/loom-routes.json)
+# config/exl3-graphs.json (engine#4166 S4): the reviewed class -> graph tensor map the EXL3 loader reads; compiled
+# into the binary like loom-routes.json. No kernels: the loader parses config + safetensors tables and maps tensors.
+file(READ ${CMAKE_SOURCE_DIR}/config/exl3-graphs.json ONEBIT_EXL3_GRAPHS_JSON)
+file(WRITE ${CMAKE_BINARY_DIR}/generated/exl3_graphs_default.h
+     "// generated from config/exl3-graphs.json by CMakeLists.txt\n#pragma once\n"
+     "static const char kDefaultExl3GraphsJson[] = R\"ONEBITEXL3(${ONEBIT_EXL3_GRAPHS_JSON})ONEBITEXL3\";\n")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/config/exl3-graphs.json)
 # registry/loom-community.json (every Loom package on HF the pinned hrx-loom loads, docs/loom-route.md "Community
 # packages") is compiled in the same way: `serve --allow-untested` serves an UNTESTED entry from it, `1bit models` lists it;
 # `--loom-community FILE` replaces it. Data only: config/loom-routes.json stays the default route.
@@ -4359,6 +4366,21 @@ target_include_directories(osmos_pack_test PRIVATE ${CMAKE_SOURCE_DIR}/app ${CMA
 target_link_libraries(osmos_pack_test PRIVATE onebit_q4nx_cache nlohmann_json::nlohmann_json)
 add_dependencies(onebit osmos_pack_test)
 add_test(NAME osmos_pack COMMAND osmos_pack_test)
+# engine#4166 S4: app/exl3_loader.* parses an EXL3 checkpoint directory (config.json + safetensors index/headers),
+# validates the trellis/scales inventory and maps HF tensor names through config/exl3-graphs.json; CPU only, no
+# kernels, no decode. Synthetic safetensors fixtures in the unit row; the real-checkpoint oracle row
+# (tests/exl3_loader_oracle_test.py) skips (77) when ONEBIT_EXL3_TEST_MODEL is unset, and decodes mapped tensors with
+# tools/exl3_oracle.py when a pair is on disk.
+add_executable(exl3_loader_test tests/exl3_loader_test.cpp app/exl3_loader.cpp)
+target_include_directories(exl3_loader_test PRIVATE ${CMAKE_SOURCE_DIR}/app ${CMAKE_BINARY_DIR}/generated)
+target_link_libraries(exl3_loader_test PRIVATE nlohmann_json::nlohmann_json)
+add_dependencies(onebit exl3_loader_test)
+add_test(NAME exl3_loader COMMAND exl3_loader_test)
+add_test(NAME exl3_loader_oracle COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/exl3_loader_oracle_test.py
+         $<TARGET_FILE:exl3_loader_test> WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+set_tests_properties(exl3_loader_oracle PROPERTIES SKIP_RETURN_CODE 77)
+add_test(NAME exl3_loader_serve COMMAND bash ${CMAKE_SOURCE_DIR}/tests/exl3_loader_serve_test.sh
+         $<TARGET_FILE:onebit> $<TARGET_FILE:exl3_loader_test>)
 
 # Device-free: `tests/serve_kill_tree_test.sh` drives the helper against a synthetic wrapper, so this needs neither
 # the NPU host lane nor Python -- registered unconditionally. It sat inside ONEBIT_NPU_HOST /

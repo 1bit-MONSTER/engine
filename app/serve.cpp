@@ -140,6 +140,7 @@
 #include "hf2gguf.h"  // engine#3857 item 2: an HF safetensors checkpoint converts itself on `serve -m`
 #include "hf_pack.h"  // the cache layer of that conversion (app/hf_pack.cpp, mirrors genai_pack)
 #include "osmos_pack.h"  // engine#3855: a libosmos pack (osmos.json) resolves itself on `serve -m`
+#include "exl3_loader.h"  // engine#4166 S4: EXL3 checkpoint dir (--exl3, default off) parses/maps before hf_pack
 #ifdef ONEBIT_LAYA
 #include "encoder.h"
 #include "models.h"
@@ -306,6 +307,10 @@ struct Options {
     std::string route_order;             // --route-order loom,hip,vulkan,cpu (docs/serve.md, P1 "Loom first")
     std::string loom_routes, loom_serve, loom_cards;
     bool no_loom = false;
+    // engine#4166 S4: --exl3 (or ONEBIT_EXL3=1) enables the default-off EXL3 loader slice: parse config.json +
+    // safetensors index/headers, validate the EXL3 inventory and map tensors via config/exl3-graphs.json. No
+    // kernels yet; without the flag the route is refused by name and nothing is converted.
+    bool exl3 = false;
     // engine#3840: --allow-untested[=ID,...] (or ONEBIT_LOOM_ALLOW_UNTESTED) serves an UNTESTED community Loom card
     // from registry/loom-community.json (built in; --loom-community FILE replaces it). Never the default route.
     onebit::loom::UntestedOptIn allow_untested;
@@ -6379,6 +6384,9 @@ void usage(FILE* out) {
                  "                  models that passed the gate) is served by loom-serve (ONEBIT_LOOM_SERVE) with\n"
                  "                  its Loom card (relative cards under ONEBIT_LOOM_CARDS); any other model, or --no-loom\n"
                  "                  (ONEBIT_NO_LOOM=1), takes the llama.cpp route (docs/loom-route.md)\n"
+                 "                  [--exl3]   with -m <EXL3 checkpoint dir>: enable the default-off EXL3 loader (also\n"
+                 "                  ONEBIT_EXL3=1): parse config + safetensors index, validate the EXL3 inventory and\n"
+                 "                  map tensors to graph slots; loader only, no EXL3 kernels yet (docs/serve.md)\n"
                  "                  [--allow-untested[=ID,...]] [--loom-community FILE]   also serve an UNTESTED community\n"
                  "                  Loom card (registry/loom-community.json, built in) for this .gguf: every entry, or the\n"
                  "                  named ones (ONEBIT_LOOM_ALLOW_UNTESTED); fetched on first use and sha256-checked; a\n"
@@ -6897,6 +6905,7 @@ int run_serve(int argc, char** argv) {
         else if (a == "--loom-serve") o.loom_serve = next();
         else if (a == "--loom-cards") o.loom_cards = next();
         else if (a == "--no-loom") o.no_loom = true;
+        else if (a == "--exl3") o.exl3 = true;
         else if (a == "--no-fetch") o.no_fetch = true;
         else if (a == "--allow-untested") o.allow_untested.add("");
         else if (a.rfind("--allow-untested=", 0) == 0) o.allow_untested.add(a.substr(17));
@@ -7131,6 +7140,34 @@ int run_serve(int argc, char** argv) {
     if (o.role == "embedding" && loom_embed_enabled()) {
         std::string card, card_id, card_preset, card_why;
         if (loom_embedding_card_path(o.model, card, card_id, card_preset, card_why)) return serve_child(o);
+    }
+    // engine#4166 S4: an EXL3 checkpoint directory is detected positively before hf_pack, because it is a
+    // safetensors directory that hf2gguf must never touch (EXL3 is a Loom-native route; no conversion). The loader
+    // slice is default-off (--exl3 / ONEBIT_EXL3=1), parses config/index/headers and maps tensors only; no kernels.
+    if (onebit::exl3::is_exl3_dir(o.model)) {
+        const std::string dirname = fs::path(o.model).filename().string();
+        if (!onebit::exl3::enabled(o.exl3))
+            throw std::runtime_error("EXL3: " + dirname + " is an EXL3 quantised checkpoint; EXL3 loading is off by "
+                                     "default (pass --exl3 or set ONEBIT_EXL3=1); nothing was converted");
+        if (!(o.device.empty() || o.device == "auto" || o.device == "hrx"))
+            throw std::runtime_error("EXL3 requires the Loom route; --device " + o.device +
+                                     " has no EXL3 decoder (nothing converted)");
+        const char* no_loom_env = std::getenv("ONEBIT_NO_LOOM");
+        if (o.no_loom || (no_loom_env && *no_loom_env && std::string(no_loom_env) != "0"))
+            throw std::runtime_error("EXL3 requires the Loom route; --no-loom / ONEBIT_NO_LOOM=1 has no EXL3 decoder "
+                                     "(nothing converted)");
+        if (!o.through.empty())
+            throw std::runtime_error("EXL3 requires the Loom route; --through " + o.through +
+                                     " has no EXL3 decoder (nothing converted)");
+        const onebit::exl3::Plan plan = onebit::exl3::prepare(o.model);
+        std::fprintf(stderr, "%s\n", onebit::exl3::summary(plan).c_str());
+        if (o.print_backend) {
+            std::printf("%s\n", onebit::exl3::plan_json(plan).c_str());
+            return 0;
+        }
+        throw std::runtime_error("EXL3: mapped " + plan.hf_class + " -> " + plan.graph +
+                                 " with the S4 loader, but native EXL3 Loom kernels are not wired in this build yet "
+                                 "(loader only: nothing decoded, nothing converted)");
     }
     // engine#3857 item 2 (owner 12-20, the full #3847 bar): a Hugging Face safetensors checkpoint directory
     // (config.json + *.safetensors) is converted once into the model cache (BF16 GGUF, app/hf2gguf.h) and served

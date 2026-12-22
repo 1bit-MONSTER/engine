@@ -50,7 +50,13 @@ grep -q "held npu G" "$T/probe" && ok "  ... and the gpu ticket held the NPU loc
 
 # 2. switch on
 reset; touch "$T/split"
-L cl-a gpu G 1.2 npu & sleep 0.3; L cl-b npu N 0.3 gpu &
+L cl-a gpu G 1.2 npu &
+# event wait (10 s deadline): G's probe must be recorded before N starts. N holds the NPU lock under split, so
+# if the fixed sleep let N start first, G's probe saw N's lock and reported 'held npu G' although the split was
+# on (run2 of the trust run).
+_i=0; while [ ! -s "$T/probe" ] && [ "$_i" -lt 100 ]; do sleep 0.1; _i=$((_i+1)); done
+[ -s "$T/probe" ] || bad "split SETUP: G's probe never ran within 10 s"
+L cl-b npu N 0.3 gpu &
 wait
 overlap G N && ok "split: the gpu and npu jobs of two lanes ran at the same time ($(seq_))" || bad "no overlap with the switch: $(seq_)"
 grep -q "free npu G" "$T/probe" && grep -q "held gpu N" "$T/probe" && ok "  ... the gpu ticket did not hold the NPU lock; the npu job saw the GPU held" || bad "locks: $(cat "$T/probe")"

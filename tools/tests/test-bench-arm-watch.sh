@@ -40,6 +40,35 @@ ok() { echo "ok   $*"; }
 bad() { echo "FAIL $*"; fails=$((fails+1)); }
 
 avail=$(awk '/MemAvailable/ {printf "%d", $2/1048576}' /proc/meminfo)
+# A gated 3 GiB allocator: it allocates and touches the pages, writes the ready file, then holds them until the test
+# writes the go file (bounded 60 s). bench-arm runs its child in its own process group (set -m), which escapes a
+# thermal-run freeze of the test group: with a fixed `sleep 2` the child allocated and exited while the monitor was
+# frozen, so the monitor never sampled the drop (final5 run3 FAIL 'mid-arm drop not caught'). With the gate the child
+# holds the memory across the freeze; the test waits for ready, gives the monitor a 1 s observation window, releases.
+T=$(mktemp -d) || exit 1
+trap 'rm -rf "$T"' EXIT
+cat > "$T/alloc.py" <<'INNERPY'
+import os, sys, time
+x = bytearray(3 * 1024**3)
+x[::4096] = b"\x01" * (len(x) // 4096)
+open(sys.argv[1], "w").write("1")
+i = 0
+while not os.path.exists(sys.argv[2]) and i < 1200:
+    time.sleep(0.05); i += 1
+INNERPY
+alloc_arm() {  # <outfile> <extra-env-string> <bench-arm args...>
+    local outf=$1 envs=$2; shift 2
+    rm -f "$T/ready" "$T/go"
+    env $envs "$ba" "$@" -- python3 "$T/alloc.py" "$T/ready" "$T/go" > "$outf" 2>&1 &
+    local arm=$! i=0
+    while [ ! -e "$T/ready" ] && [ "$i" -lt 600 ]; do sleep 0.05; i=$((i + 1)); done
+    if [ ! -e "$T/ready" ]; then
+        touch "$T/go"; wait "$arm" 2>/dev/null; return 125
+    fi
+    sleep 1   # bounded observation window: bench-arm samples /proc/meminfo every 0.25 s while child holds 3 GiB
+    touch "$T/go"
+    wait "$arm"
+}
 
 # 1. quiet child, non-zero exit status must survive
 out=$("$ba" --floor 0 -- sh -c 'exit 7' 2>&1); rc=$?
@@ -48,12 +77,12 @@ grep -q "mem_avail start " <<<"$out" && ok "and it reports mem start/min/end" ||
 
 # 2. a child that allocates: --drop-gib 1, so the drop is what trips it and the box's absolute level does not matter
 # (a floor relative to a reading taken before the arm is fragile -- other lanes move MemAvailable between the two)
-out=$("$ba" --drop-gib 1 --floor 1 -- python3 -c 'import time; x = bytearray(3 * 1024**3); x[::4096] = b"\x01" * (len(x) // 4096); time.sleep(2)' 2>&1); rc=$?
+alloc_arm "$T/o2" "" --drop-gib 1 --floor 1; rc=$?; out=$(cat "$T/o2")
 [ "$rc" = 1 ] && ok "a mid-arm drop below the floor FAILs the arm" || bad "mid-arm drop not caught (rc=$rc): $out"
 grep -qi 'DURING the arm' <<<"$out" && ok "and says the drop happened during the arm" || bad "message does not say when: $out"
 
 # 3. the same allocation with the default floor: no FAIL (the box has room), child status preserved
-out=$("$ba" --drop-gib 64 --floor 1 -- python3 -c 'x = bytearray(3 * 1024**3); x[::4096] = b"\x01" * (len(x) // 4096)' 2>&1); rc=$?
+alloc_arm "$T/o3" "" --drop-gib 64 --floor 1; rc=$?; out=$(cat "$T/o3")
 [ "$rc" = 0 ] && ok "a 3 GiB allocation under a 64 GiB drop limit is not a contamination" || bad "false positive (rc=$rc): $out"
 
 # 4-6. interrupt the arm. A non-interactive shell starts a background job with SIGINT ignored, and a signal ignored on
@@ -89,7 +118,7 @@ interrupt_case TERM 143 "SIGTERM to the arm stops the bench and its worker (rc 1
 interrupt_case TERM 143 "a bench that ignores TERM is KILLed after the grace" sh -c 'trap "" TERM; sleep 3171 & sleep 3172; wait'
 
 # 7. the env form of --drop-gib: what `bench-preflight.sh --watch` passes through its exec
-out=$(BENCH_DROP_GIB=1 "$ba" --floor 1 -- python3 -c 'import time; x = bytearray(3 * 1024**3); x[::4096] = b"\x01" * (len(x) // 4096); time.sleep(2)' 2>&1); rc=$?
+alloc_arm "$T/o7" BENCH_DROP_GIB=1 --floor 1; rc=$?; out=$(cat "$T/o7")
 [ "$rc" = 1 ] && grep -q 'limit 1)' <<<"$out" && ok "BENCH_DROP_GIB=1 reaches the drop test" || bad "BENCH_DROP_GIB not honoured (rc=$rc): $out"
 
 if [ "$fails" -ne 0 ]; then echo "$fails check(s) failed"; exit 1; fi

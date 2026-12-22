@@ -197,6 +197,8 @@ if os.environ.get('FAKE_BENCH_IGNORE_TERM'):          # a bench wedged in the de
 if os.environ.get('FAKE_BENCH_PIDFILE'):          # a case reads this to see whether the bench outlived the preflight
     open(os.environ['FAKE_BENCH_PIDFILE'], 'w').write(str(os.getpid()))
 time.sleep(float(os.environ.get('FAKE_BENCH_SLEEP') or 0.7))
+if os.environ.get('FAKE_BENCH_DONEFILE'):         # written only if the bench ran its sleep to the end by itself
+    open(os.environ['FAKE_BENCH_DONEFILE'], 'w').write('done')
 assert keep is None or len(keep) == 65536          # the mapping must outlive the sleep
 PY
 chmod +x "$tmp/mapbench"
@@ -288,25 +290,26 @@ wait_pidfile() {  # wait_pidfile <file> -> prints the bench pid once the bench h
     cat "$1"
 }
 orphan_case() {  # orphan_case <name> <signal> [ignore-term] -> signals the preflight while its bench runs, wants the bench gone
-    local name=$1 how=$2 ignore=${3:-} root pidfile pre bench started
+    local name=$1 how=$2 ignore=${3:-} root pidfile donefile pre bench
     root=$(fake 3600 0 60)
     pidfile=$root/bench.pid
-    rm -f "$pidfile"          # fake() hands the same root to equal arguments, so an earlier case's pid would be read
+    donefile=$pidfile.done
+    rm -f "$pidfile" "$donefile"          # fake() hands the same root to equal arguments, so an earlier case's pid would be read
     patched "$root" >/dev/null 2>&1          # writes $root/run.sh; without --dispatch it stops after the gates
-    FAKE_BENCH_SLEEP=30 FAKE_BENCH_PIDFILE=$pidfile FAKE_BENCH_IGNORE_TERM=$ignore \
+    # The bench would sleep 300 s; a donefile is written only if that sleep ends by itself. A preflight that returned
+    # because it stopped the bench leaves no donefile; one that waited for the bench to end writes it. That event
+    # replaces the wall-clock 15 s bound, which a thermal freeze stretched past on a loaded host.
+    FAKE_BENCH_SLEEP=300 FAKE_BENCH_PIDFILE=$pidfile FAKE_BENCH_DONEFILE=$donefile FAKE_BENCH_IGNORE_TERM=$ignore \
         PREFLIGHT_MODEL=$tmp/models/big.gguf bash "$root/run.sh" --dispatch "$tmp/mapbench" 512 >/dev/null 2>&1 &
     pre=$!
     if ! bench=$(wait_pidfile "$pidfile"); then
         printf 'FAIL %-38s the fake bench never started\n' "$name"; fail=$((fail+1))
         kill "$pre" 2>/dev/null; return
     fi
-    started=$SECONDS
     kill -s "$how" "$pre" 2>/dev/null
     wait "$pre" 2>/dev/null
-    # The bench sleeps 30 s. A preflight that only returns once the bench ends by itself has not stopped it, it has waited
-    # for it - which is what an unbounded wait on a bench that ignores TERM does.
-    if [ $((SECONDS - started)) -ge 15 ]; then
-        printf 'FAIL %-38s the preflight took %ds to return\n' "$name" "$((SECONDS - started))"; fail=$((fail+1))
+    if [ -e "$donefile" ]; then
+        printf 'FAIL %-38s the preflight waited for the bench to end by itself (donefile written)\n' "$name"; fail=$((fail+1))
         kill -KILL "$bench" 2>/dev/null; return
     fi
     if gone "$bench"; then

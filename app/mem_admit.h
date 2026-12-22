@@ -335,6 +335,8 @@ struct Need {
     long long n_ctx = 0;
     bool ctx_from_model = false;
     bool fa_off = false;               // engine#3905: the main model's graph has no flash attention (scores scale with ctx)
+    int contexts = 1;                  // llama_context instances: 1, or 2 when a drafter context is requested
+    uint64_t host_scores = 0;          // HRX host score-buffer bytes priced for all contexts (above the FA key ceiling)
 };
 
 // engine#3905: llama.cpp's compute buffer is NOT a constant. Without flash attention every attention layer
@@ -368,6 +370,66 @@ inline uint64_t compute_need(const ModelNeed& m, long long n_ubatch, bool fa_off
     return kComputeBase + uint64_t(scores);
 }
 
+// BACKLOG line 508: at a context above HRX's flash-attention key ceiling (dispatch-flash-attention.cpp
+// is_supported_key_value_token_count <= 262144), llama.cpp resolves -fa to off even for an architecture whose
+// default is auto. The non-FA attention graph materialises the F32 scores [n_head, n_ubatch, n_ctx] in the
+// HRX0_HOST compute buffer -- measured qwen4exp at ctx 270336, ub 2048: pool_reserve charged 33792 MiB
+// (= 16 heads * 2048 * 270336 * 4); the graph allocator took 37336 MiB (1.105x) and the MTP second context's
+// reserve failed at 37056 MiB (1.097x). One host score buffer exists per llama_context, so a main + MTP / --mtp /
+// DFlash launch needs contexts x that figure. 1.11 keeps the measured allocator overhead in the estimate.
+constexpr long long kHrxFlashAttnMaxKv = 262144;
+inline uint64_t host_score_need_bytes(const ModelNeed& m, long long n_ubatch) {
+    if (m.n_ctx <= 0 || m.n_head_max <= 0 || n_ubatch <= 0) return 0;
+    const uint64_t base = uint64_t(m.n_head_max) * uint64_t(n_ubatch) * uint64_t(m.n_ctx) * 4ull;
+    return (base * 111ull + 99ull) / 100ull;
+}
+
+// How many llama_context instances llama-server will create for this argv: the main one, plus one drafter
+// context when --spec-type names a draft-* type (serve's own MTP head adds `--spec-type draft-mtp` with no -md)
+// or -md/--model-draft is present.
+inline int server_context_count(const std::vector<std::string>& argv) {
+    bool drafter = false;
+    for (size_t i = 0; i < argv.size(); ++i) {
+        if ((argv[i] == "-md" || argv[i] == "--model-draft") && i + 1 < argv.size() && !argv[i + 1].empty()) drafter = true;
+        if (argv[i] == "--spec-type" && i + 1 < argv.size() && argv[i + 1].find("draft-") != std::string::npos) drafter = true;
+    }
+    return drafter ? 2 : 1;
+}
+
+inline std::string argv_value(const std::vector<std::string>& argv, std::initializer_list<const char*> names) {
+    for (size_t i = 0; i + 1 < argv.size(); ++i)
+        for (const char* n : names)
+            if (argv[i] == n) return argv[i + 1];
+    return "";
+}
+inline std::string env_nonempty(const char* name) {
+    const char* v = std::getenv(name);
+    return (v != nullptr && *v != '\0') ? std::string(v) : std::string();
+}
+inline long long server_ubatch(const std::vector<std::string>& argv) {
+    std::string ub = argv_value(argv, {"-ub", "--ubatch-size"});
+    std::string b  = argv_value(argv, {"-b", "--batch-size"});
+    if (ub.empty()) ub = env_nonempty("LLAMA_ARG_UBATCH");
+    if (b.empty()) b = env_nonempty("LLAMA_ARG_BATCH");
+    long long n = ub.empty() ? 512 : std::atoll(ub.c_str());
+    if (ub.empty() && !b.empty()) n = std::min(n, std::max(1LL, std::atoll(b.c_str())));
+    return n;
+}
+inline bool argv_flag_present(const std::vector<std::string>& argv, std::initializer_list<const char*> flags) {
+    for (const auto& a : argv)
+        for (const char* f : flags)
+            if (a == f) return true;
+    return false;
+}
+// A functional one-pass ubatch (vision: an image is one ubatch, serve -b 4096 -ub 4096; RAG pooled roles:
+// batch = ubatch, one pass per input) is not a recipe throughput lever and must not be lowered by preflight.
+inline bool functional_ubatch_argv(const std::vector<std::string>& argv) {
+    if (argv_flag_present(argv, {"--mmproj", "-mm", "--embedding", "--reranking", "--systemone"})) return true;
+    const std::string b = argv_value(argv, {"-b", "--batch-size"});
+    const std::string ub = argv_value(argv, {"-ub", "--ubatch-size"});
+    return !b.empty() && b == ub;
+}
+
 // What one llama-server command line will hold, from its own arguments (after serve's flags and
 // the recipes): -m, -c, -np, -ctk/-ctv, -md (a draft model), --mmproj, --device HRX0.
 //
@@ -380,7 +442,7 @@ inline uint64_t compute_need(const ModelNeed& m, long long n_ubatch, bool fa_off
 // value an unset context takes. So the child does not differ from an in-process route here, and the
 // floor was under-estimating the KV by 10x on a 40k-context model: the direction that answers "fits"
 // for something that will then OOM.
-inline void add_llama_server(Need& need, const std::vector<std::string>& argv) {
+inline void add_llama_server(Need& need, const std::vector<std::string>& argv, bool force_hrx = false) {
     auto arg = [&](std::initializer_list<const char*> names) -> std::string {
         for (size_t i = 0; i + 1 < argv.size(); i++)
             for (const char* n : names)
@@ -403,32 +465,58 @@ inline void add_llama_server(Need& need, const std::vector<std::string>& argv) {
     };
     const bool kv_unified = has({"-kvu", "--kv-unified"}) || np.empty();
     const double kb = cache_type_bytes(arg({"-ctk", "--cache-type-k"})), vb = cache_type_bytes(arg({"-ctv", "--cache-type-v"}));
-    const bool gpu = arg({"--device", "-dev"}).rfind("HRX", 0) == 0;
+    const bool gpu = force_hrx || arg({"--device", "-dev"}).rfind("HRX", 0) == 0;
     need.gpu = need.gpu || gpu;
     // 0 below = resolve from the model's own context_length, which is what an unset -c allocates on every
     // arm (see this function's header comment for the measurement that retired the 4096 CPU floor).
     const long long ctx = n_ctx;
     const ModelNeed m = model_need(model, ctx, n_seq, kb, vb, kv_unified);
     // the ubatch the scores are built for: -ub, else llama.cpp's 512 (never above -b)
-    const std::string ub = arg({"-ub", "--ubatch-size"}), b = arg({"-b", "--batch-size"});
+    auto arg_or_env = [&](std::initializer_list<const char*> names, const char* envn) -> std::string {
+        std::string v = arg(names);
+        if (v.empty()) v = env_nonempty(envn);
+        return v;
+    };
+    const std::string ub = arg_or_env({"-ub", "--ubatch-size"}, "LLAMA_ARG_UBATCH");
+    const std::string b  = arg_or_env({"-b", "--batch-size"}, "LLAMA_ARG_BATCH");
     long long n_ubatch = ub.empty() ? 512 : std::atoll(ub.c_str());
     if (ub.empty() && !b.empty()) n_ubatch = std::min(n_ubatch, std::max(1LL, std::atoll(b.c_str())));
     const bool fa_off = flash_attn_off(arg({"-fa", "--flash-attn"}), m.arch, gpu);
     const uint64_t compute = compute_need(m, n_ubatch, fa_off);
+    // HRX above the flash-attention key ceiling: the non-FA graph materialises one F32 score buffer per context
+    // in HRX0_HOST (BACKLOG line 508). Price it even when the architecture's -fa default is not "off".
+    const bool hrx_cap = gpu && m.n_ctx > kHrxFlashAttnMaxKv;
+    const uint64_t host_main = (!fa_off && hrx_cap) ? host_score_need_bytes(m, n_ubatch) : 0;
     if (need.parts.empty()) need.fa_off = fa_off;
     if (need.n_ctx == 0) { need.n_ctx = m.n_ctx; need.ctx_from_model = m.ctx_from_model && n_ctx <= 0; }
     auto gib = [](uint64_t b) { char s[32]; std::snprintf(s, sizeof s, "%.2f", double(b) / double(kGiB)); return std::string(s); };
     const std::string name = std::filesystem::path(model).filename().string();
-    need.parts.push_back(name + ": weights " + gib(m.weights) + " + KV/state " + gib(m.kv + m.state) + " + compute " + gib(compute) +
+    std::string comp = "compute " + gib(compute);
+    if (host_main) comp += " + host scores " + gib(host_main);
+    need.parts.push_back(name + ": weights " + gib(m.weights) + " + KV/state " + gib(m.kv + m.state) + " + " + comp +
                          (m.kv_lower_bound ? " (KV/state is a LOWER BOUND: " + m.arch +
                                                  "'s sliding-window pattern is unknown, so full-attention layers are priced as windowed)"
                                            : std::string()));
-    need.total += m.weights + m.kv + m.state + compute;
+    const int launch_contexts = server_context_count(argv);
+    const bool first_launch = need.parts.size() == 1;   // just pushed the main model part
+    need.total += m.weights + m.kv + m.state + compute + host_main;
+    need.host_scores += host_main;
+    need.contexts = (first_launch ? 0 : need.contexts) + launch_contexts;
     const std::string draft = arg({"-md", "--model-draft"});
     if (!draft.empty()) {
         const ModelNeed d = model_need(draft, m.n_ctx, n_seq, kb, vb, kv_unified);
-        need.parts.push_back("draft " + gib(d.weights + d.kv + d.state));
-        need.total += d.weights + d.kv + d.state;
+        const bool fa_off_d = flash_attn_off(arg({"-fa", "--flash-attn"}), d.arch, gpu);
+        const uint64_t compute_d = compute_need(d, n_ubatch, fa_off_d);
+        const uint64_t host_d = (!fa_off_d && gpu && d.n_ctx > kHrxFlashAttnMaxKv) ? host_score_need_bytes(d, n_ubatch) : 0;
+        need.parts.push_back("draft " + gib(d.weights + d.kv + d.state + compute_d + host_d));
+        need.total += d.weights + d.kv + d.state + compute_d + host_d;
+        need.host_scores += host_d;
+    } else if (launch_contexts > 1) {
+        // own MTP head in the same GGUF: the second context shares the weights, allocates its own compute/host score buffer.
+        // Use THIS launch's context count, not need.contexts (the running total across backends/RAG launches).
+        need.parts.push_back("MTP context " + gib(compute + host_main));
+        need.total += compute + host_main;
+        need.host_scores += host_main;
     }
     const std::string mmproj = arg({"--mmproj", "-mm"});
     if (!mmproj.empty()) {
@@ -500,7 +588,7 @@ constexpr long long kDefaultCtxFloor = 4096;
 // no flash attention is served at kDefaultCtxCeiling (or the largest roomy context below it): its compute buffer alone
 // grows by ~150 GiB per million tokens there, the term the estimate is least sure of. A model with flash attention is
 // left to the engine#2986 rule above, unchanged: its own context when that is roomy, else the largest roomy context
-// below it (Qwen4-35B-A3B on a 120 GiB box: 916,736 of its 1,048,576). --ctx-size still gives any model any context.
+// below it (Qwen4-35B-A3B on a 120 GiB box: 916,736 measured, 916,992 in the mem_admit fixture). --ctx-size still gives any model any context.
 constexpr long long kDefaultCtxHuge = 262144;
 constexpr long long kDefaultCtxCeiling = 65536;
 
@@ -528,7 +616,7 @@ inline CtxChoice default_ctx(const std::vector<std::string>& argv, const sysinfo
         Need n;
         std::vector<std::string> a = argv;
         if (ctx > 0) { a.push_back("-c"); a.push_back(std::to_string(ctx)); }
-        add_llama_server(n, a);
+        add_llama_server(n, a, device_is_hrx);
         n.gpu = true;   // engine#4644: this route is HRX (the device was passed explicitly): judge() prices the GTT pool
         return n;
     };
@@ -570,6 +658,139 @@ inline std::string default_ctx_notice(const CtxChoice& c) {
                       c.model_ctx, double(c.need_model) / double(kGiB), c.ctx, double(c.need_ctx) / double(kGiB),
                       c.roomy ? "" : ", the smallest it takes: no context leaves the graph-program cache its room");
     return std::string(t);
+}
+
+// BACKLOG line 508: pre-flight reprice of the FINAL launch (after recipes and MTP/DFlash args), before admission.
+// The non-FA host score buffers above are real allocations per context; when the final launch does not fit,
+// demote ONE notch in the measured-safe order: lower ubatch (>512 -> 512), drop the drafter context, or lower
+// ctx one 256-token step. One named line; ONEBIT_NO_PREFLIGHT_REPRICE=1 keeps the original launch.
+enum class PreflightAction { none, ubatch, drafter, ctx };
+struct PreflightChoice {
+    bool changed = false;
+    PreflightAction action = PreflightAction::none;
+    long long old_ctx = 0, new_ctx = 0;
+    long long old_ubatch = 0, new_ubatch = 0;
+    int old_contexts = 1, new_contexts = 1;
+    uint64_t need_before = 0, need_after = 0, free_before = 0;
+    uint64_t host_before = 0, host_after = 0;
+    std::string line;
+};
+
+inline bool preflight_disabled() {
+    const char* e = std::getenv("ONEBIT_NO_PREFLIGHT_REPRICE");
+    if (e == nullptr || *e == '\0') return false;
+    const std::string v(e);
+    return !(v == "0" || v == "false" || v == "off" || v == "no");
+}
+inline void argv_set_value(std::vector<std::string>& argv, std::initializer_list<const char*> names, const std::string& value) {
+    bool found = false;
+    for (size_t i = 0; i + 1 < argv.size(); ++i)
+        for (const char* n : names)
+            if (argv[i] == n) { argv[i + 1] = value; found = true; break; }
+    if (!found) {
+        argv.push_back(*names.begin());
+        argv.push_back(value);
+    }
+}
+inline void argv_remove_pairs(std::vector<std::string>& argv, std::initializer_list<const char*> flags) {
+    std::vector<std::string> keep;
+    keep.reserve(argv.size());
+    for (size_t i = 0; i < argv.size();) {
+        bool hit = false;
+        for (const char* f : flags) if (argv[i] == f) { hit = true; break; }
+        if (hit) { i += (i + 1 < argv.size()) ? 2 : 1; continue; }
+        keep.push_back(argv[i]);
+        ++i;
+    }
+    argv.swap(keep);
+}
+inline void preflight_drop_drafter(std::vector<std::string>& argv) {
+    argv_remove_pairs(argv, {"--spec-type", "-md", "--model-draft", "-ngld", "--ngl-draft",
+                             "--spec-draft-n-max", "--spec-draft-p-min", "-cd", "--ctx-size-draft",
+                             "--draft-max", "--draft-min", "--draft-p-min"});
+}
+
+inline PreflightChoice preflight_reprice(std::vector<std::string>& argv, const sysinfo::Memory& mem,
+                                         long long floor = kDefaultCtxFloor, bool allow_ctx_demote = true,
+                                         bool ubatch_from_recipe = true) {
+    PreflightChoice r;
+    if (preflight_disabled()) return r;
+    Need before;
+    add_llama_server(before, argv);
+    if (before.parts.empty() || !before.gpu) return r;
+    const Verdict vb = judge(before, mem);
+    if (!vb.checked || vb.roomy) return r;   // roomy = fits and leaves the graph-program cache its 4 GiB (BACKLOG line 508)
+    r.old_ctx = before.n_ctx;
+    r.old_ubatch = server_ubatch(argv);
+    r.old_contexts = before.contexts;
+    r.need_before = before.total;
+    r.free_before = vb.free;
+    r.host_before = before.host_scores;
+    auto gib = [](uint64_t b) { char t[32]; std::snprintf(t, sizeof t, "%.2f", double(b) / double(kGiB)); return std::string(t); };
+    auto try_candidate = [&](PreflightAction act, const std::vector<std::string>& cand, long long new_ctx,
+                             long long new_ubatch, int new_contexts) -> bool {
+        Need after;
+        add_llama_server(after, cand);
+        const Verdict va = judge(after, mem);
+        if (after.parts.empty() || !va.checked || !va.roomy) return false;
+        argv = cand;
+        r.changed = true;
+        r.action = act;
+        r.new_ctx = new_ctx;
+        r.new_ubatch = new_ubatch;
+        r.new_contexts = new_contexts;
+        r.need_after = after.total;
+        r.host_after = after.host_scores;
+        char buf[512];
+        const char* what = act == PreflightAction::ubatch ? "lowered -ub" :
+                           act == PreflightAction::drafter ? "dropped the drafter context" : "lowered ctx";
+        if (act == PreflightAction::ubatch)
+            std::snprintf(buf, sizeof buf, "%s %lld -> %lld", what, r.old_ubatch, r.new_ubatch);
+        else if (act == PreflightAction::drafter)
+            std::snprintf(buf, sizeof buf, "%s (%d -> %d context(s))", what, r.old_contexts, r.new_contexts);
+        else
+            std::snprintf(buf, sizeof buf, "%s %lld -> %lld", what, r.old_ctx, r.new_ctx);
+        const std::string why = (r.need_before + kGiB > r.free_before)
+            ? "needs " + gib(r.need_before) + " GiB > " + gib(r.free_before) + " GiB free"
+            : "does not leave the graph-program cache its 4 GiB room (needs " + gib(r.need_before) +
+              ", " + gib(r.free_before) + " GiB free)";
+        const std::string ub_advice = "set LLAMA_ARG_UBATCH=" + std::to_string(r.old_ubatch) +
+                                       " to keep it, or set ONEBIT_NO_PREFLIGHT_REPRICE=1";
+        const std::string advice = act == PreflightAction::ubatch
+                                       ? ub_advice
+                                   : act == PreflightAction::drafter
+                                       ? "pass --mtp/--dflash to keep it, or set ONEBIT_NO_PREFLIGHT_REPRICE=1"
+                                       : "pass --ctx-size to keep it, or set ONEBIT_NO_PREFLIGHT_REPRICE=1";
+        r.line = "preflight: priced for the final launch (ctx " + std::to_string(r.old_ctx) + ", -ub " + std::to_string(r.old_ubatch) +
+                 ", " + std::to_string(r.old_contexts) + " context(s), host score buffers " + gib(r.host_before) +
+                 " GiB): " + why + "; " + buf + " - " + advice + "\n";
+        return true;
+    };
+    // 1. ubatch: the recipe's 2048 -> llama-server's 512 base (the throughput lever the recipe's measured field names).
+    // Only a ubatch a recipe set is lowered; vision/RAG one-pass ubatches and explicit user ubatches keep their value.
+    if (ubatch_from_recipe && !functional_ubatch_argv(argv) && r.old_ubatch > 512) {
+        std::vector<std::string> cand = argv;
+        argv_set_value(cand, {"-ub", "--ubatch-size"}, "512");
+        if (try_candidate(PreflightAction::ubatch, cand, r.old_ctx, 512, r.old_contexts)) return r;
+    }
+    // 2. drafter context (own MTP head, --mtp or DFlash): its own host score buffer is the second context.
+    if (r.old_contexts > 1) {
+        std::vector<std::string> cand = argv;
+        preflight_drop_drafter(cand);
+        if (try_candidate(PreflightAction::drafter, cand, r.old_ctx, r.old_ubatch, 1)) return r;
+    }
+    // 3. one 256-token step down from the chosen context, never below the floor. Explicit --ctx-size is judged as
+    // given (the existing default_ctx rule): serve passes allow_ctx_demote=false then.
+    if (allow_ctx_demote && r.old_ctx > floor) {
+        long long lowered = ((r.old_ctx - 1) / 256) * 256;
+        if (lowered < floor) lowered = floor;
+        if (lowered < r.old_ctx) {
+            std::vector<std::string> cand = argv;
+            argv_set_value(cand, {"-c", "--ctx-size"}, std::to_string(lowered));
+            if (try_candidate(PreflightAction::ctx, cand, lowered, r.old_ubatch, r.old_contexts)) return r;
+        }
+    }
+    return r;
 }
 
 // engine#3905: a backend that dies at load because llama.cpp could not allocate its buffers said only "backend 0

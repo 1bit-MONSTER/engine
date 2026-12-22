@@ -1483,6 +1483,9 @@ struct Launch {
     bool drop_model = false;
     std::string set_model;
     bool mtp = false;
+    // engine#4756 review: true when this launch's -ub was added by a recipe; preflight only lowers recipe ubatches
+    // (vision --mmproj and pooled-role one-pass ubatches are functional, not throughput levers).
+    bool recipe_ubatch = false;
     std::string ready_path = "/health";
     std::vector<std::string> env_override;  // set in place of the inherited value (Child)
     bool hybrid = false;     // --device hybrid: the prompt's KV comes from the prefill provider (app/serve_hybrid.h)
@@ -2651,8 +2654,11 @@ Launch launch_for(const Options& o, const std::string& device, int child_port) {
                         gguf_has_keys(o.model, {key}))
                         facts.gguf_keys.push_back(key);
         }
+        const size_t recipe_argv_before = argv.size();
         for (const auto& line : recipes.apply(facts, argv, env))
             std::fprintf(stderr, "1bit serve: recipe %s\n", line.c_str());
+        for (size_t i = recipe_argv_before; i < argv.size(); ++i)
+            if (argv[i] == "-ub" || argv[i] == "--ubatch-size") l.recipe_ubatch = true;
     }
 #if defined(ONEBIT_LLAMA_EMBED)
     if (want_embed) {
@@ -4610,6 +4616,20 @@ int serve_child(const Options& given) {
         // Vulkan binary, so it keeps the -c the user gave (or llama-server's own default)
         if (!backends.empty() && backends[0].device.rfind("hrx", 0) == 0 && backends[0].through.empty())
             hrx_apply_default_ctx(backends[0], o, box_memory, /*report=*/true);
+        // BACKLOG line 508: re-price the FINAL launch (recipes applied, MTP/DFlash args, chosen ctx) with the HRX host
+        // score-buffer estimate; if it does not fit, demote one notch (ubatch -> drafter -> ctx step) and say so in
+        // one named line. ONEBIT_NO_PREFLIGHT_REPRICE=1 keeps the original launch for an operator-measured box.
+        auto preflight_launch = [&](Launch& b) {
+            if (b.inproc || !b.through.empty() || b.device.rfind("hrx", 0) != 0) return;
+            const admit::PreflightChoice pc = admit::preflight_reprice(b.argv, box_memory, admit::kDefaultCtxFloor,
+                                                                      /*allow_ctx_demote=*/o.ctx_size == 0,
+                                                                      /*ubatch_from_recipe=*/b.recipe_ubatch);
+            if (!pc.changed) return;
+            if (pc.action == admit::PreflightAction::drafter) b.mtp = false;
+            if (!pc.line.empty()) std::fprintf(stderr, "1bit serve: memory: %s", pc.line.c_str());
+        };
+        for (auto& b : backends) preflight_launch(b);
+        for (auto& b : rag) preflight_launch(b);
         admit::Need need;
         std::vector<const Launch*> launches;
         if (!backends.empty()) launches.push_back(&backends[0]);

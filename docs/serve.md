@@ -381,8 +381,12 @@ The estimate (`app/mem_admit.h`) reads only the GGUF header, the way `tools/mem-
   `sliding_window_pattern` array in the GGUF (integers or bools) wins over that list; flint
   always carries one (35 windowed and 14 full layers of 49).
 - **state:** the gated delta-net recurrent state, per sequence;
-- **compute:** 512 MiB (HRX measured 20-505 MiB);
-- **extras:** a draft or MTP head (`-md`, with its KV), `--mmproj`.
+- **compute:** 512 MiB per `llama_context`, plus the non-flash-attention score buffer when the graph has no FA
+  node (`-fa off` or an architecture such as Inkling-2); on HRX above 262,144 tokens the flash-attention matcher
+  declines (`is_supported_key_value_token_count <= 262144`) even for `-fa auto`, so a context above that ceiling
+  also pays 1.11 x heads x ubatch x ctx x 4 B of host scores. An own-MTP head (`--spec-type draft-mtp` with no
+  `-md`) is a second context and pays a second 512 MiB + host-score buffer;
+- **extras:** a draft or MTP head (`-md`, with its KV and its own context's compute/host scores), `--mmproj`.
 
 The context is `--ctx-size` (or a recipe's `-c`). Without one, llama-server takes the model's own,
 and serve judges that — on HRX0 because HRX reports its whole pool free so `--fit` shrinks nothing,
@@ -419,7 +423,9 @@ for Inkling-2, whose bias and relative attention keep a third copy; 3.13x measur
 its own 1,048,576 tokens was judged at 33.27 GiB with a 0.50 GiB compute term, and llama.cpp then asked for a
 150.1 GiB buffer. And a model whose own context is above 262,144 tokens and whose graph has no flash attention is
 served at **65,536 by default** (or the largest roomy context below it), said in one line. A model with flash attention
-keeps the rule above: Qwen4-35B-A3B (1,048,576) on a 120 GiB box still gets 916,736.
+keeps the rule above, with the host score buffers priced above the HRX FA ceiling: the `mem_admit` fixture's
+Qwen4-35B-A3B on a 120 GiB box picks 330,240 with no drafter, and stops at the 262,144 FA ceiling when its own MTP
+head needs a second context.
 
 ```
 1bit serve: memory: no --ctx-size: the model's own ctx 1048576 (189.27 GiB) is above 262144 with no flash attention,
@@ -434,6 +440,33 @@ context is priced with the non-flash-attention score term (measured 68.6 GiB of 
 (`no --ctx-size: the model's own ctx 1048576 (…) is above 262144 with no flash attention, so serving ctx
 65536 (…) by default - pass --ctx-size to choose`). `--ctx-size` overrides as usual; on the CPU the
 architecture keeps llama-server's own `-fa auto` and its own context.
+
+**Pre-flight reprice of the final launch (BACKLOG line 508).** The default context is chosen before recipes rewrite
+argv (`-ub 2048` for `qwen4exp-hrx-ub2048`), and before the MTP/DFlash drafter context is known. After recipes and
+drafter flags are composed, serve re-prices the launch it will actually run — ctx x ubatch x number of contexts
+(`llama-server` creates a second context for an own MTP head or `-md`) — and if it no longer fits with room,
+demotes ONE notch in this order:
+
+1. lower a recipe-set `-ub` above 512 back to 512 (the recipe's measured prefill gain gives way to a launch that
+   fits). A functional one-pass ubatch is never lowered: `--mmproj` (`-b 4096 -ub 4096`, an image is one ubatch),
+   pooled roles (`--embedding`/`--reranking`/`--systemone`, batch = ubatch), and an explicit user `-ub` keep
+   their value. `1bit serve` has no `--ubatch-size` flag; a ubatch set in the environment
+   (`LLAMA_ARG_UBATCH`) is priced too, and keeps the value;
+2. drop the drafter context (`--spec-type draft-*` / `-md`; the main model is served without drafting);
+3. lower ctx one 256-token step below a context chosen by `default_ctx` (an explicit `--ctx-size` is never
+   changed here; it is judged, and refused, as given).
+
+One line names the final launch, the numbers and the action; `ONEBIT_NO_PREFLIGHT_REPRICE=1` keeps the original
+launch for an operator who measured their own box:
+
+```
+1bit serve: memory: preflight: priced for the final launch (ctx 270336, -ub 2048, 2 context(s), host score buffers 73.26 GiB): needs 128.42 GiB > 103.50 GiB free; lowered -ub 2048 -> 512 - set LLAMA_ARG_UBATCH=2048 to keep it, or set ONEBIT_NO_PREFLIGHT_REPRICE=1
+```
+
+That is the #3824 failure shape on strixhalo (Qwen4-35B-A3B UD-Q4_K_XL at `--ctx-size 270336`, recipe `-ub 2048`,
+own MTP head, 103.5 GiB free): the second `HRX0_HOST` reserve had failed at 38,855,878,400 B. With `-ub 512` the
+two contexts need 73.47 GiB and fit. The re-price runs in the admission path (`--mem-check` included) before any
+backend starts; `--no-mem-check` / `ONEBIT_MEM_CHECK=0` still skips admission entirely.
 
 **No blanket default cap.** A default cap for every model was considered and rejected: the
 engine#2986 and engine#3905 rules above are the whole policy. Admission prices the launch and

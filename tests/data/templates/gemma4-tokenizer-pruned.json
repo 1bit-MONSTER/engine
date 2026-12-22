@@ -1,0 +1,685 @@
+{
+ "version": "1.0",
+ "truncation": null,
+ "padding": null,
+ "added_tokens": [
+  {
+   "id": 0,
+   "content": "<pad>",
+   "single_word": false,
+   "lstrip": false,
+   "rstrip": false,
+   "normalized": false,
+   "special": true
+  },
+  {
+   "id": 1,
+   "content": "<eos>",
+   "single_word": false,
+   "lstrip": false,
+   "rstrip": false,
+   "normalized": false,
+   "special": true
+  },
+  {
+   "id": 2,
+   "content": "<bos>",
+   "single_word": false,
+   "lstrip": false,
+   "rstrip": false,
+   "normalized": false,
+   "special": true
+  },
+  {
+   "id": 3,
+   "content": "<unk>",
+   "single_word": false,
+   "lstrip": false,
+   "rstrip": false,
+   "normalized": false,
+   "special": true
+  },
+  {
+   "id": 4,
+   "content": "<mask>",
+   "single_word": false,
+   "lstrip": false,
+   "rstrip": false,
+   "normalized": false,
+   "special": true
+  },
+  {
+   "id": 46,
+   "content": "<|tool>",
+   "single_word": false,
+   "lstrip": false,
+   "rstrip": false,
+   "normalized": false,
+   "special": true
+  },
+  {
+   "id": 47,
+   "content": "<tool|>",
+   "single_word": false,
+   "lstrip": false,
+   "rstrip": false,
+   "normalized": false,
+   "special": true
+  },
+  {
+   "id": 48,
+   "content": "<|tool_call>",
+   "single_word": false,
+   "lstrip": false,
+   "rstrip": false,
+   "normalized": false,
+   "special": true
+  },
+  {
+   "id": 49,
+   "content": "<tool_call|>",
+   "single_word": false,
+   "lstrip": false,
+   "rstrip": false,
+   "normalized": false,
+   "special": true
+  },
+  {
+   "id": 50,
+   "content": "<|tool_response>",
+   "single_word": false,
+   "lstrip": false,
+   "rstrip": false,
+   "normalized": false,
+   "special": true
+  },
+  {
+   "id": 51,
+   "content": "<tool_response|>",
+   "single_word": false,
+   "lstrip": false,
+   "rstrip": false,
+   "normalized": false,
+   "special": true
+  },
+  {
+   "id": 52,
+   "content": "<|\"|>",
+   "single_word": false,
+   "lstrip": false,
+   "rstrip": false,
+   "normalized": false,
+   "special": true
+  },
+  {
+   "id": 98,
+   "content": "<|think|>",
+   "single_word": false,
+   "lstrip": false,
+   "rstrip": false,
+   "normalized": false,
+   "special": true
+  },
+  {
+   "id": 100,
+   "content": "<|channel>",
+   "single_word": false,
+   "lstrip": false,
+   "rstrip": false,
+   "normalized": false,
+   "special": true
+  },
+  {
+   "id": 101,
+   "content": "<channel|>",
+   "single_word": false,
+   "lstrip": false,
+   "rstrip": false,
+   "normalized": false,
+   "special": true
+  },
+  {
+   "id": 105,
+   "content": "<|turn>",
+   "single_word": false,
+   "lstrip": false,
+   "rstrip": false,
+   "normalized": false,
+   "special": true
+  },
+  {
+   "id": 106,
+   "content": "<turn|>",
+   "single_word": false,
+   "lstrip": false,
+   "rstrip": false,
+   "normalized": false,
+   "special": true
+  },
+  {
+   "id": 255999,
+   "content": "<|image>",
+   "single_word": false,
+   "lstrip": false,
+   "rstrip": false,
+   "normalized": false,
+   "special": true
+  },
+  {
+   "id": 256000,
+   "content": "<|audio>",
+   "single_word": false,
+   "lstrip": false,
+   "rstrip": false,
+   "normalized": false,
+   "special": true
+  },
+  {
+   "id": 258880,
+   "content": "<|image|>",
+   "single_word": false,
+   "lstrip": false,
+   "rstrip": false,
+   "normalized": false,
+   "special": true
+  },
+  {
+   "id": 258881,
+   "content": "<|audio|>",
+   "single_word": false,
+   "lstrip": false,
+   "rstrip": false,
+   "normalized": false,
+   "special": true
+  },
+  {
+   "id": 258882,
+   "content": "<image|>",
+   "single_word": false,
+   "lstrip": false,
+   "rstrip": false,
+   "normalized": false,
+   "special": true
+  },
+  {
+   "id": 258883,
+   "content": "<audio|>",
+   "single_word": false,
+   "lstrip": false,
+   "rstrip": false,
+   "normalized": false,
+   "special": true
+  },
+  {
+   "id": 258884,
+   "content": "<|video|>",
+   "single_word": false,
+   "lstrip": false,
+   "rstrip": false,
+   "normalized": false,
+   "special": true
+  }
+ ],
+ "normalizer": {
+  "type": "Replace",
+  "pattern": {
+   "String": " "
+  },
+  "content": "▁"
+ },
+ "pre_tokenizer": {
+  "type": "Split",
+  "pattern": {
+   "String": " "
+  },
+  "behavior": "MergedWithPrevious",
+  "invert": false
+ },
+ "post_processor": {
+  "type": "TemplateProcessing",
+  "single": [
+   {
+    "Sequence": {
+     "id": "A",
+     "type_id": 0
+    }
+   }
+  ],
+  "pair": [
+   {
+    "Sequence": {
+     "id": "A",
+     "type_id": 0
+    }
+   },
+   {
+    "Sequence": {
+     "id": "B",
+     "type_id": 1
+    }
+   }
+  ],
+  "special_tokens": {}
+ },
+ "decoder": {
+  "type": "Sequence",
+  "decoders": [
+   {
+    "type": "Replace",
+    "pattern": {
+     "String": "▁"
+    },
+    "content": " "
+   },
+   {
+    "type": "ByteFallback"
+   },
+   {
+    "type": "Fuse"
+   }
+  ]
+ },
+ "model": {
+  "type": "BPE",
+  "dropout": null,
+  "unk_token": "<unk>",
+  "continuing_subword_prefix": null,
+  "end_of_word_suffix": null,
+  "fuse_unk": true,
+  "byte_fallback": true,
+  "ignore_merges": false,
+  "vocab": {
+   "<0x0A>": 248,
+   "<0x64>": 338,
+   "<bos>": 2,
+   "<0x11>": 255,
+   "<0x3C>": 298,
+   "<0x34>": 290,
+   "<0x68>": 342,
+   "<|tool_response>": 50,
+   "<0x81>": 367,
+   "model": 4368,
+   "<0x08>": 246,
+   "<0x10>": 254,
+   "<0x35>": 291,
+   "<0x22>": 272,
+   "<0x8F>": 381,
+   "<0xE4>": 466,
+   "<0xFB>": 489,
+   "<0x1C>": 266,
+   "<0x2C>": 282,
+   "<0xB3>": 417,
+   "<0x73>": 353,
+   "<0xFF>": 493,
+   "<0xC5>": 435,
+   "system": 9731,
+   "<0x0F>": 253,
+   "<0x17>": 261,
+   "<0x82>": 368,
+   "<0xAF>": 413,
+   "<0xED>": 475,
+   "<|audio|>": 258881,
+   "<0xD5>": 451,
+   "<0x29>": 279,
+   "<0x0B>": 249,
+   "<0x67>": 341,
+   "<|image|>": 258880,
+   "user": 2364,
+   "<0xF7>": 485,
+   "<0x41>": 303,
+   "<0xF0>": 478,
+   "<0x6C>": 346,
+   "<unk>": 3,
+   "<0xE5>": 467,
+   "<0x57>": 325,
+   "<tool_response|>": 51,
+   "<0xD1>": 447,
+   "<0xFA>": 488,
+   "\n": 107,
+   "<0xDB>": 457,
+   "<0xB7>": 421,
+   "<|turn>": 105,
+   "<0xA3>": 401,
+   "<0xE0>": 462,
+   "<0xC7>": 437,
+   "<0xEB>": 473,
+   "<0x53>": 321,
+   "<tool|>": 47,
+   "<0x15>": 259,
+   "<0x4A>": 312,
+   "<0x39>": 295,
+   "<0x05>": 243,
+   "<0x4C>": 314,
+   "<0x9C>": 394,
+   "<0xAD>": 411,
+   "<0x8C>": 378,
+   "<|tool>": 46,
+   "<0xB0>": 414,
+   "<0xEE>": 476,
+   "<0x9D>": 395,
+   "<0x59>": 327,
+   "<0x6D>": 347,
+   "<0x26>": 276,
+   "<0x91>": 383,
+   "<0x6E>": 348,
+   "<0x92>": 384,
+   "<0xBC>": 426,
+   "<0x25>": 275,
+   "<0xD7>": 453,
+   "<0xC8>": 438,
+   "<0x72>": 352,
+   "<0x51>": 319,
+   "<0xCA>": 440,
+   "<0x90>": 382,
+   "<0x03>": 241,
+   "<0x20>": 270,
+   "<0x38>": 294,
+   "<0xB4>": 418,
+   "<0x2E>": 284,
+   "<0x58>": 326,
+   "<0x27>": 277,
+   "<0xA7>": 405,
+   "<turn|>": 106,
+   "<0x43>": 305,
+   "<0xF4>": 482,
+   "<0x52>": 320,
+   "<0xDD>": 459,
+   "<0xFE>": 492,
+   "<0x79>": 359,
+   "<0x0E>": 252,
+   "<0x44>": 306,
+   "<0xB2>": 416,
+   "<0xE1>": 463,
+   "<eos>": 1,
+   "<0xA2>": 400,
+   "thought": 45518,
+   "Be": 3912,
+   "<|audio>": 256000,
+   "<0x30>": 286,
+   "<0x4B>": 313,
+   "<0x28>": 278,
+   "<0x3A>": 296,
+   "<0xB5>": 419,
+   "<0xF3>": 481,
+   "<|think|>": 98,
+   "<0x80>": 366,
+   "<0x42>": 304,
+   "<0x88>": 374,
+   "<0xA0>": 398,
+   "<0xE7>": 469,
+   "<0x12>": 256,
+   "<0x21>": 271,
+   "<0x32>": 288,
+   "<0xC4>": 434,
+   "<0x5E>": 332,
+   "<0x5B>": 329,
+   "<0xA5>": 403,
+   "<0x48>": 310,
+   "<0xB8>": 422,
+   "<0xA4>": 402,
+   "<0x1F>": 269,
+   "<0xD8>": 454,
+   "<0xB1>": 415,
+   "<0x55>": 323,
+   "<0x3E>": 300,
+   "<0xF8>": 486,
+   "<mask>": 4,
+   "<0x00>": 238,
+   "<0x93>": 385,
+   "<0x77>": 357,
+   "<0x14>": 258,
+   "<0x8D>": 379,
+   "<0xBB>": 425,
+   "<0xE6>": 468,
+   "<0x2F>": 285,
+   "<0xEA>": 472,
+   "<0x01>": 239,
+   "<0x7C>": 362,
+   "<0x4F>": 317,
+   "<0x60>": 334,
+   "<0xCF>": 445,
+   "<0x9A>": 392,
+   "<0x7D>": 363,
+   "<0x5D>": 331,
+   "<0xE8>": 470,
+   "<0x06>": 244,
+   "<0xDA>": 456,
+   "<0x07>": 245,
+   "<0x18>": 262,
+   "<0xA8>": 406,
+   "<0x49>": 311,
+   "<0x76>": 356,
+   "<0x0C>": 250,
+   "<0xAB>": 409,
+   "<0xC9>": 439,
+   "<0xB6>": 420,
+   "<0x65>": 339,
+   "<0x5F>": 333,
+   "<0x0D>": 251,
+   "<0x62>": 336,
+   "<0x33>": 289,
+   "<0x40>": 302,
+   "<0x9E>": 396,
+   "<0x75>": 355,
+   "<0xF9>": 487,
+   "<0xA1>": 399,
+   "<0x04>": 242,
+   "<0x9B>": 393,
+   "<0xBD>": 427,
+   "<0x63>": 337,
+   "<0xBA>": 424,
+   "<0xD2>": 448,
+   "<0x09>": 247,
+   "<0x97>": 389,
+   "<0x46>": 308,
+   "<0x31>": 287,
+   "<0xA6>": 404,
+   "<0x5C>": 330,
+   "<0x85>": 371,
+   "<0x1B>": 265,
+   "<0x24>": 274,
+   "<0x13>": 257,
+   "<|image>": 255999,
+   "<0x8A>": 376,
+   "<0xF1>": 479,
+   "<0x16>": 260,
+   "<0x37>": 293,
+   "<0x47>": 309,
+   "<0x7E>": 364,
+   "<0x89>": 375,
+   "<0xA9>": 407,
+   "<0xEF>": 477,
+   "<0x8B>": 377,
+   "<0x54>": 322,
+   "<0x6A>": 344,
+   "<0x96>": 388,
+   "<0xD3>": 449,
+   "<0xC1>": 431,
+   "<|tool_call>": 48,
+   "<0xE9>": 471,
+   "<|channel>": 100,
+   "<0x7A>": 360,
+   "<0xD4>": 450,
+   "<0xE2>": 464,
+   "<0x98>": 390,
+   "<0xDF>": 461,
+   "<0xAE>": 412,
+   "<0x71>": 351,
+   "<0x7F>": 365,
+   "<0x8E>": 380,
+   "<0xB9>": 423,
+   "<0xEC>": 474,
+   "<0x1A>": 264,
+   "<0x19>": 263,
+   "<0x6B>": 345,
+   "<0xCE>": 444,
+   "<0x6F>": 349,
+   "<0x45>": 307,
+   "<|video|>": 258884,
+   "<0x3F>": 301,
+   "<0xC3>": 433,
+   "<0x83>": 369,
+   "<0x1E>": 268,
+   "<0xF6>": 484,
+   "<0x23>": 273,
+   "<0x2B>": 281,
+   "<0x69>": 343,
+   "<0x5A>": 328,
+   "<0xD6>": 452,
+   "<0xC0>": 430,
+   "<0x95>": 387,
+   "<0xAC>": 410,
+   "<0xC2>": 432,
+   "<0x84>": 370,
+   "<0x36>": 292,
+   "<0xC6>": 436,
+   "<audio|>": 258883,
+   "<0x61>": 335,
+   "<image|>": 258882,
+   "<0xCB>": 441,
+   "<0xD9>": 455,
+   "<0xD0>": 446,
+   "<0xCD>": 443,
+   "<0x2D>": 283,
+   "<0x4E>": 316,
+   "<0xF5>": 483,
+   "<0x4D>": 315,
+   "<0xBF>": 429,
+   "<0xE3>": 465,
+   "<0xFC>": 490,
+   "<0x74>": 354,
+   "<0x99>": 391,
+   "<0xDE>": 460,
+   ".": 236761,
+   "<0x78>": 358,
+   "<0xBE>": 428,
+   "<0xAA>": 408,
+   "<channel|>": 101,
+   "<0x87>": 373,
+   "<0xF2>": 480,
+   "<0x3D>": 299,
+   "<0x3B>": 297,
+   "<0x56>": 324,
+   "<0x7B>": 361,
+   "▁brief": 8652,
+   "<pad>": 0,
+   "<0xDC>": 458,
+   "Hi": 10979,
+   "<0x70>": 350,
+   "<0x9F>": 397,
+   "<0x66>": 340,
+   "<0x86>": 372,
+   "<tool_call|>": 49,
+   "<0x2A>": 280,
+   "<0xFD>": 491,
+   "<|\"|>": 52,
+   "<0x02>": 240,
+   "<0x94>": 386,
+   "<0x50>": 318,
+   "<0x1D>": 267,
+   "<0xCC>": 442
+  },
+  "merges": [
+   [
+    "e",
+    "r"
+   ],
+   [
+    "▁",
+    "b"
+   ],
+   [
+    "o",
+    "u"
+   ],
+   [
+    "e",
+    "l"
+   ],
+   [
+    "s",
+    "t"
+   ],
+   [
+    "e",
+    "m"
+   ],
+   [
+    "o",
+    "d"
+   ],
+   [
+    "t",
+    "h"
+   ],
+   [
+    "r",
+    "i"
+   ],
+   [
+    "u",
+    "s"
+   ],
+   [
+    "h",
+    "t"
+   ],
+   [
+    "y",
+    "st"
+   ],
+   [
+    "yst",
+    "em"
+   ],
+   [
+    "e",
+    "f"
+   ],
+   [
+    "g",
+    "ht"
+   ],
+   [
+    "m",
+    "od"
+   ],
+   [
+    "us",
+    "er"
+   ],
+   [
+    "ou",
+    "ght"
+   ],
+   [
+    "B",
+    "e"
+   ],
+   [
+    "mod",
+    "el"
+   ],
+   [
+    "ri",
+    "ef"
+   ],
+   [
+    "▁b",
+    "rief"
+   ],
+   [
+    "s",
+    "ystem"
+   ],
+   [
+    "H",
+    "i"
+   ],
+   [
+    "th",
+    "ought"
+   ]
+  ]
+ }
+}

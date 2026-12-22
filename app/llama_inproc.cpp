@@ -845,8 +845,7 @@ static void completion_common(const httplib::Request & req, httplib::Response & 
             // neutral only when no default is set (the same rule as every route)
             if (onebit::effective_reasoning_budget(rb, g.reasoning_budget) >= 0) {
                 const std::string key = rb.present ? rb.key : std::string("reasoning_budget_tokens");
-                return fail(400, key + " is only supported on /v1/chat/completions on this route (a raw "
-                                       "completion has no chat template or think block to budget)");
+                return fail(400, onebit::reasoning_budget_raw_completion_refusal(key));
             }
         }
         // Accepted and inert, and named rather than dropped: `cache_prompt` asks for prefix reuse, and this server clears
@@ -979,8 +978,8 @@ int onebit_llama_serve_main(int argc, char ** argv) {
             errno = 0;
             long n = std::strtol(v, &end, 10);
             if (errno != 0 || end == v || *end != '\0' || n < -1 || n > 0x7fffffffL) {
-                std::fprintf(stderr, "1bit llama-serve: --reasoning-budget takes -1 (unrestricted), 0 (close the "
-                                     "thinking block at once) or N > 0 tokens, not '%s'\n", v);
+                std::fprintf(stderr, "1bit llama-serve: --reasoning-budget takes -1 (no default/unrestricted), 0 "
+                                     "(close the thinking block at once) or N > 0 tokens, not '%s'\n", v);
                 return 2;
             }
             reasoning_budget = int(n);
@@ -989,8 +988,9 @@ int onebit_llama_serve_main(int argc, char ** argv) {
             std::printf("usage: 1bit llama-serve --model M.gguf [--alias NAME] [--ngl N] [--ctx N]"
                         " [--host H] [--port P]\n"
                         "       [--reasoning-budget N]  default thinking budget for chat requests without the field\n"
-                        "                               (-1 unrestricted, 0 close at once, N > 0 tokens; the request\n"
-                        "                               field reasoning_budget_tokens overrides it)\n");
+                        "                               (-1 no default/unrestricted, 0 close at once, N > 0 tokens;\n"
+                        "                               a request field 0/N overrides it, a request -1 means use\n"
+                        "                               this default)\n");
             return 0;
         } else {
             std::fprintf(stderr, "1bit llama-serve: unknown argument %s\n", a);

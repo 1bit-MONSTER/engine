@@ -4928,7 +4928,7 @@ int serve_child(const Options& given) {
             if (eff >= 0) {
                 const std::string key = rb.present ? rb.key : std::string("reasoning_budget_tokens");
                 r.status = 400;
-                r.set_content(json{{"error", {{"message", key + " is only supported on /v1/chat/completions on this route (a raw completion has no chat template or think block to budget)"}}}}.dump(),
+                r.set_content(json{{"error", {{"message", onebit::reasoning_budget_raw_completion_refusal(key)}}}}.dump(),
                                 "application/json");
                 return;
             }
@@ -6318,8 +6318,10 @@ void usage(FILE* out) {
                  "                  [--precise]             re-prefill each request in full: follow-up turns come out\n"
                  "                                          identical to a cold run, at the cost of the TTFT (ONEBIT_PRECISE=1)\n"
                  "                  [--reasoning-budget N]  default thinking budget for chat requests that carry no\n"
-                 "                                          reasoning_budget_tokens field: -1 unrestricted, 0 close the think\n"
-                 "                                          block at once, N > 0 tokens (the request field overrides it)\n"
+                 "                                          reasoning_budget_tokens field: -1 no default (unrestricted), 0 close\n"
+                 "                                          the think block at once, N > 0 tokens. A request field 0/N overrides\n"
+                 "                                          it; a request -1 means 'use this default' (unlimited only when no\n"
+                 "                                          --reasoning-budget is set)\n"
                  "                  [--no-mtp]   a GGUF with its own MTP head drafts with it on hrx by default;\n"
                  "                  this (or ONEBIT_NO_MTP=1) turns that off\n"
                  "                  [--dflash DRAFT.gguf]   DFlash draft model instead of --mtp; --mtp-max/--mtp-p-min apply\n"
@@ -6745,8 +6747,8 @@ int run_serve(int argc, char** argv) {
             const long long n = std::stoll(v, &pos);
             if (pos == v.size() && n >= -1 && n <= 0x7fffffffLL) return int(n);
         } catch (...) {}
-        throw std::runtime_error("--reasoning-budget takes -1 (unrestricted), 0 (close the thinking block at once) "
-                                 "or N > 0 tokens, not '" + v + "'");
+        throw std::runtime_error("--reasoning-budget takes -1 (no default/unrestricted), 0 (close the thinking block "
+                                 "at once) or N > 0 tokens, not '" + v + "'");
     };
     if (const char* e = std::getenv("ONEBIT_MEM_CHECK"); e && std::string(e) == "0") o.mem_check = false;
     // ONEBIT_PRECISE=1 is the same as --precise (every request re-prefills its conversation in full)

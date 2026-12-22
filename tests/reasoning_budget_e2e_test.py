@@ -314,6 +314,13 @@ def main(argv):
                   "/completion refuses a budget with the same 400 sentence", f"status {st} body {raw!r}")
 
             st, raw = srv.post("/v1/completions", {"model": "x", "prompt": "hi", "max_tokens": 5,
+                                                   "thinking_budget_tokens": 8})
+            err = error_message(raw)
+            check(st == 400 and err == "thinking_budget_tokens" + want[len("reasoning_budget_tokens"):],
+                  "raw completion refusal names the alias spelling when the caller used thinking_budget_tokens",
+                  f"status {st} body {raw!r}")
+
+            st, raw = srv.post("/v1/completions", {"model": "x", "prompt": "hi", "max_tokens": 5,
                                                    "reasoning_budget_tokens": "eight"})
             check(st == 400 and "must be an integer" in raw,
                   "a non-integer reasoning_budget_tokens is a 400 (not ignored)", f"status {st} body {raw!r}")

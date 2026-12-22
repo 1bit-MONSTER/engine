@@ -915,6 +915,18 @@ asks for a budget is refused with HTTP 400 naming the field and the route instea
 ignored; `-1`, `null` and an absent field are accepted everywhere. To switch thinking off instead, send
 `chat_template_kwargs.enable_thinking: false`. Measured detail: `clients.md` section 8.
 
+The default for chat requests that carry no field is `1bit serve --reasoning-budget N` (or
+`1bit llama-serve --reasoning-budget N` on the in-process route; `-1` = no default/unrestricted, `0` = close
+at once, `N > 0` tokens). On the llama.cpp routes it is passed to llama-server as `--reasoning-budget N`
+(environment variable `LLAMA_ARG_THINK_BUDGET` still works there too); the NPU unified and `1bit
+forward-serve` routes take the same option. A request field `0`/`N` overrides the default; a request `-1`
+means "use the server default" (the vendored llama-server's rule), so it is unlimited only when no CLI default
+is set — a request `-1` cannot cancel a CLI default. Routes that cannot honour a default refuse the flag at
+startup by name (`--through llamacpp`, the Loom route, a RAG role, the private NPU route). A budget on a raw
+`/v1/completions` or `/completion` request (field or CLI default) is refused with 400 on every route using
+one sentence: `<key> is only supported on /v1/chat/completions on this route (a raw completion has no chat
+template or think block to budget)`.
+
 On the fused NPU route that empty block is only sent when the pack's own `chat_template` has the
 switch (engine#2135). The route reads the template at load and says what it decided:
 a template that opens `<think>` itself and has no switch (FastFlowLM's

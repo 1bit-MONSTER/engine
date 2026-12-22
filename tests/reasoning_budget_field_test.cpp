@@ -108,6 +108,17 @@ int main() {
     check("effective budget: alias N field + CLI default 8 -> N",
           effective_reasoning_budget(parse_reasoning_budget(json{{"thinking_budget_tokens", 3}}), 8) == 3);
 
+    // one shared raw-completion sentence on every route, naming the caller's key (alias included; T45 edge D)
+    using onebit::reasoning_budget_raw_completion_refusal;
+    check("raw-completion refusal: exact shared sentence",
+          reasoning_budget_raw_completion_refusal("reasoning_budget_tokens") ==
+              "reasoning_budget_tokens is only supported on /v1/chat/completions on this route (a raw completion "
+              "has no chat template or think block to budget)");
+    check("raw-completion refusal names the alias when the caller used it",
+          reasoning_budget_raw_completion_refusal("thinking_budget_tokens") ==
+              "thinking_budget_tokens is only supported on /v1/chat/completions on this route (a raw completion "
+              "has no chat template or think block to budget)");
+
     if (failures == 0) { std::printf("reasoning_budget_field: ok\n"); return 0; }
     std::printf("reasoning_budget_field: %d FAILED\n", failures);
     return 1;

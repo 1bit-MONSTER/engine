@@ -49,11 +49,13 @@ marked latest, and `1bit-update --check --channel test` finds it.
   differ, maxabs 0.65 at k=3, and 3 of 6 pre-registered prompts diverged with drafting on). Speed
   drafting returns as the default when the route is batch-invariant; `--mtp` and `--dflash`
   explicit drafters are unchanged. See [serve.md](serve.md#multi-token-prediction---mtp).
-- **CPU batch-invariance fix (fork #769).** Batches below 64 tokens keep the batch-invariant
-  vec_dot / one-chunk paths (`llamafile` tinyBLAS, CPU FLASH_ATTN_EXT split-KV, and K-quant tiled
-  MUL_MAT/MUL_MAT_ID are gated off for small batches). Cost on Qwen4-35B-A3B CPU: pp56
-  small-batch prefill **67.9 → 43.0 tok/s (−36.7%)**, decode unchanged within noise; accepted for
-  greedy-identical CPU verification. Prompt-processing batches >=64 keep the fast paths.
+- **CPU batch-invariance fix (fork #769, open; pin to follow if merged).** Fork #769 gates
+  batches below 64 tokens onto the batch-invariant vec_dot / one-chunk paths (`llamafile` tinyBLAS,
+  CPU FLASH_ATTN_EXT split-KV, and K-quant tiled MUL_MAT/MUL_MAT_ID are off for small batches).
+  This release note is true only if the fork pin lands before the cut; the measured cost on
+  Qwen4-35B-A3B CPU is pp56 small-batch prefill **67.9 → 43.0 tok/s (−36.7%)**, decode unchanged
+  within noise, accepted for greedy-identical CPU verification. Prompt-processing batches >=64
+  keep the fast paths.
 
 ## v2026.51 (21 Dec 2026) — cut from main
 

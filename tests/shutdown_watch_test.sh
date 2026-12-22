@@ -50,15 +50,21 @@ grep -q "^1bit-shutdown: rc.shutdown $rc finished\$" "$t/kmsg"; check $? "the en
 ! grep -qv '^1bit-shutdown: ' "$t/kmsg"; check $? "every record is one whole line (one write each)"
 
 # 1b. v2: a heartbeat while rc.shutdown waits, and a SIGTERM (rc.shutdown's kill loop) is said before the watcher exits
-printf 'sleep 5\n' > "$t/rc2"
+# rc2 sleeps long enough that a thermal freeze cannot end it before the event below; the test kills it after the
+# watcher reports SIGTERM, and waits for the heartbeat line instead of a fixed 3 s (under freeze/load the heartbeat
+# had not written its alive line before the SIGTERM, so the log only had the watcher line).
+printf 'sleep 300\n' > "$t/rc2"
 sh "$t/rc2" & rc2=$!
 ONEBIT_KMSG=$t/kmsg2 ONEBIT_WATCH_FIRST=60 ONEBIT_WATCH_HEARTBEAT=2 "$SH" "$watch" "$rc2" & w2=$!
-sleep 3
-kill -TERM "$w2"; wait "$w2" 2> /dev/null; wait "$rc2" 2> /dev/null
+_i=0
+while ! grep -qE '^1bit-shutdown: alive: rc.shutdown in [0-9]+ \[sleep\], state [A-Z], wchan ' "$t/kmsg2" 2> /dev/null && [ "$_i" -lt 400 ]; do
+    sleep 0.1; _i=$((_i + 1))
+done
+kill -TERM "$w2"; wait "$w2" 2> /dev/null; kill "$rc2" 2> /dev/null; wait "$rc2" 2> /dev/null
 cat "$t/kmsg2"
 grep -qE '^1bit-shutdown: alive: rc.shutdown in [0-9]+ \[sleep\], state [A-Z], wchan ' "$t/kmsg2"
 check $? "a heartbeat names where rc.shutdown is (comm, state, wchan) while nothing changes"
-grep -qE '^1bit-shutdown: watcher got SIGTERM while rc.shutdown was in [0-9]+ \(sleep 5\)$' "$t/kmsg2"
+grep -qE '^1bit-shutdown: watcher got SIGTERM while rc.shutdown was in [0-9]+ \(sleep 300\)$' "$t/kmsg2"
 check $? "a SIGTERM to the watcher is logged with the step it was watching"
 if command -v busybox > /dev/null 2>&1; then
     printf 'sleep 2\n' > "$t/rc3"

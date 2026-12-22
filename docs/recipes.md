@@ -95,6 +95,11 @@ llama.cpp caps the micro-batch at the batch (`n_ubatch = min(n_batch, n_ubatch)`
 and serve sets no `-b` for a chat model; a `LLAMA_ARG_BATCH` below 2048 in the environment lowers it
 without a message.
 
+A recipe's `-ub 2048` can make a large-context launch too big for the host score buffers (see
+"Pre-flight reprice of the final launch" in `docs/serve.md`): serve drops it back to 512 for that
+launch, with one `1bit serve: memory: preflight: ...` line, and `ONEBIT_NO_PREFLIGHT_REPRICE=1` keeps
+the recipe's value.
+
 Both carry their full `measured` line in `config/recipes.json`. Older recipes were measured on build
 RFC #213 stage 3 removed: `rotated-moe-ub1024` and `rocm-dflash-p-min-0.4` (the lean ROCm build). New
 ones come with HRX measurements.

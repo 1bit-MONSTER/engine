@@ -290,8 +290,10 @@ overrides the CLI default (`0` and `N > 0`); `-1` in a request means "use the se
 llama-server's own rule), so it is unrestricted only when no CLI default is set — a request `-1` **cannot
 cancel** a CLI default; to run truly unlimited, restart the server without `--reasoning-budget`. Routes where a
 default cannot be honoured refuse the flag at startup instead of ignoring it: `--through llamacpp`, the Loom
-route, a RAG role (`--embed`/`--rerank`/`--embedding`/`--reranking`) and the private NPU route. The request
-field also answers to the alias `thinking_budget_tokens`.
+route, a RAG role (`--embed`/`--rerank`/`--embedding`/`--reranking`) and the private NPU route. Sending a budget
+field where it cannot be applied is a 400 naming the field, not a silent ignore: a raw `/v1/completions` or
+`/completion` request (it has no chat template or think block to budget), and routes without the budget sampler
+(Loom, `--pm`, the private NPU route). The request field also answers to the alias `thinking_budget_tokens`.
 
 **Which rows.** The budget is enforced on `/v1/chat/completions` of this tree's engine builds:
 

@@ -444,7 +444,7 @@ architecture keeps llama-server's own `-fa auto` and its own context.
 **Pre-flight reprice of the final launch (BACKLOG line 508).** The default context is chosen before recipes rewrite
 argv (`-ub 2048` for `qwen4exp-hrx-ub2048`), and before the MTP/DFlash drafter context is known. After recipes and
 drafter flags are composed, serve re-prices the launch it will actually run — ctx x ubatch x number of contexts
-(`llama-server` creates a second context for an own MTP head or `-md`) — and if it no longer fits with room,
+(`llama-server` creates a second context for an own MTP head with drafting enabled — `ONEBIT_DEFAULT_DRAFT=1` or explicit `--mtp` — or `-md`) — and if it no longer fits with room,
 demotes ONE notch in this order:
 
 1. lower a recipe-set `-ub` above 512 back to 512 (the recipe's measured prefill gain gives way to a launch that
@@ -464,7 +464,7 @@ launch for an operator who measured their own box:
 ```
 
 That is the #3824 failure shape on strixhalo (Qwen4-35B-A3B UD-Q4_K_XL at `--ctx-size 270336`, recipe `-ub 2048`,
-own MTP head, 103.5 GiB free): the second `HRX0_HOST` reserve had failed at 38,855,878,400 B. With `-ub 512` the
+own MTP head with drafting enabled (`ONEBIT_DEFAULT_DRAFT=1`), 103.5 GiB free): the second `HRX0_HOST` reserve had failed at 38,855,878,400 B. With `-ub 512` the
 two contexts need 73.47 GiB and fit. The re-price runs in the admission path (`--mem-check` included) before any
 backend starts; `--no-mem-check` / `ONEBIT_MEM_CHECK=0` still skips admission entirely.
 
@@ -701,7 +701,7 @@ What serve did on the request path is the backend's own on this route:
 - **Warm-up.** serve sends a backend two synthetic requests once it is ready (HRX only): a chat
   request (a 360-token prompt, 8 tokens, temperature 0, `cache_prompt` off), so the first client
   request does not pay HRX's one-time per-shape program build (#492), and a 16-token `/completion`
-  prompt (`" a"` x 16, `n_predict` 0), below. A backend that speculates (`--mtp`, a model's own MTP head,
+  prompt (`" a"` x 16, `n_predict` 0), below. A backend that speculates (`--mtp`, a model's own MTP head with `ONEBIT_DEFAULT_DRAFT=1`,
   `--dflash`) gets a third: the same 16-token prompt with `n_predict` 2 (**Why the 2-token request**, below). On this route the plan carries them as
   `"warmups": [{"path", "body"}, ...]` (and `"warmup"`, the first one, for an older lemond), on `hrx`
   chat plans only; Lemonade's onebit recipe sends them in order after `/health` answers and before it
@@ -716,7 +716,7 @@ What serve did on the request path is the backend's own on this route:
   **Why the 2-token request.** A speculating llama-server decodes the last token of a request without a
   draft (`get_n_draft_max()` is `n_remaining - 1` = 0 there), so that one step runs the plain one-token
   decode program. The first time that program runs, ggml-hrx builds the host layout it reads for any
-  weight the verify pass reads in another layout. On Qwen3.8-27B Q4_K_M with its own MTP head that is the
+  weight the verify pass reads in another layout. On Qwen3.8-27B Q4_K_M with its own MTP head and `ONEBIT_DEFAULT_DRAFT=1` (or explicit `--mtp`) that is the
   mixed layers' Q6_K ffn weights: 76 `HRX weight residency` lines, ~5.6 GB, **10.4 s**. Without this
   request the cost lands in whichever client request first ends on such a step, and whether a request
   does depends on its acceptance pattern. With `n_predict` 2 the second token is that step, so the
@@ -741,10 +741,12 @@ What serve did on the request path is the backend's own on this route:
 
   | model | chat-short before -> after | code-short before -> after |
   |---|---|---|
-  | Qwen3.8-27B UD-Q4_K_XL (MTP on) | 2,643 -> **796** | 824 -> 818 |
+  | Qwen3.8-27B UD-Q4_K_XL (own MTP on, `ONEBIT_DEFAULT_DRAFT=1`) | 2,643 -> **796** | 824 -> 818 |
   | Qwen3.5-4B UD-Q4_K_XL | 263 -> **138** | 268 -> 142 |
 
   Decode is unchanged (27B 25.6 / 29.3 -> 26.2 / 29.6 tok/s, 4B 61.3 / 61.0 -> 61.5 / 60.9).
+  The 27B row and decode figures used own-MTP drafting on (`ONEBIT_DEFAULT_DRAFT=1`); under the v2026.52
+  default (trunk only) the 27B without drafting decodes at 12.15 tok/s (docs/hrx.md).
   The host build runs one thread per hardware thread, limited by the cores the backend may run on;
   these numbers are with 4 (not measured unpinned).
 - **Residency.** Keeping the model loaded, and so its HRX graph-program cache warm, is Lemonade's:
@@ -1103,19 +1105,24 @@ route, Qwen3.8-27B UD-Q4_K_XL, Strix Halo, 2026-10-21 (decode tok/s, chat-short 
 | | tok/s | TTFT ms |
 |---|---|---|
 | no drafter (before) | 11.1 / 11.9 | 2298 / 724 |
-| own MTP head (now) | **24.9 / 29.1** | 2424 / 807 |
-| own MTP head + one-hop warm-up | **26.2 / 29.5** | 2446 / 824 |
+| own MTP head (now, `ONEBIT_DEFAULT_DRAFT=1`) | **24.9 / 29.1** | 2424 / 807 |
+| own MTP head + one-hop warm-up (`ONEBIT_DEFAULT_DRAFT=1`) | **26.2 / 29.5** | 2446 / 824 |
+
+The own-MTP rows were measured when own-head drafting was the default; in v2026.52 the unset default is
+the trunk-only first row (11.1 / 11.9 tok/s), and the two own-MTP rows need `ONEBIT_DEFAULT_DRAFT=1`
+(or an explicit `--mtp`).
 | Lemonade's llamacpp Vulkan, same file, `--spec-type draft-mtp` (README of the 2026-10-21 run) | 24.2 / 28.0 | 1882 / 1882 |
 
 Greedy outputs with and without the head (three 128-token chats): two identical, one diverges at a
 near-tie (" Earth" -0.684 against " the" -0.705 without MTP), where the verify batch's numerics
 pick the other token; a drafted token is still only kept when the model's verify pass agrees.
 
-On HRX, Qwen3.8-27B UD-Q4_K_XL with its MTP head (default draft length 3, greedy 256-token chats,
+On HRX, Qwen3.8-27B UD-Q4_K_XL with its MTP head and `ONEBIT_DEFAULT_DRAFT=1` (or explicit `--mtp`; default draft length 3, greedy 256-token chats,
 medians of 3 fresh servers) decodes at **36.0 / 26.8 / 29.9 tok/s** on code / prose / short, up
 from 25.9 / 20.5 / 21.9, since our HIP kernels check 2 to 8 drafted tokens in one pass: the 4-token
 verify step went from 121.5 to 88.0 ms ([#487](https://github.com/1bit-MONSTER/engine/pull/487)).
-Without MTP it decodes at 12.15 tok/s (tg128, [hrx.md](hrx.md#not-yet)).
+Without MTP it decodes at 12.15 tok/s (tg128, [hrx.md](hrx.md#not-yet)); in v2026.52 that is the unset
+default, and the drafted figure requires `ONEBIT_DEFAULT_DRAFT=1` (or explicit `--mtp`).
 
 **On a 27B we ship as NVFP4** (`qwen38-27b-nvfp4-plain.gguf`, 15,715,867,168 B, arch `qwen35`,
 `block_count` 65 / `nextn_predict_layers` 1, so `blk.64` is the head — 8 NVFP4 linears and 7 F32
@@ -1171,8 +1178,9 @@ Use the default for chat and `--mtp-max 6 --mtp-p-min 0.5` for code (3.4x): code
 predictable enough to keep long drafts, prose is not. Draft length 8 collapses on every
 prompt. Adding n-gram drafting to MTP gains nothing.
 
-**Cap the draft on HRX**: `config/recipes.json` pins `--mtp-max 3` for `qwen35` on `hrx`, which is
-also llama-server's default — 32.6 / 26.9 / 28.0 tok/s on the 27B on 2026-10-24. Do not raise it
+**Cap the draft on HRX** (with own-MTP drafting enabled: `ONEBIT_DEFAULT_DRAFT=1` or explicit `--mtp`):
+`config/recipes.json` pins `--mtp-max 3` for `qwen35` on `hrx`, which is also llama-server's default —
+32.6 / 26.9 / 28.0 tok/s on the 27B on 2026-10-24 (12.1 / 12.1 / 12.5 without drafting). Do not raise it
 past 7: from 8 drafts on, acceptance falls to 0.17-0.60 and the longer verify batch costs more than
 the drafts return (`--mtp-max 7 --mtp-p-min 0`: 37.9 / 22.4 / 22.4; `--mtp-max 15`: 33.6 / 14.9 /
 13.5, even with 16-token verify kernels). Code is the one case where a longer draft still pays, and
@@ -1190,18 +1198,19 @@ against 237/19.0 and 176/16.1).
 
 Because the geometry is Qwen3.8's, **Qwen3.8-27B's own MTP head attaches** to it: `--mtp
 MTP/mtp-Qwen3.8-27B-Q4_0.gguf` drafts and the ternary model verifies. That head is the recommendation —
-PQ2_0 with MTP decodes at **43 / 37 / 27 tok/s** on code / prose / short (39/40 on GSM8K, against 20-21
+PQ2_0 with explicit `--mtp` decodes at **43 / 37 / 27 tok/s** on code / prose / short (39/40 on GSM8K, against 20-21
 tok/s without drafting), and a DFlash2 drafter works on it too since llama.cpp fork #143 but trails the
 MTP head (0.37 against 0.67 acceptance), so it is not the pick here.
 
 The ternary files accept 0.76 of **two**-token drafts against 0.67 at three, so the draft length is 2 for
 prose, short answers and translation and 4 when the traffic is code (40.4 / 38.3 / 30.4 / 34.7 tok/s at
-two drafts over code / prose / short / translation, 43.7 / 36.0 / 24.6 / 30.1 at four).
+two drafts over code / prose / short / translation, 43.7 / 36.0 / 24.6 / 30.1 at four; measured with
+`--mtp MTP/mtp-Qwen3.8-27B-Q4_0.gguf`).
 `config/recipes.json` pins the 2-draft default for these files only: the recipe matches on the
 quantisation their weights are in (`general.file_type`, PrismML's ternary types 142 and 143), so it cannot
 catch a plain Qwen3.8-27B, which has the same architecture. It is not the `prism.hadamard.*` metadata key:
 `tools/hadamard_fold.py` stamps that on any rotated file, so matching it also caught our rotated NVFP4
-27B arm and held it at 2 drafts (n2 9.25 against n3 10.67 tok/s). Raising the draft length is `--mtp-max 4`.
+27B arm and held it at 2 drafts (n2 9.25 against n3 10.67 tok/s with own-MTP drafting on). Raising the draft length is `--mtp-max 4`.
 
 Both the PQ2_0 dense prefill kernels and the ternary verify kernels come with the next private-add-on
 pin; on the current one, PQ2_0 prefill runs at 188 tok/s instead of 553.
@@ -1291,8 +1300,10 @@ graph split:
 | `--dflash` (DFlash2 Q4_K, whole blocks) | **58.8** | — | — |
 
 DFlash2 is the pick for code (+73% over MTP, 4.7x without drafting) and about level on prose, but a
-short answer stops before a block is worth filling, so it loses a third there. **The default stays
-MTP for chat; `--dflash` is for code-heavy serving.** Acceptance on the three prompts is 0.88 / 0.42
+short answer stops before a block is worth filling, so it loses a third there. **With drafting enabled
+(`ONEBIT_DEFAULT_DRAFT=1` or explicit `--mtp`), MTP stays the choice for chat; `--dflash` is for
+code-heavy serving.** Under the v2026.52 default (trunk only unless the switch is set) the table's `none`
+row is what an unset serve gives. Acceptance on the three prompts is 0.88 / 0.42
 / 0.23, and a drafted token is kept only when the model's verify pass agrees, so the output is the
 model's own. The Q8_0 drafter is what the numbers above use; a Q8_0 file is also what the drafter's
 own README recommends over BF16.

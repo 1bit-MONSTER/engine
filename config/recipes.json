@@ -25,8 +25,8 @@
     "--spec-draft-n-max",
     "2"
    ],
-   "why": "Ternary-Bonsai-2-27B (PrismML, Hadamard-folded qwen35) accepts 0.76 of 2-token MTP drafts vs 0.67 at 3: n2 wins prose / short / translation, n3-n4 win code by 4-8%. The ternary weights are what the draft acceptance follows from, and general.file_type is the only field that says so: it is 143 (PTQ1_0) or 142 (PQ2_0) on PrismML's files. prism.hadamard.version is NOT that statement - tools/hadamard_fold.py stamps the same key on any rotated file, so matching it also caught the rotated NVFP4 arms and capped them at 2 drafts (9.25 vs 10.67 tok/s on the 27B rotated arm, 461-token prompt, 128 greedy tokens).",
-   "measured": "Ternary-Bonsai-2-27B-PQ2_0 + mtp-Qwen3.8-27B-Q4_0, HRX, performance mode, 2 servers, medians, code / prose / short / translation tok/s: n2 40.36 / 38.25 / 30.40 / 34.66, n3 41.65 / 36.81 / 27.18 / 33.18, n4 43.67 / 36.00 / 24.56 / 30.13 (2026-10-25).",
+   "why": "Ternary-Bonsai-2-27B (PrismML, Hadamard-folded qwen35) accepts 0.76 of 2-token MTP drafts vs 0.67 at 3: n2 wins prose / short / translation, n3-n4 win code by 4-8%. The ternary weights are what the draft acceptance follows from, and general.file_type is the only field that says so: it is 143 (PTQ1_0) or 142 (PQ2_0) on PrismML's files. prism.hadamard.version is NOT that statement - tools/hadamard_fold.py stamps the same key on any rotated file, so matching it also caught the rotated NVFP4 arms and capped them at 2 drafts (9.25 vs 10.67 tok/s with own-MTP drafting on, 27B rotated arm, 461-token prompt, 128 greedy tokens).",
+   "measured": "Ternary-Bonsai-2-27B-PQ2_0 with --mtp mtp-Qwen3.8-27B-Q4_0 (explicit head), HRX, performance mode, 2 servers, medians, code / prose / short / translation tok/s: n2 40.36 / 38.25 / 30.40 / 34.66, n3 41.65 / 36.81 / 27.18 / 33.18, n4 43.67 / 36.00 / 24.56 / 30.13 (2026-10-25).",
    "source": "TBONSAI-SWEET 2026-10-25"
   },
   {
@@ -67,8 +67,8 @@
     "--spec-draft-n-max",
     "3"
    ],
-   "why": "The model's own MTP head accepts about two thirds of its three drafts, and acceptance collapses past seven, so a longer verify batch costs more than the extra drafts return. The flag is llama-server's own (--spec-draft-n-max is what serve's --mtp-max 3 passes); capping there is what the measurement below is for. Do not raise it past 7.",
-   "measured": "Qwen3.8-27B UD-Q4_K_XL with its in-file MTP head, greedy 256-token chats, medians of 3, performance mode, 2026-10-24: --mtp-max 3 gives 32.6 / 26.9 / 28.0 tok/s on code / prose / short (12.1 / 12.1 / 12.5 without drafting). --mtp-max 7 --mtp-p-min 0 gives 37.9 / 22.4 / 22.4 and --mtp-max 15 33.6 / 14.9 / 13.5, with 0.17-0.60 acceptance past 8 drafts.",
+   "why": "With own-MTP drafting on (ONEBIT_DEFAULT_DRAFT=1 or explicit --mtp), the model's own MTP head accepts about two thirds of its three drafts, and acceptance collapses past seven, so a longer verify batch costs more than the extra drafts return. The flag is llama-server's own (--spec-draft-n-max is what serve's --mtp-max 3 passes); capping there is what the measurement below is for. Do not raise it past 7.",
+   "measured": "Qwen3.8-27B UD-Q4_K_XL with its in-file MTP head and own-MTP drafting on (ONEBIT_DEFAULT_DRAFT=1 or explicit --mtp), greedy 256-token chats, medians of 3, performance mode, 2026-10-24: --mtp-max 3 gives 32.6 / 26.9 / 28.0 tok/s on code / prose / short (12.1 / 12.1 / 12.5 without drafting). --mtp-max 7 --mtp-p-min 0 gives 37.9 / 22.4 / 22.4 and --mtp-max 15 33.6 / 14.9 / 13.5, with 0.17-0.60 acceptance past 8 drafts.",
    "source": "TDFLASH-HRX / TDFLASH-STRICT"
   },
   {

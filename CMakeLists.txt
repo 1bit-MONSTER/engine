@@ -1268,6 +1268,16 @@ if(ONEBIT_LLAMA_INPROC)
         if(TEST embed_dflash)
             set_tests_properties(embed_dflash PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
         endif()
+        if(_onebit_embed_hrx_external)
+            add_test(NAME embed_moe_stream COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/embed_moe_stream_test.py
+                     $<TARGET_FILE:onebit> ${CMAKE_BINARY_DIR}/hrx/llama/bin/llama-server)
+        elseif(TARGET llama-server)
+            add_test(NAME embed_moe_stream COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/embed_moe_stream_test.py
+                     $<TARGET_FILE:onebit> $<TARGET_FILE:llama-server>)
+        endif()
+        if(TEST embed_moe_stream)
+            set_tests_properties(embed_moe_stream PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 900)
+        endif()
     endif()
 endif()
 # engine#1864: the ordering rule itself, checked on the file (no configure, no build): every ${Python3_EXECUTABLE} use has
@@ -2516,6 +2526,15 @@ if(ONEBIT_HRX)
     endif()
     target_compile_definitions(onebit PRIVATE ONEBIT_HRX_SERVER="${_onebit_hrx_server}"
                                ONEBIT_HRX_ALLOW_NO_SVM=${ONEBIT_HRX_ALLOW_NO_SVM})
+    # engine#3848 MoE streaming row: the fork carries the HRX routed-expert streamer
+    # (llama-moe-stream.cpp, fork #764 plus the DL build fix #767) and compiles it in the HRX source
+    # build's DL shape. Offer --moe-slots in process/child only on that shape; binary-drop and non-HRX
+    # builds keep the "not available in this build" refusal.
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT ONEBIT_BINARY_DROP_HRX_BIN
+       AND EXISTS "${CMAKE_SOURCE_DIR}/third_party/llama.cpp/src/llama-moe-stream.cpp")
+        target_compile_definitions(onebit PRIVATE ONEBIT_MOE_STREAMING_HRX=1)
+        message(STATUS "ONEBIT_HRX source build: MoE expert streaming enabled (ONEBIT_MOE_STREAMING_HRX)")
+    endif()
     if(ONEBIT_SERVE_TEST_GGUF)
         foreach(_dev hrx cpu)
             add_test(NAME serve_e2e_${_dev}

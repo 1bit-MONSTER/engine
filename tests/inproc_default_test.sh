@@ -53,6 +53,10 @@ check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
 # process loads the MODEL, and the in-process loader is stricter than the child about a file's metadata
 # (`key not found in model: llama.context_length`). So the row takes a real GGUF, and skips (77) without one -- a row that
 # quietly tested nothing because its fixture could not load would be the failure mode this lane keeps removing.
+hrx_build=0
+if [ -f "$(dirname "$bin")/CMakeCache.txt" ] && grep -q '^ONEBIT_HRX:BOOL=ON' "$(dirname "$bin")/CMakeCache.txt" 2>/dev/null &&    ! grep -q '^ONEBIT_BINARY_DROP_HRX_BIN:[^=]*=.' "$(dirname "$bin")/CMakeCache.txt" 2>/dev/null; then
+    hrx_build=1
+fi
 model=${ONEBIT_INPROC_TEST_GGUF:-}
 if [ -z "$model" ] && [ -f /data/ci/hw-gate/models/Qwen3-0.6B-Q4_K_M.gguf ]; then
     model=/data/ci/hw-gate/models/Qwen3-0.6B-Q4_K_M.gguf
@@ -79,6 +83,7 @@ else
     check "the default route starts" "true"
     check "the default route says it serves in this process (embedded server)" 'grep -q "embedded in this process" "$scratch/inproc.log"'
     check "the default route spawns no llama-server child" '! grep -q "llama-server$" "$scratch/inproc.log"'
+    check "the default route is opt-in: no routed-expert streaming without --moe-slots" '! grep -q "streaming routed experts from" "$scratch/inproc.log"'
     # engine#3848 follow-up: the child's default is common_cpu_get_num_math() (physical cores), not llama.cpp's
     # library default GGML_DEFAULT_N_THREADS=4; the in-process route must resolve the same number at defaults.
     inproc_threads=$(sed -n 's/.*llama threadpool init, n_threads = \([0-9]*\).*/\1/p' "$scratch/inproc.log" | head -1)
@@ -159,6 +164,16 @@ def s(x): b = x.encode(); return struct.pack("<Q", len(b)) + b
 kv = s("general.architecture") + struct.pack("<I", 8) + s("llama")
 open(f"{sys.argv[1]}/header-only.gguf", "wb").write(b"GGUF" + struct.pack("<IQQ", 3, 0, 1) + kv)
 GGUF
+# engine#3848 MoE streaming row: on an HRX source build with a device, --moe-slots must stay in the
+# embedded server (the header-only fixture fails the embedded loader; no child fallback may be logged).
+if [ $hrx_build = 1 ] && [ -e /dev/kfd ]; then
+    "$bin" serve -m "$scratch/header-only.gguf" --device hrx --moe-slots 64 --port 0 >"$scratch/moe-route.log" 2>&1 &
+    pmoe=$!; PIDS="$PIDS $pmoe"
+    for _ in $(seq 1 120); do grep -q "embedded in this process" "$scratch/moe-route.log" && break; kill -0 $pmoe 2>/dev/null || break; sleep 0.25; done
+    check "--moe-slots on an HRX build stays in the embedded server (no child fallback)" \
+        'grep -q "embedded in this process" "$scratch/moe-route.log" && ! grep -q "on the llama-server child" "$scratch/moe-route.log"'
+    kill -9 $pmoe 2>/dev/null; wait $pmoe 2>/dev/null; pmoe=
+fi
 "$bin" serve -m "$scratch/header-only.gguf" --device cpu --port 0 >"$scratch/fallback.log" 2>&1 &
 pf=$!; PIDS="$PIDS $pf"
 sleep 3

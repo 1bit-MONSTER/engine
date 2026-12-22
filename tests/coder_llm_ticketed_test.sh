@@ -109,6 +109,31 @@ wait_for() {   # $1 seconds, $2.. a test command
     return 1
 }
 server_alive() { [ -s "$scratch/server.pid" ] && kill -0 "$(cat "$scratch/server.pid")" 2> /dev/null; }
+# bounded 1 s poll instead of a fixed observation sleep: no window may open while only stale demand exists. The
+# stale-demand observation runs until it has covered IDLE_S + 2 s (an idle sweep had its chance), with a deadline.
+no_window_while_stale() {   # $1 idle_s
+    local t0 now deadline need
+    t0=$(date +%s); need=$(( $1 + 2 )); deadline=$(( t0 + $1 * 3 + 5 ))
+    while :; do
+        [ -e "$scratch/TOKEN" ] && return 1
+        server_alive && return 1
+        now=$(date +%s)
+        [ $(( now - t0 )) -ge "$need" ] && return 0
+        [ "$now" -ge "$deadline" ] && return 2
+        sleep 1
+    done
+}
+no_window_for() {   # $1 seconds: poll every 1 s; a window appearing is a failure
+    local t0 now
+    t0=$(date +%s)
+    while :; do
+        [ -e "$scratch/TOKEN" ] && return 1
+        server_alive && return 1
+        now=$(date +%s)
+        [ $(( now - t0 )) -ge "$1" ] && return 0
+        sleep 1
+    done
+}
 token_is() { [ "$(cat "$scratch/TOKEN" 2> /dev/null)" = "$1" ] || grep -qs "^$1" "$scratch/TOKEN"; }
 
 # ---- A + B: no demand, then demand; idle closes the window ----------------------------------------------------------
@@ -116,8 +141,7 @@ echo idle > "$scratch/state"; rm -f "$scratch/server.pid" "$scratch/demand"
 touch -d '-10 min' "$scratch/demand"   # stale demand
 env "${envs[@]}" CODER_LLM_IDLE_S=4 CODER_LLM_MAX_HOLD_MIN=5 timeout 120 "$tick" -- "$scratch/fake" > "$scratch/ab.log" 2>&1 &
 ab=$!; pids+=($ab)
-sleep 6
-if [ -e "$scratch/TOKEN" ] || server_alive; then echo "FAIL A: a window opened with only stale demand"; fail=1; fi
+if ! no_window_while_stale 4; then echo "FAIL A: a window opened with only stale demand (or the stale window deadline did not arrive)"; fail=1; fi
 touch "$scratch/demand"
 if ! wait_for 15 server_alive; then echo "FAIL B: demand did not open a window"; fail=1; fi
 grep -qs coder-llm "$scratch/TOKEN" || { echo "FAIL B: the window does not hold the token as coder-llm ($(cat "$scratch/TOKEN" 2> /dev/null))"; fail=1; }
@@ -140,10 +164,11 @@ server_alive && { echo "FAIL C: the server outlived the max hold"; fail=1; }
 
 # ---- D: a kernel fault during the window ---------------------------------------------------------------------------
 echo busy > "$scratch/state"; rm -f "$scratch/server.pid"; touch "$scratch/demand"; : > "$scratch/klog"
-( sleep 5; echo "kernel: amdgpu 0000:c5:00.0: [gfxhub] page fault (src_id:0 ring:24 vmid:9 pasid:26332)" >> "$scratch/klog" ) &
-pids+=($!)
-env "${envs[@]}" GPU_HOLD_FAULT_ABORT=1 CODER_LLM_IDLE_S=60 CODER_LLM_MAX_HOLD_MIN=5 timeout 120 "$tick" -- "$scratch/fake" > "$scratch/d.log" 2>&1
-rc=$?
+env "${envs[@]}" GPU_HOLD_FAULT_ABORT=1 CODER_LLM_IDLE_S=60 CODER_LLM_MAX_HOLD_MIN=5 timeout 120 "$tick" -- "$scratch/fake" > "$scratch/d.log" 2>&1 &
+dpid=$!; pids+=($dpid)
+wait_for 15 server_alive || { echo "FAIL D: the window did not open before injecting the fault"; fail=1; }
+echo "kernel: amdgpu 0000:c5:00.0: [gfxhub] page fault (src_id:0 ring:24 vmid:9 pasid:26332)" >> "$scratch/klog"
+wait "$dpid"; rc=$?
 [ "$rc" = 78 ] || { echo "FAIL D: rc $rc after a gfxhub fault, want 78"; fail=1; }
 grep -q "backing off" "$scratch/d.log" || { echo "FAIL D: no back-off after rc 78"; fail=1; }
 grep -Eq "rc 78: fault during the window after [0-9]+s" "$scratch/d.log" || { echo "FAIL D: rc 78 not reported as a fault during the window"; fail=1; }
@@ -266,8 +291,7 @@ echo idle > "$scratch/state"; rm -f "$scratch/server.pid" "$scratch/demand"; : >
 touch -d '-10 min' "$scratch/demand"
 env "${envs[@]}" CODER_LLM_IDLE_S=6 CODER_LLM_MAX_HOLD_MIN=1 timeout 90 "$tick" -- "$scratch/fake" > "$scratch/m.log" 2>&1 &
 mm=$!; pids+=($mm)
-sleep 3
-if [ -e "$scratch/TOKEN" ] || server_alive; then echo "FAIL M: a window opened before anyone asked"; fail=1; fi
+no_window_for 3 || { echo "FAIL M: a window opened before anyone asked"; fail=1; }
 t0=$(date +%s)
 env TICKETED_WAIT_DEMAND="$scratch/demand" TICKETED_WAIT_POLL_S=1 GPU_TOKEN_FILE="$scratch/TOKEN" \
     "$waiter" test-unit "http://127.0.0.1:$port" 40 2> "$scratch/m.wait"; rc=$?
@@ -305,15 +329,21 @@ echo idle > "$scratch/state"; rm -f "$scratch/p.demand"; touch "$scratch/loading
 wait_for 10 curl -sf -o /dev/null "http://127.0.0.1:$port/v1/models" || { echo "FAIL P: the fake did not come up"; fail=1; }
 env TICKETED_WAIT_DEMAND="$scratch/p.demand" TICKETED_WAIT_POLL_S=1 "$waiter" test-unit "http://127.0.0.1:$port" 3 2> "$scratch/p.wait"; rc=$?
 [ "$rc" = 75 ] || { echo "FAIL P: ticketed-wait rc $rc while the model was still loading (only /v1/models answered), want 75"; fail=1; }
-( sleep 2; rm -f "$scratch/loading" ) &
-env TICKETED_WAIT_DEMAND="$scratch/p.demand" TICKETED_WAIT_POLL_S=1 "$waiter" test-unit "http://127.0.0.1:$port" 20 2> "$scratch/p2.wait"; rc=$?
+# event: start the second waiter while the model is still loading, wait until it has touched its demand (proving
+# it saw the 503 and entered the wait), then finish loading; a fixed timer here raced the host's scheduling.
+env TICKETED_WAIT_DEMAND="$scratch/p.demand" TICKETED_WAIT_POLL_S=1 "$waiter" test-unit "http://127.0.0.1:$port" 20 2> "$scratch/p2.wait" &
+w2=$!; pids+=($w2)
+for _ in $(seq 1 50); do [ -e "$scratch/p.demand" ] && break; sleep 0.1; done
+[ -e "$scratch/p.demand" ] || { echo "FAIL P: the second waiter never asked while the model was loading"; fail=1; }
+rm -f "$scratch/loading"
+wait "$w2"; rc=$?
 [ "$rc" = 0 ] && grep -q 'answers after' "$scratch/p2.wait" || { echo "FAIL P: rc $rc once loaded, want 0 after a wait ($(tail -1 "$scratch/p2.wait"))"; fail=1; }
 kill "$pf" 2> /dev/null; wait "$pf" 2> /dev/null; rm -f "$scratch/loading"
 
 # ---- Q: the limit holds against a server that accepts and hangs -------------------------------------------------------
 hang=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
 python3 -c "import socket,time; s=socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind(('127.0.0.1',$hang)); s.listen(8); time.sleep(120)" & hq=$!; pids+=($hq)
-sleep 1
+wait_for 10 grep -q ":$(printf '%04X' "$hang") " /proc/net/tcp || { echo "FAIL Q: the hanging listener did not bind"; fail=1; }
 bound() {   # $1 arm, $2 url, $3 limit, $4 poll: rc 75 within limit + 1 s
     local t0 rc el
     t0=$(date +%s)

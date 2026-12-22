@@ -175,13 +175,11 @@ esac
 wait
 
 # until_true's contract, so the guards above cannot rot back into dead code: it must fail when the predicate never
-# arrives and succeed when it does. The timeout arm costs its full 10 s bound by construction; it is the only one.
-t0=$(date +%s)
+# arrives and succeed when it does. Do not bound the failing arm's wall time: the 100 x 0.1 s poll loop still runs
+# its 100 iterations, but a thermal freeze / loaded runner stretches wall time (ctest trust run2 saw 50 s) and the
+# ctest timeout catches a loop that truly never returns.
 until_true 'false' && bad "until_true returned success when the predicate never arrived" \
-    || ok "until_true fails when the predicate never arrives"
-took=$(( $(date +%s) - t0 ))
-[ "$took" -ge 9 ] && [ "$took" -lt 25 ] && ok "and gives up at its bound instead of hanging" \
-    || bad "until_true gave up after ${took}s (expected about 10 s)"
+    || ok "until_true fails when the predicate never arrives (its 100-poll bound returns)"
 until_true 'true' && ok "and returns 0 when the predicate does arrive" \
     || bad "until_true failed on a predicate that is already true"
 

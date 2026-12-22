@@ -21,6 +21,16 @@
 # memory -> no server.
 set -u
 WIN=${1:?usage: coder_llm_window_test.sh <scripts/appliance/coder-llm-window>}
+# wrong host -> SKIP with the reason, not a red: this host's /etc/1bit/coder-llm.conf pins the reviewer backend
+# (CODER_LLM_DEVICE), and busybox's sleep does not accept `exec -a` so the fake serve cannot carry its name.
+if [ -r /etc/1bit/coder-llm.conf ]; then
+    echo "coder_llm_window: SKIP: /etc/1bit/coder-llm.conf pins this host's reviewer backend; the test expects the built-in --device hrx default"
+    exit 77
+fi
+if ! ( exec -a fake-llama-server-selftest /bin/sleep 0.01 ) 2> /dev/null; then
+    echo "coder_llm_window: SKIP: /bin/sleep rejects exec -a (busybox sleep); the fake serve name depends on it"
+    exit 77
+fi
 T=$(mktemp -d); trap 'kill $(cat "$T"/*.pid 2>/dev/null) 2>/dev/null; rm -rf "$T"' EXIT
 fail=0; ok() { echo "ok   $*"; }; bad() { echo "FAIL $*"; fail=1; }
 PORT=$(( 40000 + RANDOM % 20000 ))   # the window kills anything with "--port $PORT": never the real 8090

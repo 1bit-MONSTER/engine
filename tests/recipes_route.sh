@@ -45,7 +45,7 @@ check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
 
 python3 - "$scratch" <<'PY'
 import struct, sys
-def gguf(path, arch="llama", ints=None, strs=None):
+def gguf(path, arch="llama", ints=None, strs=None, tensors=()):
     kv = []
     def s(x): b = x.encode(); return struct.pack("<Q", len(b)) + b
     kv.append(s("general.architecture") + struct.pack("<I", 8) + s(arch))
@@ -53,7 +53,10 @@ def gguf(path, arch="llama", ints=None, strs=None):
         kv.append(s(k) + struct.pack("<I", 4) + struct.pack("<I", v))
     for k, v in (strs or {}).items():
         kv.append(s(k) + struct.pack("<I", 8) + s(v))
-    open(path, "wb").write(b"GGUF" + struct.pack("<IQQ", 3, 0, len(kv)) + b"".join(kv))
+    # tensor-info entries (name, 1 dim of 1, F32, offset 0): the header walk only needs the names; a
+    # qwen35 file that declares nextn_predict_layers must also name its nextn.* block to count as a head
+    ti = b"".join(s(t) + struct.pack("<I", 1) + struct.pack("<Q", 1) + struct.pack("<I", 0) + struct.pack("<Q", 0) for t in tensors)
+    open(path, "wb").write(b"GGUF" + struct.pack("<IQQ", 3, len(tensors), len(kv)) + b"".join(kv) + ti)
 d = sys.argv[1]
 gguf(d + "/moe.gguf", "qwen3moe", {"qwen3moe.expert_count": 128})
 gguf(d + "/plain.gguf")
@@ -62,10 +65,11 @@ gguf(d + "/prism.gguf", "qwen35", {"general.file_type": 143}, strs={"prism.hadam
 gguf(d + "/plainq35.gguf", "qwen35")                                      # same architecture, no PrismML key
 # Two qwen35 arms with the same folded metadata key and the same in-file MTP head, told apart only by
 # general.file_type: PrismML's ternary Bonsai (143) and our rotated NVFP4 arm (39, MXFP4).
+_MTP = ("nextn.eh_proj", "nextn.enorm", "nextn.hnorm")
 gguf(d + "/bonsai.gguf", "qwen35", {"general.file_type": 143, "qwen35.nextn_predict_layers": 1},
-     strs={"prism.hadamard.version": "1"})
+     strs={"prism.hadamard.version": "1"}, tensors=_MTP)
 gguf(d + "/rot.gguf", "qwen35", {"general.file_type": 39, "qwen35.nextn_predict_layers": 1},
-     strs={"prism.hadamard.version": "1", "prism.hadamard.sign_mode": "identity"})
+     strs={"prism.hadamard.version": "1", "prism.hadamard.sign_mode": "identity"}, tensors=_MTP)
 gguf(d + "/q4exp.gguf", "qwen4exp", {"qwen4exp.expert_count": 128})        # Qwen3.8-Flash-Next's architecture
 open(d + "/gk.json", "w").write("""{"recipes": [{"id": "gk", "match": {"architecture": ["qwen35"],
   "gguf_keys": ["prism.hadamard.version"]}, "args": ["--spec-draft-n-max", "2"], "measured": "test"}]}""")

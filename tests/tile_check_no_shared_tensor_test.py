@@ -34,7 +34,16 @@ import sys
 import tempfile
 import warnings
 
-import numpy as np
+try:
+    import numpy as np
+except ImportError:
+    print("tile_check_no_shared_tensor: SKIP: numpy is not installed (CI installs numpy==2.5.4)")
+    raise SystemExit(77)
+try:
+    import gguf  # noqa: F401
+except ImportError:
+    print("tile_check_no_shared_tensor: SKIP: no gguf module (CI installs gguf==0.19.0)")
+    raise SystemExit(77)
 
 warnings.simplefilter("ignore", RuntimeWarning)   # the noise tile decodes to NaN on purpose
 

@@ -1317,6 +1317,8 @@ add_python_test(doc_milestone_self ${CMAKE_SOURCE_DIR}/tools/ci/doc_milestone_ch
 # <h1> and broke the public site's build from 12-15 until #4596; nothing on the engine side rendered the docs.
 add_python_test(doc_h1 ${CMAKE_SOURCE_DIR}/tools/ci/doc_h1_check.py --check --root ${CMAKE_SOURCE_DIR})
 add_python_test(doc_h1_self ${CMAKE_SOURCE_DIR}/tools/ci/doc_h1_check.py --self-test)
+# exit 77 with a named reason when python-markdown is not installed (wrong host, not a docs failure)
+set_tests_properties(doc_h1 doc_h1_self PROPERTIES SKIP_RETURN_CODE 77)
 # BACKLOG 12-13: --report is print-only, so the file a gate checks is the file the reader looked at.
 add_python_test(census_report_self ${CMAKE_SOURCE_DIR}/tools/census.py --self-test)
 # A config pin is not a gitlink, so the submodule walk cannot see it and a stale branch can revert one invisibly
@@ -1660,6 +1662,7 @@ add_python_test(parity_row_self ${CMAKE_SOURCE_DIR}/tools/parity_row.py --selfte
 add_python_test(hf_download_self ${CMAKE_SOURCE_DIR}/tools/hf_download.py --selftest)
 
 add_python_test(hyperloom_benchmark_test ${CMAKE_SOURCE_DIR}/tests/hyperloom_benchmark_test.py)
+set_tests_properties(hyperloom_benchmark_test PROPERTIES SKIP_RETURN_CODE 77)   # 77 when /tmp is a symlink (named reason)
 # Hyperloom 1.2.0 workloads (tools/hyperloom/box_ticket.sh, inkling-loom/, custom/): Hyperloom runs on ryzen and every
 # round is ONE box-hold ticket on strixhalo over ssh. The end-to-end test stubs ssh/box-hold/sudo and loom-serve, so the lever
 # validation, the ticket wiring, the gauntlet and the fail-closed gate are all exercised without a device.
@@ -2256,6 +2259,7 @@ add_dependencies(npu_sampling_test mtp_draft_test)
 add_executable(npu_device_lock_test tests/npu_device_lock_test.cpp)
 target_include_directories(npu_device_lock_test PRIVATE app)
 add_test(NAME npu_device_lock COMMAND npu_device_lock_test)
+set_tests_properties(npu_device_lock PROPERTIES SKIP_RETURN_CODE 77)   # 77 when /tmp is a symlink (named reason)
 # The snapshot's two kinds of plane (npu/forward/include/q4nx_state_planes.h): the KV cut to the positions being
 # snapshotted, and the GDN conv window and recurrent state carried whole, since those are one fixed block per layer
 # that every position updates rather than appends to. Header only, no device, runs in CI. Regression it pins: the
@@ -3230,6 +3234,7 @@ add_test(NAME route_port_lock COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/
     # plus the same bytes under the mapped name, which must be compared and refused.  numpy + gguf-py, no model.
     add_test(NAME tile_check_no_shared_tensor
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/tile_check_no_shared_tensor_test.py)
+    set_tests_properties(tile_check_no_shared_tensor PROPERTIES SKIP_RETURN_CODE 77)   # 77 without numpy/gguf (named reason)
     # The offline half (engine#1110): a container whose q4_1 TILE ORDER is foreign has no metadata signature at
     # all -- same chunk kind, same bytes, same names -- so the fixture encodes one known weight in the engine's
     # order and in the foreign one and requires check_q4nx_dir.py --against to accept the first and refuse the
@@ -3646,8 +3651,9 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(onnx_inline_lifetime_test PRIVATE -fsanitize=address -fno-omit-frame-pointer)
     target_link_options(onnx_inline_lifetime_test PRIVATE -fsanitize=address)
 endif()
-add_test(NAME onnx_inline_lifetime COMMAND onnx_inline_lifetime_test ${CMAKE_CURRENT_BINARY_DIR})
-set_tests_properties(onnx_inline_lifetime PROPERTIES ENVIRONMENT "ASAN_OPTIONS=detect_leaks=0")
+add_test(NAME onnx_inline_lifetime COMMAND sh ${CMAKE_SOURCE_DIR}/tests/onnx_inline_lifetime_run.sh
+         $<TARGET_FILE:onnx_inline_lifetime_test> ${CMAKE_CURRENT_BINARY_DIR})
+set_tests_properties(onnx_inline_lifetime PROPERTIES ENVIRONMENT "ASAN_OPTIONS=detect_leaks=0" SKIP_RETURN_CODE 77)
 add_dependencies(onebit onnx_inline_lifetime_test)   # so CI's build list (which builds `onebit`) builds and runs it
 # engine#1726: NPU_INFER_DUMP_DIR's residual write must SAY when it cannot write -- a missing or unwritable directory, or a
 # full disk, used to leave a run that printed it was dumping with no files and no error. Pure stdio, no device, no NPU

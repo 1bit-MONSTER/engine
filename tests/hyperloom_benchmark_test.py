@@ -31,6 +31,15 @@ import pathlib
 import platform
 import sys
 
+import os
+import tempfile
+
+_TMP = tempfile.gettempdir()
+if os.path.realpath(_TMP) != os.path.abspath(_TMP):
+    print(f"hyperloom_benchmark_test: SKIP: temp dir {_TMP} is a symlink to {os.path.realpath(_TMP)}; "
+          "the benchmark identity records realpaths and the assertion compares the path string")
+    sys.exit(77)
+
 BENCH = pathlib.Path(__file__).resolve().parents[1] / "tools/hyperloom/custom/benchmark.py"
 
 

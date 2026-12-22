@@ -39,6 +39,11 @@
 set -u
 here=$(cd "$(dirname "$0")/.." && pwd)
 hook=$here/os/v3/puppy/hook-rc-shutdown.sh
+_tmpd=${TMPDIR:-/tmp}
+if [ "$(readlink -f "$_tmpd" 2>/dev/null)" != "$_tmpd" ]; then
+    echo "rc_shutdown_stray: SKIP: $_tmpd is a symlink to $(readlink -f "$_tmpd"); the fake busybox fuser compares /proc/pid/cwd realpaths"
+    exit 77
+fi
 # the real busybox, for the ash arm: the stubs are reached by function, not by PATH
 bbash=$(command -v busybox 2>/dev/null) || bbash=""
 t=$(mktemp -d) || exit 1

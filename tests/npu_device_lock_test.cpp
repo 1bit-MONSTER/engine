@@ -167,6 +167,14 @@ static pid_t spawn_fd_holder(const std::string& path, int* release_fd) {
 }
 
 int main() {
+    {
+        char tmp_real[4096];
+        if (::realpath("/tmp", tmp_real) == nullptr || std::strcmp(tmp_real, "/tmp") != 0) {
+            std::printf("npu_device_lock_test: SKIP: /tmp is a symlink to %s; the device-node fd scan compares "
+                        "realpaths\n", tmp_real);
+            return 77;
+        }
+    }
     std::string dir = std::string(std::getenv("TMPDIR") ? std::getenv("TMPDIR") : "/tmp") + "/npu-lock-XXXXXX";
     if (!::mkdtemp(dir.data())) {
         std::printf("FAIL mkdtemp %s\n", dir.c_str());

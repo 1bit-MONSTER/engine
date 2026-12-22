@@ -125,5 +125,99 @@ check $ok "the shipped loom-cards.pin names each card at a 40-hex revision, with
 mkdir -p "$t/Pdef"; ONEBIT_LOOM_CARDS_PIN=$t/cards.pin sh "$stage" "$t/Pdef" --wheel "$t/w.whl" --cards-from "$t/cardsrc" 2> "$t/errdef"; rc=$?
 [ $rc = 2 ] && ! grep -q "no Loom pin file" "$t/errdef" && ! grep -q "has no wheel" "$t/errdef" && grep -qi "sha256" "$t/errdef"
 check $? "with no ONEBIT_LOOM_PIN it reads the repository's config/loom.config ($(head -1 "$t/errdef" | cut -c1-90))"
+
+# ── card-revision preflight: a fake pin and a fake curl, no network ────────────────────────────────────────────────
+# Clean online fetch must fail early on an unpublished card pin (before wheel download or payload mutation), name every
+# failing revision and print the exact LOOM_CARDS_FROM=<dir> line to seed the previous release's copies.
+fb=$t/fakebin; mkdir -p "$fb"
+cat > "$fb/curl" <<'FC'
+#!/bin/sh
+url= out= write=
+while [ $# -gt 0 ]; do
+    case $1 in
+        -o) out=${2:-}; shift 2 ;;
+        -w) write=${2:-}; shift 2 ;;
+        --retry|--connect-timeout|--max-time) shift 2 ;;
+        -*) shift ;;
+        *) url=$1; shift ;;
+    esac
+done
+printf '%s\n' "$url" >> "${FAKE_CURL_LOG:?}"
+case $url in
+    *"/api/models/"*)
+        code=200
+        case $url in *"${FAKE_CURL_BAD:-__none__}"*) code=404 ;; esac
+        [ -n "$write" ] && printf '%s' "$code" ;;
+    *)
+        [ -n "$out" ] && printf '%s' "${FAKE_CURL_BODY:-}" > "$out"
+        [ -n "$write" ] && printf '%s' 200 ;;
+esac
+exit 0
+FC
+chmod +x "$fb/curl"
+
+# one good card pin for a normal staging run through the fake curl (body served for the card file)
+good='card-data'
+gsha=$(printf '%s' "$good" | sha256sum | cut -c1-64)
+{
+    echo "card ok-loom org/ok-loom aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    echo "$gsha 9 model.json"
+} > "$t/pin-ok"
+P3=$t/preflight-ok; mkdir -p "$P3"
+: > "$t/curl-ok.log"
+PATH="$fb:$PATH" FAKE_CURL_LOG="$t/curl-ok.log" FAKE_CURL_BODY="$good" \
+    ONEBIT_LOOM_PIN="$t/loom.config" ONEBIT_LOOM_CARDS_PIN="$t/pin-ok" \
+    sh "$stage" "$P3" --wheel "$t/w.whl" 2> "$t/err-ok"; rc=$?
+[ $rc = 0 ] && grep -q "preflight ok: 1 pinned Loom card revision(s) reachable (HTTP 200)" "$t/err-ok" &&
+    [ "$(cat "$P3/loom-cards/ok-loom/model.json" 2> /dev/null)" = "$good" ] &&
+    grep -q "api/models/org/ok-loom/revision/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" "$t/curl-ok.log" &&
+    grep -q "/resolve/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/model.json" "$t/curl-ok.log"
+check $? "all-200 fake pin passes the preflight and stages the card through the same curl path"
+
+P4=$t/preflight-bad; mkdir -p "$P4"; echo keep > "$P4/sentinel"
+{
+    echo "card ok-a org/ok-a bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    echo "card ok-b org/ok-b cccccccccccccccccccccccccccccccccccccccc"
+    echo "card bad-loom org/bad-loom dddddddddddddddddddddddddddddddddddddddd"
+} > "$t/pin-bad"
+: > "$t/curl-bad.log"
+PATH="$fb:$PATH" FAKE_CURL_LOG="$t/curl-bad.log" FAKE_CURL_BAD="org/bad-loom" \
+    ONEBIT_LOOM_PIN="$t/loom.config" ONEBIT_LOOM_CARDS_PIN="$t/pin-bad" ONEBIT_LOOM_CARDS_SEED="$t/seed-cards" \
+    sh "$stage" "$P4" --wheel "$t/w.whl" 2> "$t/err-bad"; rc=$?
+[ $rc = 2 ] && grep -q "1 of 3 pinned Loom card revision(s) do not answer HTTP 200" "$t/err-bad" &&
+    grep -q "bad-loom org/bad-loom@dddddddddddddddddddddddddddddddddddddddd HTTP 404" "$t/err-bad" &&
+    grep -qx "LOOM_CARDS_FROM=$t/seed-cards" "$t/err-bad" &&
+    [ "$(cat "$P4/sentinel")" = keep ] && [ ! -e "$P4/loom" ] && [ ! -e "$P4/loom-cards" ] &&
+    [ "$(grep -c '/api/models/' "$t/curl-bad.log")" = 3 ] &&
+    ! grep -q '/resolve/\|files.pythonhosted' "$t/curl-bad.log"
+check $? "a bad fake pin fails before any work: all 3 revisions checked, 404 named, 3 files untouched, exact LOOM_CARDS_FROM line"
+
+P5=$t/preflight-bad2; mkdir -p "$P5"
+: > "$t/curl-def.log"
+HOME="$t/fakehome" PATH="$fb:$PATH" FAKE_CURL_LOG="$t/curl-def.log" FAKE_CURL_BAD="org/bad-loom" \
+    ONEBIT_LOOM_CARDS_PIN="$t/pin-bad" sh "$stage" --check-cards 2> "$t/err-def"; rc=$?
+[ $rc = 2 ] && grep -qx "LOOM_CARDS_FROM=$t/fakehome/release-archive/v2026.51/loom-cards" "$t/err-def" &&
+    [ "$(grep -c '/api/models/' "$t/curl-def.log")" = 3 ] && [ ! -e "$P5/loom" ]
+check $? "--check-cards needs no payload and uses the default seed line (HOME/release-archive/v2026.51/loom-cards) when ONEBIT_LOOM_CARDS_SEED is unset"
+
+P6=$t/preflight-skip; mkdir -p "$P6"
+: > "$t/curl-skip.log"
+PATH="$fb:$PATH" FAKE_CURL_LOG="$t/curl-skip.log" FAKE_CURL_BAD="org/bad-loom" \
+    ONEBIT_LOOM_PIN="$t/loom.config" ONEBIT_LOOM_CARDS_PIN="$t/cards.pin" \
+    sh "$stage" "$P6" --wheel "$t/w.whl" --cards-from "$t/cardsrc" 2> "$t/err-skip"; rc=$?
+[ $rc = 0 ] && grep -q "preflight skipped (--cards-from" "$t/err-skip" && [ ! -s "$t/curl-skip.log" ] &&
+    [ -f "$P6/loom-cards/fake-loom/model.json" ]
+check $? "--cards-from skips the online preflight and makes no curl calls"
+
+# cut.sh calls the preflight before its sudo/work steps and names the exact LOOM_CARDS_FROM line
+cut=$here/os/v3/puppy/cut.sh
+cl=$(grep -n 'stage-loom.sh" --check-cards' "$cut" | head -1 | cut -d: -f1)
+sl=$(grep -n '^sudo -n true' "$cut" | head -1 | cut -d: -f1)
+[ -n "$cl" ] && [ -n "$sl" ] && [ "$cl" -lt "$sl" ] && grep -q 'LOOM_CARDS_FROM=<dir> line above' "$cut" &&
+    grep -q 'is not a directory' "$cut"
+check $? "cut.sh runs the Loom card preflight before sudo/work and refuses with the LOOM_CARDS_FROM line"
+sh "$stage" --help 2>&1 | grep -q -- '--check-cards'
+check $? "stage-loom --help documents --check-cards"
+
 echo "loom_payload_test: $([ $bad = 0 ] && echo ok || echo FAIL)"
 [ $bad = 0 ]

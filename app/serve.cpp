@@ -85,7 +85,6 @@
 
 #include "gguf_meta.h"
 #include "fa_default.h"   // the -fa serve adds when the user gave none (engine#3709)
-#include "arch_guard.h"   // layouts that load at the pin but must not be placed on HRX (engine#3847/#3866)
 #include "q4nx_cache.h"
 #include "repack.h"  // onnx::repack: what serve runs once per GenAI package (engine#3859)
 #include "hrx_archs.h"
@@ -120,6 +119,7 @@
 #include "serve_hybrid.h"
 #include "sysinfo.h"
 #include "template_pin.h"
+#include "reasoning_budget_field.h"
 
 #ifdef ONEBIT_MOE
 #include "gguf_index.h"
@@ -139,6 +139,8 @@
 #include "embed_serve.h"  // the embedding role served in-process from a 1-bit container (engine#1311)
 #include "hf2gguf.h"  // engine#3857 item 2: an HF safetensors checkpoint converts itself on `serve -m`
 #include "hf_pack.h"  // the cache layer of that conversion (app/hf_pack.cpp, mirrors genai_pack)
+#include "osmos_pack.h"  // engine#3855: a libosmos pack (osmos.json) resolves itself on `serve -m`
+#include "exl3_loader.h"  // engine#4166 S4: EXL3 checkpoint dir (--exl3, default off) parses/maps before hf_pack
 #ifdef ONEBIT_LAYA
 #include "encoder.h"
 #include "models.h"
@@ -275,6 +277,10 @@ struct Options {
     std::string ctk;
     std::string ctv;
     int parallel = 0;
+    // --reasoning-budget N: default thinking budget for chat requests that carry no reasoning_budget_tokens field
+    // (-1 = none: unrestricted; 0 = close the block at once; N > 0 = close after N thinking tokens). Passed to the
+    // llama-server backend (embedded or child) and to the NPU routes; a request field other than -1 overrides it.
+    int reasoning_budget = -1;
     std::string embed, rerank;   // RAG: an embedding model and a reranker, served beside the chat model
     std::string role;            // "embedding" or "reranking": the model itself is served in that role
     std::vector<std::string> npu_opts;   // --npu-opt KEY=VALUE, for a private NPU route
@@ -301,6 +307,10 @@ struct Options {
     std::string route_order;             // --route-order loom,hip,vulkan,cpu (docs/serve.md, P1 "Loom first")
     std::string loom_routes, loom_serve, loom_cards;
     bool no_loom = false;
+    // engine#4166 S4: --exl3 (or ONEBIT_EXL3=1) enables the default-off EXL3 loader slice: parse config.json +
+    // safetensors index/headers, validate the EXL3 inventory and map tensors via config/exl3-graphs.json. No
+    // kernels yet; without the flag the route is refused by name and nothing is converted.
+    bool exl3 = false;
     // engine#3840: --allow-untested[=ID,...] (or ONEBIT_LOOM_ALLOW_UNTESTED) serves an UNTESTED community Loom card
     // from registry/loom-community.json (built in; --loom-community FILE replaces it). Never the default route.
     onebit::loom::UntestedOptIn allow_untested;
@@ -329,6 +339,12 @@ struct Options {
     std::string pm_plan_workdir;         // --pm-plan-workdir DIR: where a plan's commands and deliverables land
     std::string pm_plan_allow;           // --pm-plan-allow a,b,c: the commands a plan may run (default: built in)
     std::string lemonade_url = "http://127.0.0.1:8000";  // --lemonade-url: the Lemonade that runs the experts
+    // engine#3849 serve-through fallback (owner 12-20): a GGUF serve cannot load natively is served by Lemonade's own
+    // backend for that recipe instead of refused, and says so. --native-only keeps the refusal; --through RECIPE asks
+    // for the fallback even where native works (A/B); --lemonade-cache names lemond's cache dir (its installed backends).
+    bool native_only = false;
+    std::string through;
+    std::string lemonade_cache;
     bool mem_check = true;               // --no-mem-check (or ONEBIT_MEM_CHECK=0): skip the admission check
     bool mem_check_only = false;         // --mem-check: print the estimate and exit (0 fits, 3 does not)
     // strict placement on HRX (app/hrx_strict.h): the default refuses a graph with a node off HRX;
@@ -345,6 +361,15 @@ struct Options {
     WatchdogConfig watchdog;             // --watchdog SECS, --watchdog-prompt-tps N (app/serve_watchdog.h)
     CwsrPlacement cwsr_placement = CwsrPlacement::Auto;  // --hrx-cwsr-placement (app/hrx_cwsr.h, engine#315)
 };
+
+// engine#3848 MoE streaming row: the fork streamer runs its expert pin/prefetch control ops on the CPU
+// (GGML_OP_CUSTOM per MoE layer plus a GET_ROWS), which strict placement refuses. --moe-slots is an explicit
+// opt-in flag, so when it is given without an explicit --strict-device (or ONEBIT_STRICT_DEVICE=1) run the
+// opt-in HRX route with strict placement off and say so once; an explicit strict request still wins/fails.
+static StrictDevice placement_strict(const Options& o) {
+    if (o.moe_slots != 0 && o.strict == StrictDevice::Default) return StrictDevice::Off;
+    return o.strict;
+}
 
 // HRX dlopens the HSA runtime, and a distro libhsa rejects gfx1151's
 // A user-set IREE_HAL_AMDGPU_LIBHSA_PATH, when it names an HSA runtime: an absolute path with no "..", to a regular
@@ -617,16 +642,9 @@ bool strata_file(const std::string& model) {
     return f.read(magic, 8) && std::memcmp(magic, "STRATA\0\1", 8) == 0;
 }
 
-// A libosmos pack (osmos.json, MIT): a folder its installer writes. `model` is a stock GGUF shard; everything
-// else in the folder -- `picks`, a `drafter` (.bin, a `dspark/` dir, or the literal "inline"), `lsa`, an
-// `overlay` the installer merged in, an external Engram table, an `npu` kernel set -- is read by libosmos' own
-// runtime. None of it is read here, so serving a pack would be the base model and not the pack. The structure
-// is the folder's manifest; a path that does not exist is named the same way.
-bool osmos_pack(const std::string& model) {
-    std::error_code ec;
-    if (fs::is_directory(model, ec)) return fs::exists(fs::path(model) / "osmos.json", ec);
-    return fs::path(model).filename() == "osmos.json";
-}
+// A libosmos pack (osmos.json, MIT) is read natively by app/osmos_pack.*: its model/shards are stock GGUF (or a
+// delta/patch assembled once into the model cache), its Engram table maps to --ple, a GGUF drafter maps to
+// --mtp/--dflash, and libosmos-only sidecars are validated and named rather than silently dropped.
 
 // A DSpark draft head (antirez/deepseek-v4-gguf, general.architecture = "deepseek4-dspark"): an mtp.* block of
 // three stages that taps a DeepSeek-V4-Flash trunk and drafts for it, so it cannot generate on its own. Judged by
@@ -926,10 +944,11 @@ public:
           ready_path_(std::move(ready_path)) {
         if (embed) {
 #if defined(ONEBIT_LLAMA_EMBED)
-            embed_ = true;
             std::string err;
-            if (!onebit_llama_embed_start(argv, env_extra, env_override, err))
+            embed_handle_ = onebit_llama_embed_start(argv, env_extra, env_override, err);
+            if (embed_handle_ == 0)
                 throw std::runtime_error("cannot start embedded llama-server: " + err);
+            embed_ = true;
             return;
 #else
             throw std::runtime_error("embedded llama-server is not built in this binary");
@@ -1018,7 +1037,7 @@ public:
     // A child that already exited (reaped by alive()) needs nothing: no signal, no wait.
     void stop() {
 #if defined(ONEBIT_LLAMA_EMBED)
-        if (embed_) { onebit_llama_embed_stop(); return; }
+        if (embed_) { onebit_llama_embed_stop(embed_handle_); return; }
 #endif
         if (pid_ <= 0 || reap(WNOHANG)) return;
         ::kill(pid_, SIGTERM);
@@ -1036,7 +1055,7 @@ public:
 
     bool alive() const {
 #if defined(ONEBIT_LLAMA_EMBED)
-        if (embed_) return onebit_llama_embed_running();
+        if (embed_) return onebit_llama_embed_running(embed_handle_);
 #endif
         return pid_ > 0 && !reap(WNOHANG);
     }
@@ -1044,7 +1063,7 @@ public:
     // how the child ended ("exit 3", "signal 6"), "" while it runs or before it was reaped
     std::string exit_text() const {
 #if defined(ONEBIT_LLAMA_EMBED)
-        if (embed_) return onebit_llama_embed_running() ? std::string() : "embedded llama-server thread ended";
+        if (embed_) return onebit_llama_embed_running(embed_handle_) ? std::string() : "embedded llama-server thread ended";
 #endif
         if (!exited_) return "";
         if (WIFEXITED(status_)) return "exit " + std::to_string(WEXITSTATUS(status_));
@@ -1056,7 +1075,7 @@ public:
     // up to `wait` for it to go. False when it is still there (stuck in the kernel).
     bool kill_now(std::chrono::seconds wait) {
 #if defined(ONEBIT_LLAMA_EMBED)
-        if (embed_) { (void) wait; onebit_llama_embed_stop(); return true; }
+        if (embed_) { (void) wait; onebit_llama_embed_stop(embed_handle_); return true; }
 #endif
         if (reap(WNOHANG)) return true;
         ::kill(pid_, SIGKILL);
@@ -1084,7 +1103,7 @@ public:
     // decodes the code: status_ holds the raw wait status (exit(3) would otherwise print as 768).
     int exit_status() const {
 #if defined(ONEBIT_LLAMA_EMBED)
-        if (embed_) return onebit_llama_embed_exit_status();
+        if (embed_) return onebit_llama_embed_exit_status(embed_handle_);
 #endif
         if (!exited_ && pid_ > 0) reap(WNOHANG);
         if (!exited_) return -1;
@@ -1113,7 +1132,14 @@ public:
         // when this wait first found no port at all (engine#3130): 0 until then
         std::chrono::steady_clock::time_point silent_since{};
         const long long                          start_ns = std::chrono::steady_clock::now().time_since_epoch().count();
-        const auto end = std::chrono::steady_clock::now() + timeout;
+        // engine#3848 multi-instance follow-up: the sequential embedded startup calls wait_ready once
+        // before the normal readiness loop calls it again, so an alive-but-hung embedded load must
+        // share ONE timeout budget across those calls instead of waiting 600 s + 600 s before the
+        // failure is reported. Child processes keep the old per-call deadline (relaunches call it
+        // again after a fresh child is started).
+        const auto wait_now = std::chrono::steady_clock::now();
+        if (embed_ && embed_deadline_.time_since_epoch().count() == 0) embed_deadline_ = wait_now + timeout;
+        const auto end = (embed_ && embed_deadline_.time_since_epoch().count() != 0) ? embed_deadline_ : wait_now + timeout;
         const auto foreign_grace = std::chrono::seconds(foreign_port_grace_s());
         // A previous call already spent the grace on this child (the relaunch loop calls wait_ready again after it
         // breaks), so the second refusal is immediate: the smoke case must exit well inside its 30 s budget.
@@ -1194,6 +1220,7 @@ public:
                         continue;
                     }
                 }
+                if (embed_) embed_deadline_ = {};
                 return true;
             }
             std::this_thread::sleep_for(std::chrono::milliseconds(250));
@@ -1221,6 +1248,8 @@ private:
         return true;
     }
     bool embed_ = false;          // engine#3848 PR 0: the instance is a thread in this process, not a child pid
+    llama_embed_handle embed_handle_ = 0;  // engine#3848 multi-instance: this instance's embedded handle
+    mutable std::chrono::steady_clock::time_point embed_deadline_{};  // one wait budget across startup waits
     mutable pid_t pid_ = -1;      // the running child; -1 once reaped (or never started)
     mutable bool exited_ = false; // reaped with a status (status_)
     mutable int status_ = 0;
@@ -1468,6 +1497,9 @@ struct Launch {
     bool drop_model = false;
     std::string set_model;
     bool mtp = false;
+    // engine#4756 review: true when this launch's -ub was added by a recipe; preflight only lowers recipe ubatches
+    // (vision --mmproj and pooled-role one-pass ubatches are functional, not throughput levers).
+    bool recipe_ubatch = false;
     std::string ready_path = "/health";
     std::vector<std::string> env_override;  // set in place of the inherited value (Child)
     bool hybrid = false;     // --device hybrid: the prompt's KV comes from the prefill provider (app/serve_hybrid.h)
@@ -1476,6 +1508,9 @@ struct Launch {
     std::string loom_model;  // loom: the card's model.id, which every request must name
     std::string loom_props;  // loom: the /props answer, from the card as loom-serve was started with it (engine#3743)
     std::string loom_label;  // loom, engine#3840: {"route": "untested", ...} for a community card the user opted into
+    // engine#3849 serve-through: Lemonade's own backend serves this file, not this engine. The JSON object /health and
+    // --print-backend carry as "served_through" ({recipe, backend, version, binary, reason}); empty for a native launch.
+    std::string through;
 };
 
 // A Child for this launch, with the launch's readiness rule: loom-serve answers /v1/status at once and lists the
@@ -1557,7 +1592,21 @@ static void log_request_line(const std::string& path, const Launch& b, const htt
 // 2026-12-01, one greedy request gave the same ids and the same 80/139 acceptance as one slot, on four
 // prompts, so the guard is about a slot count the user asked for rather than that default), or
 // with --no-mtp / ONEBIT_NO_MTP=1.
+//
+// Release switch (v2026.52): own-head drafting is opt-in, ONEBIT_DEFAULT_DRAFT=1 (or build with
+// -DONEBIT_DEFAULT_DRAFT_ON=1) restores the old default.  The GPU route's verify batch is not
+// batch-invariant yet (HRX k=3 vs single-token target logits differ by 0.65 maxabs), so drafting
+// can change the greedy token stream rather than only the speed.  The speed feature returns as
+// the default when the route is batch-invariant.
+#ifndef ONEBIT_DEFAULT_DRAFT_ON
+#define ONEBIT_DEFAULT_DRAFT_ON 0
+#endif
+static bool defaults_to_draft() {
+    if (const char* e = std::getenv("ONEBIT_DEFAULT_DRAFT")) return std::string(e) == "1";
+    return ONEBIT_DEFAULT_DRAFT_ON != 0;
+}
 bool own_mtp_head(const Options& o, const std::string& device) {
+    if (!defaults_to_draft()) return false;
     if (device != "hrx" || o.no_mtp || !o.mtp.empty() || !o.dflash.empty() || !o.role.empty() || o.parallel > 1)
         return false;
     if (const char* e = std::getenv("ONEBIT_NO_MTP"); e && *e && std::string(e) != "0") return false;
@@ -1594,6 +1643,9 @@ bool own_mtp_head(const Options& o, const std::string& device) {
 // the trunk with the head unused is the no-op the audit found (acceptance 0, no drafted tokens). Returns the
 // reason text, or empty when something else (another drafter, --no-mtp, a role) already explains it.
 static std::string own_mtp_not_drafted(const Options& o, const std::string& device) {
+    // With own-head drafting opt-in (the release default), serving the trunk without drafting is
+    // the expected default, not a warning.
+    if (!defaults_to_draft()) return {};
     if (o.no_mtp || !o.mtp.empty() || !o.dflash.empty() || !o.role.empty()) return {};
     if (const char* e = std::getenv("ONEBIT_NO_MTP"); e && *e && std::string(e) != "0") return {};
     if (fs::path(o.model).extension() != ".gguf") return {};
@@ -1694,6 +1746,121 @@ void refuse_missing_arch(const std::string& model) {
         "the part that tracks upstream. tools/ci/arch_drift_check.py names the architectures upstream has that the "
         "pin does not carry; docs/model-coverage.md states what is served. Until the pin carries it, Lemonade's "
         "llamacpp backend serves this file.");
+}
+
+// engine#3849 serve-through fallback (owner decision 12-20). A GGUF whose architecture the pinned llama.cpp does not
+// build (refuse_missing_arch) is handed to Lemonade's own `llamacpp` backend -- the plain Vulkan `llama-server` lemond
+// installs and pins in its cache (`<cache>/bin/llamacpp/vulkan/`, version.txt) -- instead of refused. It runs as
+// serve's child, so dispatch, /health and restarts are the child route's; it is never in-process and never native.
+// Not through lemond's HTTP API: under lemond's `onebit` recipe, asking the same lemond to load a second LLM would
+// evict this serve (max one LLM). Container recipes (gufo, ds4, rocmfpx, halogen, nathanw, halobox) are not covered:
+// the appliance ships no container runtime (os/mini/release-check.sh, owner 5 Dec; #3849 design comment).
+std::vector<std::string> lemonade_cache_dirs(const Options& o) {
+    std::vector<std::string> dirs;
+    auto env = [](const char* k) { const char* v = std::getenv(k); return std::string(v ? v : ""); };
+    if (!o.lemonade_cache.empty()) dirs.push_back(o.lemonade_cache);
+    if (const std::string v = env("LEMONADE_CACHE_DIR"); !v.empty()) dirs.push_back(v);
+    if (const std::string v = env("CACHE_DIRECTORY"); !v.empty()) dirs.push_back(v);
+    if (const std::string v = env("XDG_CACHE_HOME"); !v.empty()) dirs.push_back(v + "/lemonade");
+    if (const std::string v = env("HOME"); !v.empty()) dirs.push_back(v + "/.cache/lemonade");
+    dirs.push_back("/var/cache/lemonade");
+    return dirs;
+}
+
+// Native stays the default: only a GGUF the pinned llama.cpp refuses by architecture goes through, unless the
+// operator asked (--through) or said no (--native-only).
+bool through_wanted(const Options& o, const std::string& device) {
+    const bool gguf_route = (device == "hrx" || device == "cpu") && fs::path(o.model).extension() == ".gguf";
+    // never silent: a --through that reached a launch it cannot apply to is refused, not dropped (refuse_unserved_through
+    // stops the known cases earlier; this catches a route that resolves its device later)
+    if (!o.through.empty() && !gguf_route)
+        throw std::runtime_error("--through llamacpp cannot serve " + o.model + " on " + device +
+                                 ": only a GGUF on hrx or cpu goes through (engine#3849)");
+    if (!gguf_route) return false;
+    if (!o.through.empty()) return true;
+    return !o.native_only && hrx_missing_arch(gguf_architecture(o.model));
+}
+
+std::vector<std::string> lora_argv(const Options& o);
+void check_lora_adapters(const Options& o);
+
+Launch through_launch(const Options& o, const std::string& device, int child_port) {
+    const std::string arch = gguf_architecture(o.model);
+    const bool asked = !o.through.empty();
+    const std::string reason = asked ? "--through llamacpp asked for it"
+                                     : "architecture \"" + arch + "\" is not one the pinned llama.cpp builds a model for";
+    std::string bin, version, tried;
+    for (const std::string& d : lemonade_cache_dirs(o)) {
+        const fs::path b = fs::path(d) / "bin" / "llamacpp" / "vulkan" / "llama-server";
+        tried += (tried.empty() ? "" : ", ") + b.string();
+        std::error_code ec;
+        if (fs::is_regular_file(b, ec) && ::access(b.c_str(), X_OK) == 0) {
+            bin = b.string();
+            std::ifstream v(b.parent_path() / "version.txt");
+            std::getline(v, version);
+            break;
+        }
+    }
+    if (bin.empty()) {
+        const std::string why = "the serve-through fallback found no Lemonade llamacpp (vulkan) backend: tried " + tried +
+                                ". Install it with `lemonade backends install llamacpp:vulkan`, or name lemond's cache "
+                                "dir with --lemonade-cache (engine#3849, docs/serve.md \"Served through Lemonade\")";
+        if (asked) throw std::runtime_error(o.model + ": " + why);
+        try {
+            refuse_missing_arch(o.model);
+        } catch (const std::runtime_error& e) {
+            throw std::runtime_error(std::string(e.what()) + "\n    " + why + "; --native-only refuses without looking.");
+        }
+    }
+    // cl-strixguide review of #4695 (1): an option Lemonade's plain llama-server cannot honour is refused by name, never
+    // dropped -- the "accepted and silently ignored" failure inproc_route_possible was written to stop. What it does take
+    // is passed the way launch_for passes it to our own child.
+    std::vector<std::string> cannot;
+    if (!o.mtp.empty() || o.mtp_max > 0 || !o.mtp_p_min.empty()) cannot.push_back("--mtp");
+    if (!o.dflash.empty()) cannot.push_back("--dflash");
+    if (!o.ple.empty() || !o.ple_sidecar.empty()) cannot.push_back("--ple/--ple-sidecar");
+    if (o.moe_slots != 0 || o.moe_prefetch != 0 || !o.moe_predict.empty() || !o.moe_subst.empty())
+        cannot.push_back("--moe-slots/--moe-prefetch/--moe-predict/--moe-subst");
+    if (o.prefix_slots >= 0 || o.prefix_cache_mb >= 0 || o.prefix_min_gain >= 0 || o.prefix_pin)
+        cannot.push_back("--prefix-*");
+    if (!o.llama_server.empty()) cannot.push_back("--llama-server (the fallback runs Lemonade's own binary)");
+    if (!o.hrx_libhsa.empty()) cannot.push_back("--hrx-libhsa");
+    if (o.precise) cannot.push_back("--precise");
+    if (o.reasoning_budget >= 0) cannot.push_back("--reasoning-budget");
+    if (!cannot.empty()) {
+        std::string names;
+        for (const auto& c : cannot) names += (names.empty() ? "" : ", ") + c;
+        throw std::runtime_error(o.model + ": served through Lemonade llamacpp (" + reason + "), which cannot honour " +
+                                 names + ". Refused rather than ignored: drop " + (cannot.size() > 1 ? "them" : "it") +
+                                 " (engine#3849, docs/serve.md \"Served through Lemonade\").");
+    }
+    Launch l;
+    // device stays the route's own string (serve_child keys its routes off it); `through` marks it as not HRX's, and
+    // every HRX-only step (keepalive, HRX ctx rule, HRX pricing, warm-up, strict check) skips a through launch.
+    l.device = device;
+    l.port = child_port;
+    l.argv = {bin, "-m", o.model, "--host", "127.0.0.1", "--port", std::to_string(child_port), "--jinja", "--metrics"};
+    if (device == "cpu") l.argv.insert(l.argv.end(), {"-ngl", "0"});
+    else l.argv.insert(l.argv.end(), {"-ngl", "99"});
+    if (o.ctx_size > 0) l.argv.insert(l.argv.end(), {"-c", std::to_string(o.ctx_size)});
+    if (!o.alias.empty()) l.argv.insert(l.argv.end(), {"--alias", o.alias});
+    if (o.parallel > 0) l.argv.insert(l.argv.end(), {"-np", std::to_string(o.parallel)});
+    if (!o.flash_attn.empty()) l.argv.insert(l.argv.end(), {"-fa", o.flash_attn});
+    if (!o.ctk.empty()) l.argv.insert(l.argv.end(), {"-ctk", o.ctk});
+    if (!o.ctv.empty()) l.argv.insert(l.argv.end(), {"-ctv", o.ctv});
+    if (!o.mmproj.empty()) l.argv.insert(l.argv.end(), {"--mmproj", o.mmproj});
+    if (!o.loras.empty()) {
+        check_lora_adapters(o);   // the same by-name refusal of a wrong adapter the native child gets
+        const std::vector<std::string> la = lora_argv(o);
+        l.argv.insert(l.argv.end(), la.begin(), la.end());
+    }
+    l.ready_path = "/health";
+    l.through = json{{"recipe", "llamacpp"}, {"backend", "vulkan"}, {"version", version}, {"binary", bin},
+                     {"native", false}, {"reason", reason}}.dump();
+    std::fprintf(stderr, "1bit serve: %s served through Lemonade llamacpp (vulkan %s, %s): not native (%s); "
+                         "--native-only refuses instead (engine#3849)\n",
+                 o.model.c_str(), version.empty() ? "?" : version.c_str(), bin.c_str(), reason.c_str());
+    return l;
 }
 
 bool delta_net_arch(const std::string& arch) {
@@ -1992,10 +2159,11 @@ static bool inproc_route_possible(const Options& o, const std::string& device, s
     // the child's own line).
     if (!o.llama_server.empty()) { why_not = "--llama-server"; return false; }
     if (device != "hrx" && device != "cpu") { why_not = "--device " + device; return false; }
-    // A GGUF carrying its own MTP head drafts with it by default on HRX (own_mtp_head). The in-process route has no
-    // drafting loop, so handing it such a model served the trunk with the head silently unused -- no acceptance, no
-    // drafted tokens, only llama's "unused tensor blk.NN.nextn..." lines in the log. A silent MTP no-op is a wrong
-    // route, not a slower one: hand the model to the child, which adds --spec-type draft-mtp, and print why.
+    // A GGUF carrying its own MTP head with ONEBIT_DEFAULT_DRAFT=1 drafts on HRX (own_mtp_head). The in-process route
+    // has no drafting loop, so handing it such a model served the trunk with the head silently unused -- no acceptance,
+    // no drafted tokens, only llama's "unused tensor blk.NN.nextn..." lines in the log. A silent MTP no-op is a wrong
+    // route, not a slower one: hand the model to the child, which adds --spec-type draft-mtp, and print why. With the
+    // release default (drafting opt-in, own_mtp_head false) the in-process route serves the trunk as requested.
     // This check comes before the HRX-device probe: on a build without the module the same model still belongs to
     // the child, and the reason the operator needs to see is the MTP head, not the missing device.
     if (own_mtp_head(o, device)) {
@@ -2016,21 +2184,40 @@ static bool inproc_route_possible(const Options& o, const std::string& device, s
             return false;
         }
     }
-    if (o.moe_slots != 0 || o.moe_prefetch != 0 || !o.moe_predict.empty()) { why_not = "MoE streaming is the child's"; return false; }
+    // engine#3848 MoE streaming row: on HRX source builds (ONEBIT_MOE_STREAMING_HRX) the embedded fork server
+    // gets the same --moe-slots argv/env as the child and streams the routed experts in this process; the older
+    // inproc_cfg route (no ONEBIT_LLAMA_EMBED) and builds without the streamer keep the child/refusal. The
+    // streamer is HRX-only; a cpu launch falls through to launch_for's child branch, which names the rule.
+    if (o.moe_slots != 0 || o.moe_prefetch != 0 || !o.moe_predict.empty()) {
+#if !defined(ONEBIT_LLAMA_EMBED) || !defined(ONEBIT_MOE_STREAMING_HRX)
+        why_not = "MoE streaming is the child's";
+        return false;
+#else
+        if (device != "hrx") { why_not = "MoE streaming works only with --device hrx"; return false; }
+#endif
+    }
+    // engine#3848 multi-instance RAG: --embed/--rerank run beside the chat server in this process on
+    // ONEBIT_LLAMA_EMBED builds (up to 3 instances); the older inproc_cfg route has no RAG role and keeps the child.
+#if !defined(ONEBIT_LLAMA_EMBED)
     if (!o.embed.empty() || !o.rerank.empty()) { why_not = "RAG (--embed/--rerank) is the child's"; return false; }
+    // the older inproc_cfg route has no llama-common reasoning-budget sampler; the child llama-server has
+    if (o.reasoning_budget >= 0) {
+        why_not = "--reasoning-budget is the child's (this in-process route has no reasoning-budget sampler)";
+        return false;
+    }
+#endif
     // engine#3848 parallel row: on ONEBIT_LLAMA_EMBED the fork server allocates the N slots itself (-np N,
     // one process); the older inproc_cfg route (no ONEBIT_LLAMA_EMBED) carries one slot and keeps the refusal.
 #if !defined(ONEBIT_LLAMA_EMBED)
     if (o.parallel > 1) { why_not = "--parallel > 1 is the child's (this in-process route carries one slot)"; return false; }
 #endif
-    // engine#3848 PR 0 review (cl-strixguide): --laya builds one backend per device (hrx + cpu); the
-    // embedded instance is one per process (the fork's stream-session manager is process-global), so the
-    // device router keeps every backend a child as it was before the embed.
+    // engine#3848 multi-instance RAG follow-up: --laya builds and routes one backend per device (hrx + cpu);
+    // the embedded route now runs chat + RAG instances but the device router's lazy per-device backends
+    // are not wired to it yet, so --laya keeps its child backends as it had before the embed.
     if (o.laya_auto || !o.laya_model.empty()) {
-        why_not = "--laya runs a backend per device; the embedded instance is one per process";
+        why_not = "--laya routes among devices; the embedded route is not enabled for the device router";
         return false;
     }
-    if (!o.dflash.empty()) { why_not = "a DFlash drafter is the child's"; return false; }
     // The three below change WHAT A REQUEST MEANS rather than how fast it is, and none of them exists in inproc_cfg
     // (app/llama_inproc.h: model, alias, ngl, n_ctx) -- so the in-process route must hand them to the child instead of
     // accepting the request and ignoring the flag.
@@ -2047,12 +2234,25 @@ static bool inproc_route_possible(const Options& o, const std::string& device, s
 #if !defined(ONEBIT_LLAMA_EMBED)
     if (!o.mmproj.empty()) { why_not = "a vision/audio projector is the child's (this in-process route carries no projector)"; return false; }
 #endif
-    if (!o.mtp.empty()) { why_not = "an MTP drafter is the child's (same tokens without it, but the operator asked for drafting)"; return false; }
+    // engine#3848 --mtp row: on ONEBIT_LLAMA_EMBED the embedded fork server gets the same explicit MTP
+    // drafter argv the child does (--spec-type draft-mtp -md HEAD.gguf -ngld 99) and drafts in this process.
+    // A GGUF carrying its own MTP head still takes the child's own_mtp_head rule above; the older inproc_cfg
+    // route on builds without ONEBIT_LLAMA_EMBED has no drafter and keeps the refusal.
+#if !defined(ONEBIT_LLAMA_EMBED)
+    if (!o.mtp.empty()) { why_not = "an MTP drafter is the child's (this in-process route carries no drafter)"; return false; }
+#endif
+    // engine#3848 --dflash row: on ONEBIT_LLAMA_EMBED the embedded fork server gets the same explicit
+    // DFlash drafter argv the child does (--spec-type draft-dflash -md DRAFT -ngld 99, plus the recipe's
+    // --spec-draft-n-max) and drafts in this process; the older inproc_cfg route (no ONEBIT_LLAMA_EMBED)
+    // carries no drafter and keeps the refusal.
+#if !defined(ONEBIT_LLAMA_EMBED)
+    if (!o.dflash.empty()) { why_not = "a DFlash drafter is the child's (this in-process route carries no drafter)"; return false; }
+#endif
     // engine#3848 RAG single-role row: --embedding/--reranking serve the model itself in that role and run in
     // the embedded server (the role flag is appended to the same argv the child gets once launch_for returns).
-    // RAG beside a chat model (--embed/--rerank, up to 3 servers per process) stays the child's until the
-    // multi-instance PR, and the --systemone decision role keeps the child path; the older inproc_cfg route
-    // (no ONEBIT_LLAMA_EMBED) has no role support, so it keeps the refusal too.
+    // RAG beside a chat model (--embed/--rerank) uses the multi-instance embedded route (inproc_route_possible
+    // above), and the --systemone decision role keeps the child path; the older inproc_cfg route (no
+    // ONEBIT_LLAMA_EMBED) has no role support, so it keeps the refusal too.
 #if !defined(ONEBIT_LLAMA_EMBED)
     if (!o.role.empty()) { why_not = "a RAG role (--" + o.role + ") is the child's (this in-process route carries no role support)"; return false; }
 #else
@@ -2073,10 +2273,7 @@ static bool inproc_route_possible(const Options& o, const std::string& device, s
 }
 
 Launch launch_for(const Options& o, const std::string& device, int child_port) {
-    if (onebit::hrx_arch_guard_vehicle(device)) {
-        const std::string why = onebit::hrx_arch_guard_refusal(gguf_architecture(o.model), o.model);
-        if (!why.empty()) throw std::runtime_error(why);
-    }
+    if (through_wanted(o, device)) return through_launch(o, device, child_port);
     if (const std::string why = own_mtp_not_drafted(o, device); !why.empty())
         std::fprintf(stderr, "1bit serve: %s carries its own MTP head; serving without drafting: %s\n",
                      o.model.c_str(), why.c_str());
@@ -2193,6 +2390,8 @@ Launch launch_for(const Options& o, const std::string& device, int child_port) {
         argv = {self, "llama-serve", "--model", o.model, "--host", "127.0.0.1", "--port", std::to_string(child_port),
                 "--ngl", "999", "--ctx", std::to_string(o.ctx_size > 0 ? o.ctx_size : 4096)};
         if (!o.alias.empty()) argv.insert(argv.end(), {"--alias", o.alias});
+        if (o.reasoning_budget >= 0)
+            argv.insert(argv.end(), {"--reasoning-budget", std::to_string(o.reasoning_budget)});
         l.ready_path = "/health";
         return l;
     }
@@ -2212,6 +2411,8 @@ Launch launch_for(const Options& o, const std::string& device, int child_port) {
         argv = {self, "llama-serve", "--model", o.model, "--host", "127.0.0.1", "--port", std::to_string(child_port),
                 "--ngl", "999", "--ctx", std::to_string(o.ctx_size > 0 ? o.ctx_size : 4096)};
         if (!o.alias.empty()) argv.insert(argv.end(), {"--alias", o.alias});
+        if (o.reasoning_budget >= 0)
+            argv.insert(argv.end(), {"--reasoning-budget", std::to_string(o.reasoning_budget)});
         l.ready_path = "/health";
         return l;
     }
@@ -2224,6 +2425,8 @@ Launch launch_for(const Options& o, const std::string& device, int child_port) {
         argv.push_back("--metrics");   // its /metrics, appended to serve's own
         if (device == "cpu") argv.insert(argv.end(), {"-ngl", "0", "--jinja"});
         else argv.insert(argv.end(), {"--device", "HRX0", "-ngl", "99", "--jinja"});
+        if (o.reasoning_budget >= 0)
+            argv.insert(argv.end(), {"--reasoning-budget", std::to_string(o.reasoning_budget)});
         // engine#3590: an explicit --device cpu keeps the HRX runtime from starting (it opened /dev/kfd with nothing
         // offloaded). Only when asked for by name: auto's CPU fallback is unchanged. A value the caller set wins.
         if (device == "cpu" && o.device == "cpu") env.push_back("GGML_HRX_DISABLE=1");
@@ -2270,14 +2473,13 @@ Launch launch_for(const Options& o, const std::string& device, int child_port) {
             argv.insert(argv.end(), {"-fa", fa});
         }
         if (o.moe_slots != 0) {
-            // --moe-slots (docs/moe-streaming.md) is kept, not dropped: the expert streamer lives in
-            // the Vulkan llama.cpp build the engine no longer ships (RFC #213 stage 3), and it moves to
-            // HRX together with Qwen3.8-Flash-Next (qwen4exp). Until the HRX llama.cpp reads
-            // ONEBIT_MOE_FILE / ONEBIT_MOE_SLOTS, a build says so instead of loading every expert.
+            // --moe-slots (docs/moe-streaming.md): the HRX source build's fork carries the routed-expert
+            // streamer (fork #764/#767, ONEBIT_MOE_STREAMING_HRX) and reads ONEBIT_MOE_FILE / ONEBIT_MOE_SLOTS;
+            // builds without it (non-HRX, binary drop) refuse instead of loading every expert.
 #ifndef ONEBIT_MOE_STREAMING_HRX
-            throw std::runtime_error("--moe-slots is not available in this build: expert streaming ran on the Vulkan "
-                                     "llama.cpp build, which the engine no longer ships (RFC #213). It moves to HRX "
-                                     "with Qwen3.8-Flash-Next (docs/moe-streaming.md); until then, leave --moe-slots off");
+            throw std::runtime_error("--moe-slots is not available in this build: expert streaming is built only in "
+                                     "HRX source builds (ONEBIT_MOE_STREAMING_HRX, docs/moe-streaming.md); "
+                                     "leave --moe-slots off");
 #else
             if (device != "hrx") throw std::runtime_error("--moe-slots works with --device hrx");
             // routed experts stay in the file (memory-mapped, never read whole); N of them are cached in
@@ -2342,11 +2544,18 @@ Launch launch_for(const Options& o, const std::string& device, int child_port) {
             // GGML_HRX_REPORT=2 = every graph: the warmup graph alone is not the model (census
             // 2026-10-20, finding 1: LFM2 --parallel 4 and ZAYA1-8B kept 20 and 3 nodes on the CPU in
             // prompt and multi-sequence graphs while the warmup report said all on HRX).
-            for (const auto& e : hrx_placement_env(o.strict, o.placement_report)) env.push_back(e);
+            // engine#3848 MoE streaming row: --moe-slots's streamer control ops are CPU CUSTOM/GET_ROWS
+            // nodes, so placement_strict() turns the default strict off for the opt-in route.
+            const StrictDevice strict = placement_strict(o);
+            if (o.moe_slots != 0 && strict != o.strict)
+                std::fprintf(stderr, "1bit serve: --moe-slots: streamer pin/prefetch control nodes run on the CPU; "
+                                     "HRX strict placement is off for this opt-in route (pass --strict-device to "
+                                     "require every node on HRX)\n");
+            for (const auto& e : hrx_placement_env(strict, o.placement_report)) env.push_back(e);
             // llama-server drops the library's INFO lines below verbosity 4 (common/log.cpp maps
             // GGML_LOG_LEVEL_INFO to its trace level), so the report reaches serve only when a flag
             // reads it; the default strict abort is an error line and needs no verbosity
-            if (hrx_placement_verbose(o.strict, o.placement_report)) argv.insert(argv.end(), {"-lv", "4"});
+            if (hrx_placement_verbose(strict, o.placement_report)) argv.insert(argv.end(), {"-lv", "4"});
         }
         // tools/ternary_to_q4_0.py stamped it: HRX0 reads its decode projections at 2.125 bits per weight
         // instead of 4.5 (llama.cpp #54; the upload checks every block and refuses a non-ternary one).
@@ -2494,8 +2703,11 @@ Launch launch_for(const Options& o, const std::string& device, int child_port) {
                         gguf_has_keys(o.model, {key}))
                         facts.gguf_keys.push_back(key);
         }
+        const size_t recipe_argv_before = argv.size();
         for (const auto& line : recipes.apply(facts, argv, env))
             std::fprintf(stderr, "1bit serve: recipe %s\n", line.c_str());
+        for (size_t i = recipe_argv_before; i < argv.size(); ++i)
+            if (argv[i] == "-ub" || argv[i] == "--ubatch-size") l.recipe_ubatch = true;
     }
 #if defined(ONEBIT_LLAMA_EMBED)
     if (want_embed) {
@@ -2670,6 +2882,10 @@ std::optional<Launch> loom_launch_from_route(const Options& o, int child_port, c
             return std::nullopt;
         }
     }
+    if (o.reasoning_budget >= 0)
+        throw std::runtime_error("--reasoning-budget: the Loom route has no sampler that could force the closing "
+                                 "think tag, so a CLI default would be silently ignored; drop --reasoning-budget or "
+                                 "serve the model on the llama.cpp route");
     Launch l;
     l.device = "loom";
     l.loom = true;
@@ -3202,17 +3418,23 @@ void forward_loom(int port, std::shared_ptr<InFlight> held, const std::string& o
 // matmul kernels take in one pass); more than one per batch works on the matcher side up to
 // `kMaximumSequences = 8` and was measured through `1bit serve` on 2026-11-21 (engine#3125), so a
 // multi-sequence batch is a server setting now rather than a capability limit.
-std::string rag_device() {
+std::string rag_device(const Options& o) {
 #if defined(ONEBIT_HRX_SERVER)
+    // engine#3848 multi-instance RAG: the embedding/rerank server follows the chat device so all
+    // embedded instances share one process environment. An explicit --device cpu (or auto's CPU
+    // guard fallback) keeps RAG on CPU too; GGML_HRX_DISABLE=1 cannot belong to only one instance.
+    if (o.device == "cpu") return "cpu";
+    if (o.device == "auto" && auto_gguf_device(o) == "cpu") return "cpu";
     return "hrx";
 #else
+    (void)o;
     return "cpu";
 #endif
 }
 
 Launch rag_launch(const Options& o, const std::string& model, const char* role, int port) {
     Launch l;
-    const std::string device = rag_device();
+    const std::string device = rag_device(o);
     l.device = device + " " + role;
     l.port = port;
     const std::string server = o.llama_server.empty() ? default_llama_server() : o.llama_server;
@@ -3228,11 +3450,20 @@ Launch rag_launch(const Options& o, const std::string& model, const char* role, 
         announce_cwsr_env(o);
         for (const auto& e : hrx_cwsr_env(o)) l.env.push_back(e);  // engine#315 (app/hrx_cwsr.h)
         // strict placement, as the model's own backend (app/hrx_strict.h); no report, no -lv 4
-        if (strict_for(o.strict, "hrx")) l.env.push_back("GGML_HRX_STRICT=1");
+        if (strict_for(placement_strict(o), "hrx")) l.env.push_back("GGML_HRX_STRICT=1");
     } else
         l.argv = {server, "-m", model, "--host", "127.0.0.1", "--port", std::to_string(port),
                   "-ngl", "0", "-c", "8192", "-b", "8192", "-ub", "8192", "-np", "4",
                   std::string("--") + role};
+#if defined(ONEBIT_LLAMA_EMBED)
+    // engine#3848 multi-instance RAG: this RAG server runs in the same process as the chat server and
+    // the other RAG role (up to 3 instances). --llama-child/--llama-server/--print-backend stay the
+    // child's, as for the chat server.
+    const bool asked_for_child = o.llama_child || o.print_backend || o.print_backend_env || !o.llama_server.empty();
+    if (!asked_for_child) l.embed = true;
+#else
+    (void)o;
+#endif
     return l;
 }
 
@@ -3264,7 +3495,8 @@ std::vector<std::string> gguf_devices() {
 // --device auto for a .gguf: HRX where the build has it, else the CPU (Windows, and builds
 // without HRX). What used to fall back to Vulkan (engine #271) has no GPU route left:
 //  - an architecture our llama.cpp does not map (hrx_missing_arch): refused, on every device;
-//  - --moe-slots: refused (launch_for) until expert streaming moves to HRX with Flash-Next;
+//  - --moe-slots: HRX source builds stream routed experts on HRX0 (docs/moe-streaming.md); other builds
+//    refuse it in launch_for by name;
 //  - --parallel N > 1 on a gated delta-net model: HRX0 with one slot and a warning (serve_child). The
 //    matcher takes up to 8 sequences at the pin, so that clamp is the limit rather than the kernel --
 //    recorded as engine#3125 with what still needs measuring.
@@ -3272,9 +3504,6 @@ std::vector<std::string> gguf_devices() {
 //    if it fails there, this goes back to the CPU.
 // --mtp now runs on HRX0 (it drafts slower there than Vulkan did: verify batches of 2-4 tokens).
 std::string auto_gguf_device(const Options& o) {
-    // engine#3847 (#3866 row): nemochonk loads at the pin but HRX0 computes wrong logits (NMSE vs. CPU 6.34e-01);
-    // auto places it on the CPU route until st-migrate root-causes the kernel fault (app/arch_guard.h).
-    if (onebit::hrx_arch_guard_cpu_only(gguf_architecture(o.model))) return "cpu";
 #if defined(_WIN32) || !defined(ONEBIT_HRX_SERVER)
     (void)o;
     return "cpu";  // no GPU route in a build without HRX (or on Windows)
@@ -3718,8 +3947,11 @@ int print_backend(const Options& o, const Launch& l) {
     out["port"] = l.port;
     out["argv"] = argv;
     out["env"] = env;
-    // a chat backend on HRX: the request Lemonade sends before it marks the model loaded (warmup_wanted)
-    if (o.role.empty() && warmup_wanted(l.device)) {
+    // engine#3849: the one-hop plan names who serves it, so lemond's log says it too (never counted native)
+    if (!l.through.empty()) out["served_through"] = json::parse(l.through);
+    // a chat backend on HRX: the request Lemonade sends before it marks the model loaded (warmup_wanted). Not for a
+    // served-through backend: the warm-up builds HRX programs, and Lemonade's Vulkan llama-server has none.
+    if (o.role.empty() && warmup_wanted(l.device) && l.through.empty()) {
         json warmups = warmup_requests(l.mtp);
         if (!warmups.empty()) {  // ONEBIT_WARMUP=spec on a backend that does not speculate selects none of them
             out["warmup"]  = warmups[0];
@@ -3828,6 +4060,8 @@ int serve_models(const Options& o) {
         b.argv = {r.bin.empty() ? self : r.bin, "serve", "-m", r.model, "--device", r.device, "--port", std::to_string(b.port),
                   "--host", "127.0.0.1", "--alias", r.alias};
         b.argv.insert(b.argv.end(), r.args.begin(), r.args.end());
+        if (o.reasoning_budget >= 0)
+            b.argv.insert(b.argv.end(), {"--reasoning-budget", std::to_string(o.reasoning_budget)});
         backends.push_back(std::move(b));
     }
     std::fprintf(stderr, "1bit serve: laya-models: %zu classes, %zu backends (%s)\n", table.classes.size(), backends.size(),
@@ -4062,8 +4296,34 @@ int serve_models(const Options& o) {
 }
 #endif
 
+// engine#3849 "never silent" (review of #4695): --through llamacpp is honoured for exactly one case -- one plain GGUF
+// chat model on --device auto, hrx or cpu -- and refused by name everywhere else, instead of the flag being dropped
+// by a route that never asks for it (an NPU directory, a Loom card, --laya, --pm, a RAG role or server, laya-models).
+// `package_ok`: before run_serve resolves a genai package to its GGUF, a package directory is still a GGUF to come.
+void refuse_unserved_through(const Options& o, bool package_ok) {
+    if (o.through.empty()) return;
+    // cl-review of #4695 at d4c9a236: the two ask opposite things; through_wanted read --through first and dropped
+    // --native-only without a word
+    if (o.native_only)
+        throw std::runtime_error("--through llamacpp and --native-only contradict each other: --native-only refuses "
+                                 "what is not native, --through asks for the fallback. Pass one (engine#3849).");
+    std::string why;
+    const bool gguf = fs::path(o.model).extension() == ".gguf";
+    if (o.device != "auto" && o.device != "hrx" && o.device != "cpu") why = "--device " + o.device + " is not a GGUF route";
+    else if (!o.laya_models.empty()) why = "--laya-models routes among several models";
+    else if (o.laya_auto || !o.laya_model.empty()) why = "--laya routes each request among devices";
+    else if (o.pm) why = "--pm runs its own tool loop";
+    else if (!o.role.empty()) why = "--" + o.role + " serves the model in a RAG role";
+    else if (!o.embed.empty() || !o.rerank.empty()) why = "--embed/--rerank run more servers behind serve";
+    else if (!gguf && !(package_ok && genai::is_package(o.model))) why = o.model + " is not a .gguf file";
+    if (!why.empty())
+        throw std::runtime_error("--through llamacpp serves one plain GGUF chat model on --device auto, hrx or cpu: " +
+                                 why + ". Refused rather than ignored (engine#3849, docs/serve.md \"Served through Lemonade\").");
+}
+
 int serve_child(const Options& given) {
     Options o = given;
+    refuse_unserved_through(o, false);
     if (hadamard_q4_0(o.model))
         throw std::runtime_error(o.model + " is an H32 file (onebit.hadamard_q4_0, a Hadamard-rotated Q4_0): the engine "
                                  "dropped that format; use the model's UD-Q4_K_XL (or another standard) GGUF instead");
@@ -4245,6 +4505,9 @@ int serve_child(const Options& given) {
         const bool card_ok = is_card && loom_embed_enabled() && (o.device == "auto" || o.device == "npu");
         if (card_ok) {
             if (o.print_backend) return serve_only("--embedding of a Loom card runs loom-serve behind serve");
+            if (o.reasoning_budget >= 0)
+                throw std::runtime_error("--reasoning-budget: --embedding of a Loom card has no thinking block to "
+                                         "budget; drop --reasoning-budget");
             Launch l;
             l.device = "npu embedding";
             l.loom = true;
@@ -4258,7 +4521,7 @@ int serve_child(const Options& given) {
                          card_id.c_str());
             backends.push_back(std::move(l));
         } else {
-            const std::string dev = o.device == "auto" ? rag_device() : o.device;
+            const std::string dev = o.device == "auto" ? rag_device(o) : o.device;
             if (dev != "hrx" && dev != "cpu")
                 throw std::runtime_error("--" + o.role + " runs on llama-server devices (hrx, cpu), not " + dev);
             if (!o.mtp.empty() || !o.dflash.empty())
@@ -4274,7 +4537,9 @@ int serve_child(const Options& given) {
         }
     } else {
         // the Loom GPU route: this model has an entry in config/loom-routes.json (it passed the gate)
-        auto loom_launch = loom_launch_for(o, o.print_backend ? o.port : free_port());
+        // engine#3849: an explicit --through is the operator's choice, so the Loom route is not tried for it
+        auto loom_launch = o.through.empty() ? loom_launch_for(o, o.print_backend ? o.port : free_port())
+                                             : std::optional<Launch>{};
         // --route-order (owner 12-12, P1): the one binary tries Loom, then HIP through HRX, then Vulkan, then the
         // CPU, and this flag restates the order so a route can be measured against another from the same binary.
         // Facts come from what this box actually has: the Loom match above, the build's HRX server, whether a
@@ -4397,8 +4662,24 @@ int serve_child(const Options& given) {
         const sysinfo::Memory box_memory = sysinfo::memory();
         // engine#2986: no --ctx-size on HRX and the model's own context is beyond this machine -> the largest
         // context that fits with room (app/mem_admit.h, default_ctx), said in one line
-        if (!backends.empty() && backends[0].device.rfind("hrx", 0) == 0)
+        // pi-npuload/cl-review on #4695: the HRX context rule prices an HRX llama-server; a through launch is Lemonade's
+        // Vulkan binary, so it keeps the -c the user gave (or llama-server's own default)
+        if (!backends.empty() && backends[0].device.rfind("hrx", 0) == 0 && backends[0].through.empty())
             hrx_apply_default_ctx(backends[0], o, box_memory, /*report=*/true);
+        // BACKLOG line 508: re-price the FINAL launch (recipes applied, MTP/DFlash args, chosen ctx) with the HRX host
+        // score-buffer estimate; if it does not fit, demote one notch (ubatch -> drafter -> ctx step) and say so in
+        // one named line. ONEBIT_NO_PREFLIGHT_REPRICE=1 keeps the original launch for an operator-measured box.
+        auto preflight_launch = [&](Launch& b) {
+            if (b.inproc || !b.through.empty() || b.device.rfind("hrx", 0) != 0) return;
+            const admit::PreflightChoice pc = admit::preflight_reprice(b.argv, box_memory, admit::kDefaultCtxFloor,
+                                                                      /*allow_ctx_demote=*/o.ctx_size == 0,
+                                                                      /*ubatch_from_recipe=*/b.recipe_ubatch);
+            if (!pc.changed) return;
+            if (pc.action == admit::PreflightAction::drafter) b.mtp = false;
+            if (!pc.line.empty()) std::fprintf(stderr, "1bit serve: memory: %s", pc.line.c_str());
+        };
+        for (auto& b : backends) preflight_launch(b);
+        for (auto& b : rag) preflight_launch(b);
         admit::Need need;
         std::vector<const Launch*> launches;
         if (!backends.empty()) launches.push_back(&backends[0]);
@@ -4429,6 +4710,10 @@ int serve_child(const Options& given) {
                 }
                 if (l->device.rfind("hrx", 0) == 0) as_child.insert(as_child.end(), {"--device", "HRX0"});
                 admit::add_llama_server(need, as_child);
+            } else if (!l->through.empty()) {
+                // engine#3849: a through child is priced as the plain llama-server it is -- its own argv, no
+                // `--device HRX0`, so the estimate is not judged as an HRX load (review of #4695)
+                admit::add_llama_server(need, l->argv);
             } else if (l->device.rfind("hrx", 0) == 0 || l->device.rfind("cpu", 0) == 0) {
                 admit::add_llama_server(need, l->argv);
             }
@@ -4555,18 +4840,37 @@ int serve_child(const Options& given) {
                 return fail("backend on port " + std::to_string(port) + " answers " + path + " with " + std::to_string(r->status));
         }
         res.status = 200;
+        // engine#3849: a model Lemonade's backend serves says so on every probe; a native one has no such key
+        for (const auto& b : backends)
+            if (!b.through.empty()) {
+                res.set_content(json{{"status", "ok"}, {"served_through", json::parse(b.through)}}.dump(), "application/json");
+                return;
+            }
         res.set_content(R"({"status":"ok"})", "application/json");
     };
     srv.Get("/health", health);
     srv.Get("/v1/health", health);
+    // cl-strixguide review of #4695 (2): a client behind Lemonade never sees the load line or /health, so every reply
+    // of a served-through serve names its backend (next to X-1bit-Route*), streamed replies included: httplib runs the
+    // post-routing handler before it writes the headers.
+    for (const auto& b : backends)
+        if (!b.through.empty()) {
+            const json t = json::parse(b.through);
+            const std::string hdr = t.value("recipe", "") + "/" + t.value("backend", "") + "/" + t.value("version", "");
+            srv.set_post_routing_handler([hdr](const httplib::Request&, httplib::Response& r) {
+                r.set_header("X-1bit-Served-Through", hdr);
+            });
+            metrics.set_served_through(t.value("recipe", ""), t.value("backend", ""), t.value("version", ""));
+            break;
+        }
     srv.Get("/v1/models", [&](const httplib::Request&, httplib::Response& res) {
         json data = json::array({{{"id", id}, {"object", "model"}, {"owned_by", "1bit"}, {"device", device}}});
         // engine#3840: a community card the user opted into says so where clients list models
         if (!backends.empty() && !backends[0].loom_label.empty()) data[0]["loom"] = json::parse(backends[0].loom_label);
         if (!o.embed.empty()) data.push_back({{"id", stem(o.embed)}, {"object", "model"}, {"owned_by", "1bit"},
-                                              {"device", rag.empty() ? rag_device() : rag[0].device.substr(0, rag[0].device.find(' '))},
+                                              {"device", rag.empty() ? rag_device(o) : rag[0].device.substr(0, rag[0].device.find(' '))},
                                               {"role", "embedding"}});
-        if (!o.rerank.empty()) data.push_back({{"id", stem(o.rerank)}, {"object", "model"}, {"owned_by", "1bit"}, {"device", rag_device()}, {"role", "rerank"}});
+        if (!o.rerank.empty()) data.push_back({{"id", stem(o.rerank)}, {"object", "model"}, {"owned_by", "1bit"}, {"device", rag_device(o)}, {"role", "rerank"}});
         res.set_content(json{{"object", "list"}, {"data", data}}.dump(), "application/json");
     });
     // laya: the backends by index, started on first use (under start_mu; a start waits for
@@ -4673,6 +4977,31 @@ int serve_child(const Options& given) {
             r.status = 503;
             r.set_content(R"({"error":{"message":"model is loading"}})", "application/json");
             return;
+        }
+        // A reasoning budget on a raw completion has no chat template or think block to budget, and the llama-server
+        // backend would accept the field (or its --reasoning-budget argv default, which only applies on chat) and
+        // ignore it: refuse it here for /v1/completions and /completion with the same sentence the in-process and NPU
+        // routes give. `budget_on` covers both a field in the body and the route default (--reasoning-budget N), so
+        // the refusal is the same on every route; a request -1 is neutral when no default is set.
+        if (q.path != "/v1/chat/completions" &&
+            (o.reasoning_budget >= 0 ||
+             q.body.find("reasoning_budget_tokens") != std::string::npos ||
+             q.body.find("thinking_budget_tokens") != std::string::npos)) {
+            const json b = json::parse(q.body, nullptr, false);
+            const onebit::ReasoningBudgetRequest rb = onebit::parse_reasoning_budget(b);
+            if (rb.invalid) {
+                r.status = 400;
+                r.set_content(json{{"error", {{"message", rb.error}}}}.dump(), "application/json");
+                return;
+            }
+            const long long eff = onebit::effective_reasoning_budget(rb, o.reasoning_budget);
+            if (eff >= 0) {
+                const std::string key = rb.present ? rb.key : std::string("reasoning_budget_tokens");
+                r.status = 400;
+                r.set_content(json{{"error", {{"message", onebit::reasoning_budget_raw_completion_refusal(key)}}}}.dump(),
+                                "application/json");
+                return;
+            }
         }
         // A request carrying a plan is the executor's (app/pm_plan.cpp), and the executor runs under --pm
         // (docs/pm.md "Running a plan"). Without it the field used to be forwarded to llama-server and
@@ -5220,16 +5549,15 @@ int serve_child(const Options& given) {
     // engine#4452: one idle second process on HRX0 for as long as this serve runs (start_hrx_keepalive)
     std::unique_ptr<Child> hrx_keepalive;
     for (const auto& b : backends)
-        if (b.device == "hrx" || b.device == "hybrid") { hrx_keepalive = start_hrx_keepalive(o, b); break; }
+        // a through child is Lemonade's Vulkan llama-server, not an HRX process: no hrx-keepalive on HRX0 for it
+        if ((b.device == "hrx" || b.device == "hybrid") && b.through.empty()) { hrx_keepalive = start_hrx_keepalive(o, b); break; }
 #endif
     if (!laya) {
         for (size_t k = 0; k < backends.size(); ++k) {
             auto& b = backends[k];  // mutable: the fall-back below clears `inproc`, or dispatch would keep answering from
                                     // the route that just failed to load (measured 12-13: 503 "model is loading" forever)
-            const std::string arch_label = b.device == "cpu"
-                ? onebit::hrx_arch_guard_load_label(gguf_architecture(o.model)) : std::string();
-            std::fprintf(stderr, "1bit serve: %s on %s (%s%s)%s\n", id.c_str(), b.device.c_str(), b.argv[0].c_str(),
-                         b.embed ? ", embedded in this process" : "", arch_label.c_str());
+            std::fprintf(stderr, "1bit serve: %s on %s (%s%s)\n", id.c_str(), b.device.c_str(), b.argv[0].c_str(),
+                         b.embed ? ", embedded in this process" : "");
 #if defined(ONEBIT_LLAMA_EMBED)
             if (b.embed && b.device == "cpu") {
                 std::string dis = "1";
@@ -5279,7 +5607,8 @@ int serve_child(const Options& given) {
                 if (!on_cpu) apply_hrx_placement_env(o.strict, o.placement_report);
                 // engine#4644: the default context default_ctx chose for this arm (0 = the model's own); --ctx-size wins.
                 const long long chosen_ctx = o.ctx_size > 0 ? o.ctx_size : b.ctx;
-                inproc_cfg cfg{ o.model.c_str(), id.c_str(), on_cpu ? 0 : 999, int(chosen_ctx), fa.c_str() };
+                inproc_cfg cfg{ o.model.c_str(), id.c_str(), on_cpu ? 0 : 999, int(chosen_ctx), fa.c_str(),
+                                o.reasoning_budget };
                 std::string err;
                 if (onebit_llama_inproc_open(cfg, err)) {
                     std::fprintf(stderr, "1bit serve: %s served in this process (no child; --llama-child asks for the "
@@ -5305,27 +5634,37 @@ int serve_child(const Options& given) {
                     if (b.ctx > 0) { fb.argv.push_back("-c"); fb.argv.push_back(std::to_string(b.ctx)); }
                     else hrx_apply_default_ctx(fb, o_child, sysinfo::memory(), /*report=*/true);
                 }
-                const std::string fb_label = fb.device == "cpu"
-                    ? onebit::hrx_arch_guard_load_label(gguf_architecture(o.model)) : std::string();
-                std::fprintf(stderr, "1bit serve: %s on %s (%s), fallback%s\n", id.c_str(), fb.device.c_str(),
-                             fb.argv.empty() ? "?" : fb.argv[0].c_str(), fb_label.c_str());
+                std::fprintf(stderr, "1bit serve: %s on %s (%s), fallback\n", id.c_str(), fb.device.c_str(),
+                             fb.argv.empty() ? "?" : fb.argv[0].c_str());
                 b.inproc = false;   // dispatch must go to the child now, not to the model that is not in this process
                 children.push_back(start_child(fb, line_for(k)));
                 continue;
             }
             children.push_back(start_child(b, line_for(k)));
+            // engine#3848 multi-instance RAG: load embedded servers one at a time. The fork's fit step
+            // replaces the process-global log callback while it measures memory (common_fit_log_scope),
+            // so two embedded servers loading concurrently race on that callback (llama.cpp #760 makes
+            // the scope thread-local; until the engine pin carries it, wait for this server's /health
+            // before starting the next one). The wait loop below still owns readiness failures/messages.
+            if (b.embed && !children.back()->wait_ready(std::chrono::seconds(600), g_stop)) {
+                if (g_stop) return 0;
+            }
         }
     }
     for (const auto& b : rag) {
         if (b.port == 0) continue;   // in-process: the encoder is this process (app/embed_serve.h)
-        const std::string rag_label = b.device == "cpu"
-            ? onebit::hrx_arch_guard_load_label(gguf_architecture(b.argv[2])) : std::string();
-        std::fprintf(stderr, "1bit serve: %s on %s (%s)%s\n", b.argv[2].c_str(), b.device.c_str(), b.argv[0].c_str(),
-                     rag_label.c_str());
-        children.push_back(std::make_unique<Child>(b.argv, b.env, b.port));
+        std::fprintf(stderr, "1bit serve: %s on %s (%s%s)\n", b.argv[2].c_str(), b.device.c_str(), b.argv[0].c_str(),
+                     b.embed ? ", embedded in this process" : "");
+        children.push_back(std::make_unique<Child>(b.argv, b.env, b.port, "/health", nullptr, b.env_override, b.embed));
+        if (b.embed && !children.back()->wait_ready(std::chrono::seconds(600), g_stop)) {
+            if (g_stop) return 0;
+        }
     }
     // Launch::device is "hrx", or "hrx reranking" for a role or RAG server: the device is the first word
-    auto on_device = [](const Launch& b) { return b.device.substr(0, b.device.find(' ')); };
+    // engine#3849: a served-through child is Lemonade's Vulkan llama-server, not HRX: no HRX warm-up, no HRX placement
+    auto on_device = [](const Launch& b) {
+        return b.through.empty() ? b.device.substr(0, b.device.find(' ')) : std::string("lemonade");
+    };
     // engine#3911: ONE owner per child. children[i] belongs to the startup loop below until that loop has
     // finished with index i - it sits inside children[i]->wait_ready() for up to 600 s and does not hold
     // start_mu - so the loop ITSELF recovers a pre-ready publication failure (the real order: llama-server
@@ -6048,13 +6387,18 @@ void usage(FILE* out) {
                  "                                    SHA-256-checked 4 KiB page per lookup (engine#3853)\n"
                  "                  [--precise]             re-prefill each request in full: follow-up turns come out\n"
                  "                                          identical to a cold run, at the cost of the TTFT (ONEBIT_PRECISE=1)\n"
-                 "                  [--no-mtp]   a GGUF with its own MTP head drafts with it on hrx by default;\n"
-                 "                  this (or ONEBIT_NO_MTP=1) turns that off\n"
+                 "                  [--reasoning-budget N]  default thinking budget for chat requests that carry no\n"
+                 "                                          reasoning_budget_tokens field: -1 no default (unrestricted), 0 close\n"
+                 "                                          the think block at once, N > 0 tokens. A request field 0/N overrides\n"
+                 "                                          it; a request -1 means 'use this default' (unlimited only when no\n"
+                 "                                          --reasoning-budget is set)\n"
+                 "                  [--no-mtp]   with ONEBIT_DEFAULT_DRAFT=1 a GGUF's own MTP head drafts on hrx;\n"
+                 "                  this (or ONEBIT_NO_MTP=1) turns that off (drafting is opt-in by default)\n"
                  "                  [--dflash DRAFT.gguf]   DFlash draft model instead of --mtp; --mtp-max/--mtp-p-min apply\n"
                  "                  [--moe-slots N|auto] [--moe-subst R] [--moe-prefetch N]   stream MoE experts from the file,\n"
                  "                                    N held in RAM (auto: what fits); R: resident experts stand in for missing\n"
-                 "                                    ones; prefetch N layers ahead (default 0). Not in this build: it moves\n"
-                 "                                    to HRX with Qwen3.8-Flash-Next (docs/moe-streaming.md)\n"
+                 "                                    ones; prefetch N layers ahead (default 0). Opt-in on HRX source builds\n"
+                 "                                    only; streamed path loses fused o_proj/routed_ffn (docs/moe-streaming.md)\n"
                  "                  [--moe-predict off|router|block]   what the prefetch predicts the next layer's experts with:\n"
                  "                                    router (cheap) or block (that layer's own mixer block; untested on\n"
                  "                                    device). Only with --moe-slots. Default off\n"
@@ -6105,6 +6449,9 @@ void usage(FILE* out) {
                  "                  models that passed the gate) is served by loom-serve (ONEBIT_LOOM_SERVE) with\n"
                  "                  its Loom card (relative cards under ONEBIT_LOOM_CARDS); any other model, or --no-loom\n"
                  "                  (ONEBIT_NO_LOOM=1), takes the llama.cpp route (docs/loom-route.md)\n"
+                 "                  [--exl3]   with -m <EXL3 checkpoint dir>: enable the default-off EXL3 loader (also\n"
+                 "                  ONEBIT_EXL3=1): parse config + safetensors index, validate the EXL3 inventory and\n"
+                 "                  map tensors to graph slots; loader only, no EXL3 kernels yet (docs/serve.md)\n"
                  "                  [--allow-untested[=ID,...]] [--loom-community FILE]   also serve an UNTESTED community\n"
                  "                  Loom card (registry/loom-community.json, built in) for this .gguf: every entry, or the\n"
                  "                  named ones (ONEBIT_LOOM_ALLOW_UNTESTED); fetched on first use and sha256-checked; a\n"
@@ -6145,9 +6492,16 @@ void usage(FILE* out) {
                  "                  it directly, one hop (docs/serve.md)\n"
                  "                  [--llama-child]   serve the GGUF route with the HRX llama-server child instead of\n"
                  "                  in this process. The default since 12-13: one process, one binary, no child;\n"
-                 "                  features only the child implements (--mtp, --systemone,\n"
-                 "                  MoE streaming, RAG beside a chat model, a DFlash drafter) select it on their own\n"
+                 "                  features only the child implements (--systemone,\n"
+                 "                  MoE streaming, RAG beside a chat model) select it on their own\n"
                  "                  and say why. Kept for one release (engine#3847)\n"
+                 "                  [--native-only]   refuse a GGUF this engine cannot load natively instead of\n"
+                 "                  serving it through Lemonade's own backend (the default, engine#3849)\n"
+                 "                  [--through llamacpp]   serve through Lemonade's llamacpp (vulkan) backend even\n"
+                 "                  where native works, for an A/B; never counted native (docs/serve.md)\n"
+                 "                  [--lemonade-cache DIR]   lemond's cache dir, where its backends are installed\n"
+                 "                  (default: $LEMONADE_CACHE_DIR, $CACHE_DIRECTORY, $XDG_CACHE_HOME/lemonade,\n"
+                 "                  ~/.cache/lemonade, /var/cache/lemonade)\n"
                  "                  [--print-backend-env]   as --print-backend, but only the environment, one\n"
                  "                  NAME=VALUE line each (lemonade-hrx, stock Lemonade's HRX recipe: docs/lemonade.md)\n"
                  "  <model>: an NPU model directory (model.q4nx + npu/, or one a private NPU route serves),\n"
@@ -6460,6 +6814,15 @@ int run_models(int argc, char** argv) {
 
 int run_serve(int argc, char** argv) {
     Options o;
+    auto parse_reasoning_budget = [](const std::string& v) -> int {
+        try {
+            size_t pos = 0;
+            const long long n = std::stoll(v, &pos);
+            if (pos == v.size() && n >= -1 && n <= 0x7fffffffLL) return int(n);
+        } catch (...) {}
+        throw std::runtime_error("--reasoning-budget takes -1 (no default/unrestricted), 0 (close the thinking block "
+                                 "at once) or N > 0 tokens, not '" + v + "'");
+    };
     if (const char* e = std::getenv("ONEBIT_MEM_CHECK"); e && std::string(e) == "0") o.mem_check = false;
     // ONEBIT_PRECISE=1 is the same as --precise (every request re-prefills its conversation in full)
     if (const char* e = std::getenv("ONEBIT_PRECISE"); e && *e && std::string(e) != "0") o.precise = true;
@@ -6501,6 +6864,9 @@ int run_serve(int argc, char** argv) {
         else if (a == "--mtp") o.mtp = next();
         else if (a == "--no-mtp") o.no_mtp = true;
         else if (a == "--precise") o.precise = true;
+        else if (a == "--reasoning-budget") o.reasoning_budget = parse_reasoning_budget(next());
+        else if (a.rfind("--reasoning-budget=", 0) == 0)
+            o.reasoning_budget = parse_reasoning_budget(a.substr(std::string("--reasoning-budget=").size()));
         else if (a == "--dflash") o.dflash = next();
         else if (a == "--moe-slots") {
             const std::string v = next();
@@ -6604,6 +6970,7 @@ int run_serve(int argc, char** argv) {
         else if (a == "--loom-serve") o.loom_serve = next();
         else if (a == "--loom-cards") o.loom_cards = next();
         else if (a == "--no-loom") o.no_loom = true;
+        else if (a == "--exl3") o.exl3 = true;
         else if (a == "--no-fetch") o.no_fetch = true;
         else if (a == "--allow-untested") o.allow_untested.add("");
         else if (a.rfind("--allow-untested=", 0) == 0) o.allow_untested.add(a.substr(17));
@@ -6638,6 +7005,14 @@ int run_serve(int argc, char** argv) {
         else if (a == "--watchdog") o.watchdog.secs = std::stod(next());
         else if (a == "--watchdog-prompt-tps") o.watchdog.prompt_tps = std::stod(next());
         else if (a == "--lemonade-url") o.lemonade_url = next();
+        else if (a == "--native-only") o.native_only = true;
+        else if (a == "--through") {
+            o.through = next();
+            if (o.through != "llamacpp")
+                throw std::runtime_error("--through " + o.through + ": the serve-through fallback covers the llamacpp recipe "
+                                         "so far (engine#3849); the other recipes are listed in docs/serve.md");
+        }
+        else if (a == "--lemonade-cache") o.lemonade_cache = next();
         else if (a == "-h" || a == "--help") { usage(stdout); return 0; }
         else throw std::runtime_error("unknown option " + a);
 
@@ -6655,6 +7030,7 @@ int run_serve(int argc, char** argv) {
     if (!o.laya_models.empty()) {
 #if defined(ONEBIT_LAYA) && !defined(_WIN32)
         if (o.laya_model.empty() && !o.laya_auto) throw std::runtime_error("--laya-models needs --laya or --laya-model DIR");
+        refuse_unserved_through(o, false);
         return serve_models(o);
 #else
         throw std::runtime_error("--laya-models is not part of this build (Linux, -DONEBIT_LAYA=ON; docs/laya-models.md)");
@@ -6665,6 +7041,11 @@ int run_serve(int argc, char** argv) {
         throw std::runtime_error("--watchdog and --watchdog-prompt-tps take a number >= 0 (0 turns it off)");
     if (o.strict == StrictDevice::On && (o.device == "cpu" || o.device == "npu"))
         throw std::runtime_error("--strict-device needs --device hrx or auto: it refuses a graph that is not all on HRX");
+    if (o.reasoning_budget >= 0 && (!o.role.empty() || !o.embed.empty() || !o.rerank.empty())) {
+        const std::string what = !o.role.empty() ? "--" + o.role : (!o.embed.empty() ? "--embed" : "--rerank");
+        throw std::runtime_error("--reasoning-budget: " + what + " runs a model in a RAG role, where there is no "
+                                 "thinking block to budget; drop --reasoning-budget");
+    }
     // BACKLOG 364 (hermes-review 12-12): this refusal used to live in launch_for(), which runs AFTER the caller
     // printed its route decision -- so a command that never ran still left `1bit serve: route order X -> Y` in the
     // log. Two knobs that answer the same question cannot both be honoured (--device names the route, --route-order
@@ -6783,14 +7164,23 @@ int run_serve(int argc, char** argv) {
             "Inkling-2-Mini, Hy4-Flash and Ling-3.2-Air each have one. Qwen4-35B-A3B's -PLE-*.gguf beside the pack "
             "is only its PLE table -- attach it with --ple beside that GGUF, it is not a model (docs/serve.md)");
     }
-    if (osmos_pack(o.model)) {
-        // engine#3855: a pack is a folder with a manifest, so it is refused by structure, before any route decides.
-        // Its GGUF does load here; the pack does not, because the side files that make it a pack are libosmos' own.
-        throw std::runtime_error(o.model + " is a libosmos pack (osmos.json): the pack is the stock GGUF that "
-            "\"model\" names plus the side files libosmos' own runtime reads -- picks, a drafter, lsa, an overlay, an "
-            "external Engram table, an npu kernel set -- and none of those are read here, so serving it would be the "
-            "base model and not the pack. Serve the GGUF that osmos.json names (--device hrx or cpu), and pass the "
-            "pack's Engram table with --ple (docs/serve.md)");
+    if (onebit::osmos::is_pack(o.model)) {
+        // engine#3855: libosmos pack (osmos.json). Its model/shards are stock GGUF (or delta/patch reconstructed
+        // once into the model cache); the pack reader maps table/engram to --ple, a GGUF drafter to --mtp/--dflash,
+        // and names sidecars this engine does not consume instead of silently dropping them.
+        if (o.device == "npu")
+            throw std::runtime_error("--device npu serves an NPU pack or a Q4NX model directory; " +
+                                     fs::path(o.model).filename().string() +
+                                     " is a libosmos pack whose model is a GGUF, which the llama.cpp devices serve -- "
+                                     "pass --device hrx or cpu (nothing was assembled)");
+        onebit::osmos::Plan plan = onebit::osmos::prepare(o.model, q4nx_cache_root());
+        for (const auto& note : plan.notes) std::fprintf(stderr, "%s\n", note.c_str());
+        o.model = plan.model;
+        if (o.ple.empty()) o.ple = plan.ple;
+        else o.ple.insert(o.ple.end(), plan.ple.begin(), plan.ple.end());
+        if (o.mmproj.empty()) o.mmproj = plan.mmproj;
+        if (o.mtp.empty()) o.mtp = plan.mtp;
+        if (o.dflash.empty()) o.dflash = plan.dflash;
     }
 #ifdef ONEBIT_NPU_HOST
     // engine#3864: a vendor-compiled image pack is refused by name and structure, before any route decides.
@@ -6815,6 +7205,34 @@ int run_serve(int argc, char** argv) {
     if (o.role == "embedding" && loom_embed_enabled()) {
         std::string card, card_id, card_preset, card_why;
         if (loom_embedding_card_path(o.model, card, card_id, card_preset, card_why)) return serve_child(o);
+    }
+    // engine#4166 S4: an EXL3 checkpoint directory is detected positively before hf_pack, because it is a
+    // safetensors directory that hf2gguf must never touch (EXL3 is a Loom-native route; no conversion). The loader
+    // slice is default-off (--exl3 / ONEBIT_EXL3=1), parses config/index/headers and maps tensors only; no kernels.
+    if (onebit::exl3::is_exl3_dir(o.model)) {
+        const std::string dirname = fs::path(o.model).filename().string();
+        if (!onebit::exl3::enabled(o.exl3))
+            throw std::runtime_error("EXL3: " + dirname + " is an EXL3 quantised checkpoint; EXL3 loading is off by "
+                                     "default (pass --exl3 or set ONEBIT_EXL3=1); nothing was converted");
+        if (!(o.device.empty() || o.device == "auto" || o.device == "hrx"))
+            throw std::runtime_error("EXL3 requires the Loom route; --device " + o.device +
+                                     " has no EXL3 decoder (nothing converted)");
+        const char* no_loom_env = std::getenv("ONEBIT_NO_LOOM");
+        if (o.no_loom || (no_loom_env && *no_loom_env && std::string(no_loom_env) != "0"))
+            throw std::runtime_error("EXL3 requires the Loom route; --no-loom / ONEBIT_NO_LOOM=1 has no EXL3 decoder "
+                                     "(nothing converted)");
+        if (!o.through.empty())
+            throw std::runtime_error("EXL3 requires the Loom route; --through " + o.through +
+                                     " has no EXL3 decoder (nothing converted)");
+        const onebit::exl3::Plan plan = onebit::exl3::prepare(o.model);
+        std::fprintf(stderr, "%s\n", onebit::exl3::summary(plan).c_str());
+        if (o.print_backend) {
+            std::printf("%s\n", onebit::exl3::plan_json(plan).c_str());
+            return 0;
+        }
+        throw std::runtime_error("EXL3: mapped " + plan.hf_class + " -> " + plan.graph +
+                                 " with the S4 loader, but native EXL3 Loom kernels are not wired in this build yet "
+                                 "(loader only: nothing decoded, nothing converted)");
     }
     // engine#3857 item 2 (owner 12-20, the full #3847 bar): a Hugging Face safetensors checkpoint directory
     // (config.json + *.safetensors) is converted once into the model cache (BF16 GGUF, app/hf2gguf.h) and served
@@ -6849,6 +7267,7 @@ int run_serve(int argc, char** argv) {
         if (o.device == "npu") return serve_only("--device npu runs in serve's own process");
     }
 
+    refuse_unserved_through(o, true);   // every route below is decided by the model: a non-GGUF one cannot go through
     if (embed_serve::container(o.model) || (o.role == "embedding" && embed_serve::forward_encoder(o.model))) {
         // `--embedding -m <container> [--device npu|cpu]`: a 1-bit encoder container is served in-process by the
         // engine's own encoder, so it must be dispatched BEFORE the NPU-directory rules below (those are about
@@ -6982,6 +7401,7 @@ int run_serve(int argc, char** argv) {
                                                   "--kernels", kernels, "-p", std::to_string(o.port),
                                                   "--host", o.host};
                 if (!o.alias.empty()) { fargs.push_back("--alias"); fargs.push_back(o.alias); }
+                if (o.reasoning_budget >= 0) { fargs.push_back("--reasoning-budget"); fargs.push_back(std::to_string(o.reasoning_budget)); }
                 if (o.npu_streams > 1) { fargs.push_back("--npu-streams"); fargs.push_back(std::to_string(o.npu_streams)); }
                 // The forward owns the list of compiled targets and the refusal (app/forward_serve.cpp); serve
                 // only carries the operator's choice through, so there is one place that says which names exist.
@@ -7033,6 +7453,7 @@ int run_serve(int argc, char** argv) {
         // The NPU serves in process (unified.cpp).
         std::vector<std::string> args = {"-m", o.model, "-p", std::to_string(o.port), "--host", o.host};
         if (!o.alias.empty()) { args.push_back("--alias"); args.push_back(o.alias); }
+        if (o.reasoning_budget >= 0) { args.push_back("--reasoning-budget"); args.push_back(std::to_string(o.reasoning_budget)); }
         args.push_back("--load-queue-ms"); args.push_back(std::to_string(o.load_queue_ms));
         for (const auto& kv : o.npu_opts) { args.push_back("--opt"); args.push_back(kv); }
         std::vector<char*> av;
@@ -7147,6 +7568,7 @@ int run_serve(int argc, char** argv) {
         std::vector<std::string> args = {"-m", dir + "/model.q4nx", "--kernels", kernels,
                                          "-p", std::to_string(o.port), "--host", o.host};
         if (!o.alias.empty()) { args.push_back("--alias"); args.push_back(o.alias); }
+        if (o.reasoning_budget >= 0) { args.push_back("--reasoning-budget"); args.push_back(std::to_string(o.reasoning_budget)); }
         if (o.npu_streams > 1) { args.push_back("--npu-streams"); args.push_back(std::to_string(o.npu_streams)); }
         args.push_back("--load-queue-ms"); args.push_back(std::to_string(o.load_queue_ms));   // engine#2434
         std::vector<char*> av;

@@ -250,6 +250,11 @@ int main() {
     {
         const std::string prefix = dir + "/dev/accel";
         const std::string fake = dir + "/proc";
+        ::mkdir((dir + "/dev").c_str(), 0700);
+        ::mkdir(prefix.c_str(), 0700);
+        // the node files exist so a physical readlink target and the symlinked-spelling prefix both resolve
+        ::close(::open((prefix + "/accel0").c_str(), O_CREAT | O_WRONLY, 0600));
+        ::close(::open((prefix + "/accel1").c_str(), O_CREAT | O_WRONLY, 0600));
         auto link = [](const std::string& from, const std::string& to) {
             return ::symlink(to.c_str(), from.c_str()) == 0;
         };
@@ -272,6 +277,13 @@ int main() {
         expect(onebit::npu_device_users_in(fake, prefix, 4242) == std::vector<long>({4343, 4444}),
                "self is left out: naming the process that just failed is the engine#2434 bug");
         expect(onebit::npu_device_users_in(fake, "").empty(), "an empty prefix names nobody");
+        {
+            // a prefix spelled through a symlink names the same holders (a symlinked /tmp on some hosts)
+            const std::string via = dir + "/via-link";
+            expect(::symlink(dir.c_str(), via.c_str()) == 0, "the symlinked prefix spelling is in place");
+            expect(onebit::npu_device_users_in(fake, via + "/dev/accel") == std::vector<long>({4242, 4343, 4444}),
+                   "a prefix spelled through a symlink names the same holders");
+        }
         expect(onebit::npu_device_users_in("/nonexistent-proc", prefix).empty(), "a missing proc root names nobody");
         expect(onebit::npu_fd_target_is(prefix + "/accel0", prefix), "a child of the prefix is a match");
         expect(onebit::npu_fd_target_is(prefix, prefix), "the prefix itself is a match");

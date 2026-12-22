@@ -76,6 +76,17 @@ abandon() {  # <stream true|false>: send the long prompt and hang up after 2 s
         -d "{\"model\": \"plain\", \"stream\": $1, \"messages\": [{\"role\": \"user\", \"content\": \"$long\"}]}"
     true
 }
+wait_loom_active() {  # <serve log>: event wait (20 s deadline) until the fake loom-serve lists an active request
+    local log=$1 port i=0 body
+    port=$(sed -n 's/.*"event": "ready", "address": "127.0.0.1:\([0-9]*\)".*/\1/p' "$log" | tail -1)
+    [ -n "$port" ] || return 1
+    while [ "$i" -lt 200 ]; do
+        body=$(curl -s -m 2 -H 'X-Loom-Model: Org/Plain-Loom' "http://127.0.0.1:$port/v1/requests" 2>/dev/null) || body=
+        case $body in *'"phase": "active"'*) return 0 ;; esac
+        sleep 0.1; i=$((i + 1))
+    done
+    return 1
+}
 # seconds from now until a short chat is answered, retrying a 502/503 as a client would; "none" past <limit> s
 next_answer() {
     python3 - "$api" "$1" <<'PY'
@@ -102,6 +113,11 @@ print("none")
 PY
 }
 under() { [ "$1" != none ] && [ "${1#HTTP}" = "$1" ] && python3 -c "import sys; sys.exit(not float(sys.argv[1]) < float(sys.argv[2]))" "$1" "$2"; }
+wait_log() {  # <log> <regex>: bounded event wait (10 s) for a serve log line instead of a settle sleep
+    local i=0
+    while [ "$i" -lt 100 ]; do grep -qE "$2" "$1" 2>/dev/null && return 0; sleep 0.1; i=$((i + 1)); done
+    return 1
+}
 
 # --- the restart: streamed, then non-streamed ------------------------------------------------------------------------
 export FAKE_LOOM_PREFILL_SECS=300
@@ -134,7 +150,7 @@ if ONEBIT_LOOM_CANCEL_SECS=8 start "$scratch/free.log"; then
     abandon true
     t=$(next_answer 30)
     check "a 3 s prefill: the next request is answered (${t} s)" 'under "$t" 30'
-    sleep 1
+    wait_log "$scratch/free.log" "took the next request .* later: its slot is free" || true
     check "serve saw the slot free and did not restart loom-serve" \
         'grep -q "took the next request .* later: its slot is free" "$scratch/free.log" && ! grep -q "loom-serve restarted (pid" "$scratch/free.log" &&
          [ "$(wc -l <"$scratch/pids")" = 1 ]'
@@ -148,14 +164,19 @@ fi
 : >"$scratch/pids"
 export FAKE_LOOM_PREFILL_SECS=12
 if ONEBIT_LOOM_CANCEL_SECS=3 start "$scratch/other.log"; then
-    ( curl -s --max-time 90 -o "$scratch/b.out" -w '%{http_code}' "$api/v1/chat/completions" -H 'Content-Type: application/json' \
+    # long-request hang guard: 12 s prefill inside a thermal freeze can stretch far past 90 s wall (ctest trust
+    # run2 returned 000 at 90 s while the request was only frozen); 300 s still bounds a truly stuck request.
+    ( curl -s --max-time 300 -o "$scratch/b.out" -w '%{http_code}' "$api/v1/chat/completions" -H 'Content-Type: application/json' \
         -d "{\"model\": \"plain\", \"stream\": false, \"messages\": [{\"role\": \"user\", \"content\": \"$long\"}]}" >"$scratch/b.code" ) &
     bpid=$!
-    sleep 1
+    # event wait (20 s): B must be active at loom-serve before A is sent. A fixed sleep 1 raced B's slow
+    # start under load (trust run2: A reached serve first, so the cancel check found no earlier in-flight
+    # request and the held-restart log line never appeared).
+    wait_loom_active "$scratch/other.log" || { echo "FAIL SETUP B: B was not active at loom-serve within 20 s"; fail=1; }
     curl -s --max-time 2 -o /dev/null "$api/v1/chat/completions" -H 'Content-Type: application/json' \
         -d '{"model": "plain", "stream": true, "messages": [{"role": "user", "content": "hi"}]}'
     wait $bpid
-    sleep 1
+    wait_log "$scratch/other.log" "loom-serve moved on, nothing to restart" || true
     check "client B, which did not hang up, gets its answer ($(cat "$scratch/b.code"))" 'grep -q Paris "$scratch/b.out"'
     check "serve held the restart while B was in flight" \
         'grep -q "1 request(s) that started before it are still in flight: not restarting it" "$scratch/other.log"'
@@ -172,16 +193,18 @@ fi
 : >"$scratch/pids"
 export FAKE_LOOM_PREFILL_SECS=12
 if ONEBIT_LOOM_CANCEL_SECS=3 start "$scratch/later.log"; then
-    long_req() { curl -s --max-time 90 -o "$scratch/$1.out" -w '%{http_code}' "$api/v1/chat/completions" -H 'Content-Type: application/json' \
+    long_req() { curl -s --max-time 300 -o "$scratch/$1.out" -w '%{http_code}' "$api/v1/chat/completions" -H 'Content-Type: application/json' \
         -d "{\"model\": \"plain\", \"stream\": false, \"messages\": [{\"role\": \"user\", \"content\": \"$long\"}]}" >"$scratch/$1.code"; }
     long_req b & bpid=$!
-    sleep 0.5
+    wait_loom_active "$scratch/later.log" || { echo "FAIL SETUP B2: B was not active at loom-serve within 20 s"; fail=1; }
     curl -s --max-time 2 -o /dev/null "$api/v1/chat/completions" -H 'Content-Type: application/json' \
         -d '{"model": "plain", "stream": true, "messages": [{"role": "user", "content": "hi"}]}'
-    sleep 0.5
+    # event: wait for serve to evaluate X's hang-up while B is still in flight (the held-restart log line), instead
+    # of a fixed 0.5 s before sending C; then C starts while B is still being served.
+    wait_log "$scratch/later.log" "still in flight: not restarting it" || true
     long_req c & cpid=$!
     wait $bpid $cpid
-    sleep 1
+    wait_log "$scratch/later.log" "loom-serve moved on, nothing to restart|not restarting it" || true
     check "B gets its answer ($(cat "$scratch/b.code"))" 'grep -q Paris "$scratch/b.out"'
     check "C, which started after X and was being served, gets its answer ($(cat "$scratch/c.code"))" 'grep -q Paris "$scratch/c.out"'
     check "loom-serve never restarted, and serve says why" \

@@ -443,7 +443,7 @@ multiply the probe prices (3.460 ms/call for one shape in the same window) is ta
 
 What differs between those sessions is **not** the code, as far as the repository can say: since the build the 1.13×
 figures came from, exactly two commits touch this path — #1032, which adds the profiling that produced the numbers above,
-and #1047, the weight re-pack, 0.24 ms/call = 47 ms/pass (~5 % of a token) — the private NPU runtime the EP links against
+and #1047, the weight re-pack, 0.24 ms/call = 47 ms/pass (~5 % of a token) — the closed-source NPU runtime the EP links against
 is unchanged (files dated 2026-10-31), and the five design ELFs are byte-identical (md5s). Nor is the tree: the host arm
 of the window above ran at load1 1.3–1.6, the same load as the 1.2–1.4 the loss was taken at, and there the array is
 ahead — so the 1.13× loss does not reproduce at that load, although this window is not an arm-for-arm repeat of it

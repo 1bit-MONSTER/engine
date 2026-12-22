@@ -17,15 +17,16 @@
 //
 //
 //
-// engine#3848 PR 0: the embedded llama-server foundation.
+// engine#3848 PR 0 + multi-instance RAG: the embedded llama-server foundation.
 //
 // The fork's server already has the answering code: `llama_server_run_with_handle(common_params&,
 // argc, argv, llama_server_handle*)` runs one server instance on the calling thread without signal
 // handlers or model resolution, and `llama_server_stop(handle)` asks it to stop. This file owns the
-// process-wide lifecycle around it: environment merge/restore, the one-instance guard, the backend and
-// stream-session-manager setup/teardown that llama-server's main() would otherwise do, and a joined
-// server thread. No cpp-httplib type appears in this header or in the engine's callers: the server
-// owns its vendored httplib 0.69 on a loopback port and serve's 0.47 client only sends HTTP to it.
+// process-wide lifecycle around several such instances: environment merge/restore, the backend and
+// stream-session-manager setup/teardown that llama-server's main() would otherwise do, and one
+// joined server thread per handle. No cpp-httplib type appears in this header or in the engine's
+// callers: each server owns its vendored httplib 0.69 on a loopback port and serve's 0.47 client
+// only sends HTTP to it.
 
 #include "llama_embed.h"
 
@@ -43,6 +44,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -57,27 +59,35 @@
 
 namespace {
 
-struct env_save {
-    std::string key;
+// One variable's value before any embedded instance claimed it.
+struct env_original {
     bool had = false;
     std::string value;
 };
 
+// All instances and the process environment they share are guarded by g_mu. Each instance's stop
+// also takes its own state mutex so two stops race safely while other instances keep serving.
+struct embed_state;
+std::mutex g_mu;
+std::map<llama_embed_handle, std::shared_ptr<embed_state>> g_states;
+std::map<std::string, env_original> g_env_original;
+llama_embed_handle g_next_handle = 1;
+
 struct embed_state {
-    std::mutex        mu;
-    std::atomic<bool> active{false};   // start succeeded, until stop finishes
-    std::atomic<bool> exited{false};   // server thread returned
-    std::atomic<int>  rc{-999};
+    std::mutex mu;
+    bool stopped = false;
+    std::atomic<bool> exited{false};
+    std::atomic<int> rc{-999};
     std::unique_ptr<common_params> params;
     std::unique_ptr<llama_server_handle> handle;
     std::vector<std::string> argv_keep;
-    std::vector<char *>      argv_ptrs;
-    std::thread              th;
-    std::vector<env_save>    saved_env;
-    long                     server_tid = 0;
+    std::vector<char*> argv_ptrs;
+    std::thread th;
+    // Values this instance set (or inherited from another embedded instance's env_extra claim) and
+    // holds until it is the last active claimant.
+    std::map<std::string, std::string> env_values;
+    long server_tid = 0;
 };
-
-embed_state g;
 
 std::string env_key(const std::string & kv) {
     const size_t eq = kv.find('=');
@@ -89,89 +99,158 @@ std::string env_val(const std::string & kv) {
     return eq == std::string::npos ? std::string() : kv.substr(eq + 1);
 }
 
-void save_env(embed_state & s, const std::string & key) {
-    for (const auto & e : s.saved_env) {
-        if (e.key == key) return;
-    }
-    env_save e;
-    e.key = key;
-    if (const char * v = std::getenv(key.c_str())) {
-        e.had = true;
-        e.value = v;
-    }
-    s.saved_env.push_back(std::move(e));
-}
-
-void restore_env(embed_state & s) {
-    for (auto it = s.saved_env.rbegin(); it != s.saved_env.rend(); ++it) {
+void set_env_value(const std::string & key, const std::string & value) {
 #if defined(_WIN32)
-        if (it->had) _putenv_s(it->key.c_str(), it->value.c_str());
-        else _putenv_s(it->key.c_str(), "");
+    _putenv_s(key.c_str(), value.c_str());
 #else
-        if (it->had) ::setenv(it->key.c_str(), it->value.c_str(), 1);
-        else ::unsetenv(it->key.c_str());
+    ::setenv(key.c_str(), value.c_str(), 1);
 #endif
-    }
-    s.saved_env.clear();
 }
 
-// Same rule as serve's Child environment merge: env_extra fills only variables the process did not
-// already have; env_override replaces inherited values. Only keys that actually change are recorded
-// for restore when the embedded server stops.
-bool apply_env(embed_state & s, const std::vector<std::string> & env_extra,
-               const std::vector<std::string> & env_override) {
+void unset_env_value(const std::string & key) {
+#if defined(_WIN32)
+    _putenv_s(key.c_str(), "");
+#else
+    ::unsetenv(key.c_str());
+#endif
+}
+
+// The environment is process-global, so several embedded instances cannot each have a different
+// value for the same key. Merge each instance's env_extra/env_override against the ORIGINAL
+// environment (the value before any embedded instance claimed the key), the same way a child's
+// merge_env sees the serve process's environment:
+//  - env_extra is an offer: it applies only when the original environment did not have the key;
+//    if another active instance already claimed it, this instance holds the same value so stopping
+//    the first does not remove it from the second.
+//  - env_override always wins and must agree with any other active claimant.
+bool collect_env(const std::vector<std::string> & env_extra,
+                 const std::vector<std::string> & env_override,
+                 std::map<std::string, std::string> & out,
+                 std::string & err) {
+    out.clear();
+    auto active_value = [&](const std::string & key, std::string & value) -> bool {
+        for (const auto & it : g_states) {
+            const auto f = it.second->env_values.find(key);
+            if (f != it.second->env_values.end()) {
+                value = f->second;
+                return true;
+            }
+        }
+        return false;
+    };
     for (const auto & kv : env_extra) {
         const std::string key = env_key(kv);
         if (key.empty()) continue;
+        const auto orig = g_env_original.find(key);
+        if (orig != g_env_original.end()) {
+            if (orig->second.had) continue;  // the caller's original value wins
+            const char * cur = std::getenv(key.c_str());
+            out.emplace(key, cur != nullptr ? std::string(cur) : env_val(kv));
+            continue;
+        }
         if (std::getenv(key.c_str()) != nullptr) continue;
-        save_env(s, key);
-#if defined(_WIN32)
-        if (_putenv_s(key.c_str(), env_val(kv).c_str()) != 0) return false;
-#else
-        if (::setenv(key.c_str(), env_val(kv).c_str(), 1) != 0) return false;
-#endif
+        out.emplace(key, env_val(kv));
     }
     for (const auto & kv : env_override) {
         const std::string key = env_key(kv);
         if (key.empty()) continue;
-        save_env(s, key);
-#if defined(_WIN32)
-        if (_putenv_s(key.c_str(), env_val(kv).c_str()) != 0) return false;
-#else
-        if (::setenv(key.c_str(), env_val(kv).c_str(), 1) != 0) return false;
-#endif
+        const std::string value = env_val(kv);
+        std::string have;
+        if (active_value(key, have) && have != value) {
+            err = "environment variable " + key + " has conflicting values across embedded llama-server instances";
+            return false;
+        }
+        out[key] = value;
+    }
+    // An env_extra claim may still conflict with another instance's env_override on the same key.
+    for (const auto & kv : out) {
+        std::string have;
+        if (active_value(kv.first, have) && have != kv.second) {
+            err = "environment variable " + kv.first + " has conflicting values across embedded llama-server instances";
+            return false;
+        }
     }
     return true;
 }
 
+// Apply the instance's collected environment values under g_mu and record the original value of
+// each newly claimed key. Returns false if setenv fails (after rolling back this instance's keys).
+bool claim_env(embed_state & s, const std::map<std::string, std::string> & values, std::string & err) {
+    for (const auto & kv : values) {
+        if (g_env_original.find(kv.first) == g_env_original.end()) {
+            env_original orig;
+            if (const char * v = std::getenv(kv.first.c_str())) {
+                orig.had = true;
+                orig.value = v;
+            }
+            g_env_original.emplace(kv.first, std::move(orig));
+        }
+        set_env_value(kv.first, kv.second);
+        s.env_values.emplace(kv.first, kv.second);
+    }
+    for (const auto & kv : values) {
+        const char * cur = std::getenv(kv.first.c_str());
+        if (cur == nullptr || kv.second != cur) {
+            err = "cannot apply environment variable " + kv.first;
+            return false;
+        }
+    }
+    return true;
+}
+
+// Release this instance's claims: if another active instance holds the key, keep its value;
+// otherwise restore the original environment. Caller holds g_mu.
+void release_env(embed_state & s) {
+    for (const auto & kv : s.env_values) {
+        std::string other;
+        bool held = false;
+        for (const auto & it : g_states) {
+            if (it.second.get() == &s) continue;
+            const auto f = it.second->env_values.find(kv.first);
+            if (f != it.second->env_values.end()) {
+                other = f->second;
+                held = true;
+                break;
+            }
+        }
+        if (held) {
+            set_env_value(kv.first, other);
+            continue;
+        }
+        const auto orig = g_env_original.find(kv.first);
+        if (orig != g_env_original.end()) {
+            if (orig->second.had) set_env_value(kv.first, orig->second.value);
+            else unset_env_value(kv.first);
+            g_env_original.erase(orig);
+        }
+    }
+    s.env_values.clear();
+}
+
 }  // namespace
 
-bool onebit_llama_embed_start(const std::vector<std::string> & argv,
-                              const std::vector<std::string> & env_extra,
-                              const std::vector<std::string> & env_override,
-                              std::string & err) {
-    std::lock_guard<std::mutex> lk(g.mu);
-    if (g.active.load()) {
-        err = "an embedded llama-server instance is already running (one instance at a time: the fork's stream-session manager is process-global)";
-        return false;
-    }
+llama_embed_handle onebit_llama_embed_start(const std::vector<std::string> & argv,
+                                             const std::vector<std::string> & env_extra,
+                                             const std::vector<std::string> & env_override,
+                                             std::string & err) {
+    std::lock_guard<std::mutex> lk(g_mu);
     if (argv.empty()) {
         err = "embedded llama-server: empty argv";
-        return false;
+        return 0;
     }
-    // A previous stopped instance must have joined before a new one starts.
-    if (g.th.joinable()) g.th.join();
-    g.handle.reset();
-    g.params.reset();
-    g.argv_keep = argv;
-    g.argv_ptrs.clear();
-    g.argv_ptrs.reserve(g.argv_keep.size());
-    for (auto & a : g.argv_keep) g.argv_ptrs.push_back(a.data());
 
-    if (!apply_env(g, env_extra, env_override)) {
-        err = "embedded llama-server: cannot apply environment";
-        restore_env(g);
-        return false;
+    auto state = std::make_shared<embed_state>();
+    std::map<std::string, std::string> env_values;
+    if (!collect_env(env_extra, env_override, env_values, err)) return 0;
+
+    state->argv_keep = argv;
+    state->argv_ptrs.reserve(state->argv_keep.size());
+    for (auto & a : state->argv_keep) state->argv_ptrs.push_back(a.data());
+
+    if (!claim_env(*state, env_values, err)) {
+        // claims made before the failure are part of env_values; remove them under our lock
+        release_env(*state);
+        return 0;
     }
 
     static std::once_flag init_once;
@@ -182,13 +261,13 @@ bool onebit_llama_embed_start(const std::vector<std::string> & argv,
     // before the embedded fork loads its model (CPU builds have none, HRX packages have the module).
     onebit::onebit_llama_load_out_of_tree_backends();
 
-    g.params = std::make_unique<common_params>();
-    if (!common_params_parse(static_cast<int>(g.argv_ptrs.size()), g.argv_ptrs.data(), *g.params, LLAMA_EXAMPLE_SERVER)) {
+    state->params = std::make_unique<common_params>();
+    if (!common_params_parse(static_cast<int>(state->argv_ptrs.size()), state->argv_ptrs.data(), *state->params, LLAMA_EXAMPLE_SERVER)) {
         err = "embedded llama-server: common_params_parse failed for " + argv[0];
-        g.params.reset();
+        state->params.reset();
         llama_backend_free();
-        restore_env(g);
-        return false;
+        release_env(*state);
+        return 0;
     }
 
     server_stream_session_manager_start();
@@ -196,38 +275,61 @@ bool onebit_llama_embed_start(const std::vector<std::string> & argv,
     // The fork's common logger starts one process-wide worker thread on first use; create it before the
     // baseline count so a stop measures only the server's threads, not this persistent logger helper.
     (void) common_log_main();
-    g.handle = std::make_unique<llama_server_handle>();
-    g.exited.store(false);
-    g.rc.store(-999);
-    g.server_tid = 0;
-    g.active.store(true);
-    common_params * params = g.params.get();
-    llama_server_handle * handle = g.handle.get();
-    const int argc = static_cast<int>(g.argv_ptrs.size());
-    char ** av = g.argv_ptrs.data();
-    g.th = std::thread([params, handle, argc, av] {
+    state->handle = std::make_unique<llama_server_handle>();
+    state->exited.store(false);
+    state->rc.store(-999);
+    state->server_tid = 0;
+
+    const llama_embed_handle id = g_next_handle++;
+    g_states.emplace(id, state);
+
+    common_params * params = state->params.get();
+    llama_server_handle * handle = state->handle.get();
+    const int argc = static_cast<int>(state->argv_ptrs.size());
+    char ** av = state->argv_ptrs.data();
+    try {
+        state->th = std::thread([state, params, handle, argc, av] {
 #if defined(__linux__)
-        const long tid = static_cast<long>(::syscall(SYS_gettid));
-        if (tid > 0) g.server_tid = tid;
+            const long tid = static_cast<long>(::syscall(SYS_gettid));
+            if (tid > 0) state->server_tid = tid;
 #endif
-        const int rc = llama_server_run_with_handle(*params, argc, av, handle);
-        g.rc.store(rc);
-        g.exited.store(true);
-    });
-    return true;
+            const int rc = llama_server_run_with_handle(*params, argc, av, handle);
+            state->rc.store(rc);
+            state->exited.store(true);
+        });
+    } catch (const std::exception & e) {
+        err = std::string("embedded llama-server: cannot start server thread: ") + e.what();
+        g_states.erase(id);
+        state->handle.reset();
+        state->params.reset();
+        // server_stream_session_manager_start() was paired with a manager stop in the server clean_up
+        // that never ran; release the pair here as the fork's stop is also reference-counted.
+        server_stream_session_manager_stop();
+        llama_backend_free();
+        release_env(*state);
+        return 0;
+    }
+    return id;
 }
 
-void onebit_llama_embed_stop() {
-    std::lock_guard<std::mutex> lk(g.mu);
-    if (!g.active.load() && !g.th.joinable()) return;
-    if (g.handle) llama_server_stop(g.handle.get());
-    if (g.th.joinable()) g.th.join();
-    const int rc = g.rc.load();
+void onebit_llama_embed_stop(llama_embed_handle id) {
+    std::shared_ptr<embed_state> state;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        const auto it = g_states.find(id);
+        if (it == g_states.end()) return;
+        state = it->second;
+    }
+    std::lock_guard<std::mutex> state_lk(state->mu);
+    if (state->stopped) return;
+    if (state->handle) llama_server_stop(state->handle.get());
+    if (state->th.joinable()) state->th.join();
+    const int rc = state->rc.load();
     bool server_tid_gone = false;
 #if defined(__linux__)
-    if (g.server_tid > 0) {
+    if (state->server_tid > 0) {
         char path[128];
-        std::snprintf(path, sizeof path, "/proc/self/task/%ld", g.server_tid);
+        std::snprintf(path, sizeof path, "/proc/self/task/%ld", state->server_tid);
         // /proc may still show the exited task briefly after pthread_join returns; poll briefly so the log
         // reflects a joined thread rather than a procfs removal race (the test asserts gone=1).
         for (int i = 0; i < 200; ++i) {
@@ -237,22 +339,38 @@ void onebit_llama_embed_stop() {
     }
 #endif
     std::fprintf(stderr, "1bit serve: embedded llama-server stopped (thread joined, rc=%d, server_tid=%ld gone=%d)\n",
-                 rc, g.server_tid, int(server_tid_gone));
-    g.handle.reset();
-    g.params.reset();
-    g.argv_keep.clear();
-    g.argv_ptrs.clear();
-    restore_env(g);
-    g.active.store(false);
+                 rc, state->server_tid, int(server_tid_gone));
+    state->handle.reset();
+    state->params.reset();
+    state->argv_keep.clear();
+    state->argv_ptrs.clear();
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        release_env(*state);
+        g_states.erase(id);
+    }
+    state->stopped = true;
 }
 
-bool onebit_llama_embed_running() {
-    std::lock_guard<std::mutex> lk(g.mu);
-    return g.active.load() && !g.exited.load();
+bool onebit_llama_embed_running(llama_embed_handle id) {
+    std::shared_ptr<embed_state> state;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        const auto it = g_states.find(id);
+        if (it == g_states.end()) return false;
+        state = it->second;
+    }
+    return !state->exited.load();
 }
 
-int onebit_llama_embed_exit_status() {
-    std::lock_guard<std::mutex> lk(g.mu);
-    if (!g.exited.load()) return -1;
-    return g.rc.load();
+int onebit_llama_embed_exit_status(llama_embed_handle id) {
+    std::shared_ptr<embed_state> state;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        const auto it = g_states.find(id);
+        if (it == g_states.end()) return -1;
+        state = it->second;
+    }
+    if (!state->exited.load()) return -1;
+    return state->rc.load();
 }

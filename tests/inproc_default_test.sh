@@ -53,6 +53,10 @@ check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
 # process loads the MODEL, and the in-process loader is stricter than the child about a file's metadata
 # (`key not found in model: llama.context_length`). So the row takes a real GGUF, and skips (77) without one -- a row that
 # quietly tested nothing because its fixture could not load would be the failure mode this lane keeps removing.
+hrx_build=0
+if [ -f "$(dirname "$bin")/CMakeCache.txt" ] && grep -q '^ONEBIT_HRX:BOOL=ON' "$(dirname "$bin")/CMakeCache.txt" 2>/dev/null &&    ! grep -q '^ONEBIT_BINARY_DROP_HRX_BIN:[^=]*=.' "$(dirname "$bin")/CMakeCache.txt" 2>/dev/null; then
+    hrx_build=1
+fi
 model=${ONEBIT_INPROC_TEST_GGUF:-}
 if [ -z "$model" ] && [ -f /data/ci/hw-gate/models/Qwen3-0.6B-Q4_K_M.gguf ]; then
     model=/data/ci/hw-gate/models/Qwen3-0.6B-Q4_K_M.gguf
@@ -79,6 +83,7 @@ else
     check "the default route starts" "true"
     check "the default route says it serves in this process (embedded server)" 'grep -q "embedded in this process" "$scratch/inproc.log"'
     check "the default route spawns no llama-server child" '! grep -q "llama-server$" "$scratch/inproc.log"'
+    check "the default route is opt-in: no routed-expert streaming without --moe-slots" '! grep -q "streaming routed experts from" "$scratch/inproc.log"'
     # engine#3848 follow-up: the child's default is common_cpu_get_num_math() (physical cores), not llama.cpp's
     # library default GGML_DEFAULT_N_THREADS=4; the in-process route must resolve the same number at defaults.
     inproc_threads=$(sed -n 's/.*llama threadpool init, n_threads = \([0-9]*\).*/\1/p' "$scratch/inproc.log" | head -1)
@@ -147,8 +152,11 @@ for _ in $(seq 1 120); do grep -q "ready on http" "$scratch/env-child.log" && br
 check "the child sees the same LLAMA_ARG_THREADS=3" 'grep -q "llama threadpool init, n_threads = 3" "$scratch/env-child.log"'
 kill -9 $pe2 2>/dev/null; wait $pe2 2>/dev/null; pe2=
 
-# a flag nobody can find is a flag that does not exist: the help has to name it, next to the default it replaces
-check "--help documents --llama-child" '"$bin" serve --help 2>&1 | grep -q -- "--llama-child"'
+# a flag nobody can find is a flag that does not exist: the help has to name it, next to the default it replaces.
+# Capture the help first: under `set -o pipefail`, `serve --help | grep -q` lets grep exit at the matching line
+# while serve still writes the rest, so serve dies of SIGPIPE (141) and pipefail turns a successful match into FAIL.
+help_text=$("$bin" serve --help 2>&1)
+check "--help documents --llama-child" 'case "$help_text" in *"--llama-child"*) true;; *) false;; esac'
 
 # "the child is the fallback" has to mean a load the in-process path cannot do, not just a flag it cannot honour: a
 # header-only GGUF is the case that found it in build (`smoke_serve`, 12-13). The route must fall back, print why, and
@@ -159,6 +167,16 @@ def s(x): b = x.encode(); return struct.pack("<Q", len(b)) + b
 kv = s("general.architecture") + struct.pack("<I", 8) + s("llama")
 open(f"{sys.argv[1]}/header-only.gguf", "wb").write(b"GGUF" + struct.pack("<IQQ", 3, 0, 1) + kv)
 GGUF
+# engine#3848 MoE streaming row: on an HRX source build with a device, --moe-slots must stay in the
+# embedded server (the header-only fixture fails the embedded loader; no child fallback may be logged).
+if [ $hrx_build = 1 ] && [ -e /dev/kfd ]; then
+    "$bin" serve -m "$scratch/header-only.gguf" --device hrx --moe-slots 64 --port 0 >"$scratch/moe-route.log" 2>&1 &
+    pmoe=$!; PIDS="$PIDS $pmoe"
+    for _ in $(seq 1 120); do grep -q "embedded in this process" "$scratch/moe-route.log" && break; kill -0 $pmoe 2>/dev/null || break; sleep 0.25; done
+    check "--moe-slots on an HRX build stays in the embedded server (no child fallback)" \
+        'grep -q "embedded in this process" "$scratch/moe-route.log" && ! grep -q "on the llama-server child" "$scratch/moe-route.log"'
+    kill -9 $pmoe 2>/dev/null; wait $pmoe 2>/dev/null; pmoe=
+fi
 "$bin" serve -m "$scratch/header-only.gguf" --device cpu --port 0 >"$scratch/fallback.log" 2>&1 &
 pf=$!; PIDS="$PIDS $pf"
 sleep 3
@@ -178,7 +196,8 @@ check "dispatch followed the fallback and serve exits on the child's load failur
     '[ "$exited" = yes ] && grep -q "failed to load model" "$scratch/fallback.log"'
 kill -9 $pf 2>/dev/null; wait $pf 2>/dev/null
 
-# A GGUF that carries its own MTP head drafts by default on HRX. The in-process route has no drafting, so serving it
+# A GGUF that carries its own MTP head drafts on HRX when ONEBIT_DEFAULT_DRAFT=1 (opt-in release switch). The
+# in-process route has no drafting, so serving it
 # in-process would silently run the trunk with the head unused (llama logs "unused tensor blk.64.nextn..." and the
 # server answers, just without drafting). It must be handed to the child and say why -- the same rule as an explicit
 # --mtp. The header-only fixture declares qwen35.nextn_predict_layers=1 and the three nextn tensors the MTP graph reads.
@@ -192,7 +211,7 @@ for i, name in enumerate(("blk.64.nextn.eh_proj.weight", "blk.64.nextn.enorm.wei
     tens += s(name) + struct.pack("<I", 1) + struct.pack("<Q", 1) + struct.pack("<I", 0) + struct.pack("<Q", i * 4)
 open(f"{sys.argv[1]}/own-mtp.gguf", "wb").write(b"GGUF" + struct.pack("<IQQ", 3, 3, 2) + kv + tens)
 MTPGGUF
-"$bin" serve -m "$scratch/own-mtp.gguf" --device hrx --port 0 >"$scratch/own-mtp.log" 2>&1 &
+ONEBIT_DEFAULT_DRAFT=1 "$bin" serve -m "$scratch/own-mtp.gguf" --device hrx --port 0 >"$scratch/own-mtp.log" 2>&1 &
 pm=$!; PIDS="$PIDS $pm"
 sleep 3
 check "a model with its own MTP head is the child's, named (no silent in-process no-draft)" \
@@ -201,14 +220,14 @@ check "and it is not logged as an in-process route" '! grep -q "served in this p
 kill -9 $pm 2>/dev/null; wait $pm 2>/dev/null; pm=
 
 # The same model on a route that cannot draft with the head says so instead of running it silently unused.
-"$bin" serve -m "$scratch/own-mtp.gguf" --device cpu --port 0 >"$scratch/own-mtp-cpu.log" 2>&1 &
+ONEBIT_DEFAULT_DRAFT=1 "$bin" serve -m "$scratch/own-mtp.gguf" --device cpu --port 0 >"$scratch/own-mtp-cpu.log" 2>&1 &
 pc=$!; PIDS="$PIDS $pc"
 sleep 3
 check "a model with its own MTP head on cpu says drafting is off and why" \
     'grep -q "carries its own MTP head; serving without drafting: cpu has no own-MTP drafting" "$scratch/own-mtp-cpu.log"'
 kill -9 $pc 2>/dev/null; wait $pc 2>/dev/null; pc=
 
-"$bin" serve -m "$scratch/own-mtp.gguf" --device hrx --parallel 2 --port 0 >"$scratch/own-mtp-par.log" 2>&1 &
+ONEBIT_DEFAULT_DRAFT=1 "$bin" serve -m "$scratch/own-mtp.gguf" --device hrx --parallel 2 --port 0 >"$scratch/own-mtp-par.log" 2>&1 &
 pp=$!; PIDS="$PIDS $pp"
 sleep 3
 check "a model with its own MTP head with --parallel 2 says drafting is off and why" \
@@ -280,12 +299,25 @@ sleep 3
 check "a GGML_HRX_DISABLE the caller set wins in-process" 'grep -q "embedded in this process on cpu: ngl 0, GGML_HRX_DISABLE=0" "$scratch/dis.log"'
 kill -9 $pdis 2>/dev/null; wait $pdis 2>/dev/null
 
-# a child-only feature must be named rather than silently served differently (DFlash; --parallel is embedded now)
-"$bin" serve -m "$model" --device cpu --dflash "$scratch/nonexistent.gguf" --port 0 >"$scratch/childonly.log" 2>&1 &
-p3=$!; PIDS="$PIDS $p3"
-sleep 3
-check "a child-only feature (--dflash) names why the child is used" 'grep -q "on the llama-server child: a DFlash drafter" "$scratch/childonly.log"'
-kill -9 $p3 2>/dev/null; wait $p3 2>/dev/null; p3=
+# engine#3848 multi-instance RAG row: --embed/--rerank beside a chat model stay in the embedded server
+# (a missing model fails the embedded loader; it must not fall back to the child).
+for ragflag in --embed --rerank; do
+    tag=$(echo "$ragflag" | tr -d '-')
+    "$bin" serve -m "$model" --device cpu $ragflag "$scratch/nonexistent.gguf" --port 0 >"$scratch/$tag.log" 2>&1 &
+    prag=$!; PIDS="$PIDS $prag"
+    for _ in $(seq 1 120); do grep -q "embedded in this process" "$scratch/$tag.log" && break; sleep 0.25; done
+    check "RAG beside chat ($ragflag) stays in the embedded server (no child fallback)"         'grep -q "embedded in this process" "$scratch/'"$tag"'.log" && ! grep -q "on the llama-server child" "$scratch/'"$tag"'.log"'
+    kill -9 $prag 2>/dev/null; wait $prag 2>/dev/null; prag=
+done
+
+# engine#3848 --dflash row: a DFlash drafter is the embedded server's (a missing draft fails the embedded
+# loader, it must not fall back to the child).
+"$bin" serve -m "$model" --device cpu --dflash "$scratch/nonexistent.gguf" --port 0 >"$scratch/dflash.log" 2>&1 &
+pdf=$!; PIDS="$PIDS $pdf"
+for _ in $(seq 1 120); do grep -q "embedded in this process" "$scratch/dflash.log" && break; sleep 0.25; done
+check "--dflash route stays in the embedded server (no child fallback)" \
+    'grep -q "embedded in this process" "$scratch/dflash.log" && ! grep -q "on the llama-server child" "$scratch/dflash.log"'
+kill -9 $pdf 2>/dev/null; wait $pdf 2>/dev/null; pdf=
 
 # engine#3848 parallel row: --parallel N stays in the embedded server (N slots in one process)
 for par in 2 4; do
@@ -296,6 +328,15 @@ for par in 2 4; do
         'grep -q "embedded in this process" "$scratch/par$par.log" && ! grep -q "on the llama-server child" "$scratch/par$par.log"'
     kill -9 $ppar 2>/dev/null; wait $ppar 2>/dev/null; ppar=
 done
+
+# engine#3848 --mtp row: an explicit MTP drafter is the embedded server's (a missing head fails the embedded
+# loader, it must not fall back to the child).
+"$bin" serve -m "$model" --device cpu --mtp "$scratch/nonexistent.gguf" --port 0 >"$scratch/mtp.log" 2>&1 &
+pmt=$!; PIDS="$PIDS $pmt"
+for _ in $(seq 1 120); do grep -q "embedded in this process" "$scratch/mtp.log" && break; sleep 0.25; done
+check "--mtp route stays in the embedded server (no child fallback)" \
+    'grep -q "embedded in this process" "$scratch/mtp.log" && ! grep -q "on the llama-server child" "$scratch/mtp.log"'
+kill -9 $pmt 2>/dev/null; wait $pmt 2>/dev/null; pmt=
 
 # engine#3848 --mmproj row: the projector route is the embedded server's (an unreadable projector fails the
 # embedded loader, it must not fall back to the child).
@@ -329,7 +370,7 @@ for rflag in --embedding --reranking; do
 done
 
 # ... and the remaining answer-changing features: none may be accepted and ignored (LoRA has its own arm below).
-for flag in "--mtp $scratch/nonexistent.gguf" "--flash-attn on" "--prefix-cache-mb 64"; do
+for flag in "--flash-attn on" "--prefix-cache-mb 64"; do
     "$bin" serve -m "$model" --device cpu $flag --port 0 >"$scratch/answer.log" 2>&1 &
     pk=$!; PIDS="$PIDS $pk"
     sleep 3

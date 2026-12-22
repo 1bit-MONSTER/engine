@@ -44,7 +44,7 @@ recipe against the launch:
 | `device` | the backend's device is in the list |
 | `architecture` | the file's `general.architecture` is in the list |
 | `moe` | the file has (`true`) or lacks (`false`) an `<architecture>.expert_count` above 0 |
-| `drafter` | the drafter is in the list: `none`, `mtp` (`--mtp`) or `dflash` (`--dflash`) |
+| `drafter` | the drafter is in the list: `none`, `mtp` (explicit `--mtp`, or own head with `ONEBIT_DEFAULT_DRAFT=1`) or `dflash` (`--dflash`) |
 | `file_type` | the file's `general.file_type` is in the list of integers (quantisation: 143 = `PTQ1_0`, 142 = `PQ2_0`, 40 = `NVFP4`, 39 = `MXFP4`, 2 = mostly `Q4_0`) |
 | `gguf_keys` | every listed GGUF metadata key is present in the `-m` file (for example `prism.hadamard.version`, which PrismML's Hadamard-folded files carry and Qwen3.8 files do not) |
 
@@ -84,9 +84,9 @@ llama-server flag, and the prefill micro-batch:
 
 | id | matches | adds | measured |
 |---|---|---|---|
-| `qwen35-dflash-p-min-0` | `hrx`, `qwen35`, drafter `dflash` | `--spec-draft-p-min 0` | 56.6 / 30.8 / 20.6 tok/s code / prose / short with the Q8_0 drafter; a non-zero threshold cut prose to 22.5-23.3 |
-| `bonsai-ternary-mtp-n2` | `hrx`, `qwen35`, drafter `mtp`, `file_type` 128 / 129 / 141 / 142 / 143 (PrismML's ternary types) | `--spec-draft-n-max 2` | 40.4 / 38.3 / 30.4 / 34.7 tok/s (code / prose / short / translation) against 41.7 / 36.8 / 27.2 / 33.2 at 3 drafts: the ternary files accept 0.76 of 2-token drafts, so short answers and translation win at 2 and only code wants 3-4. Narrowed by `file_type`, not by `prism.hadamard.version`: `tools/hadamard_fold.py` stamps that key on any rotated file, so key matching also caught the rotated NVFP4 arms and cost them 10-15% of decode (n2 9.25 / 10.78 / 10.84 against n3 10.67 / 12.12 / 12.03 tok/s on the 27B rotated arm, HRX0, 461-token prompt, 128 greedy tokens). The file type also covers Ternary-Bonsai-1.7B, which ships without the `prism.hadamard` keys |
-| `qwen35-mtp-max-3` | `hrx`, `qwen35`, drafter `mtp` | `--spec-draft-n-max 3` (what serve's `--mtp-max 3` passes) | 32.6 / 26.9 / 28.0 tok/s; acceptance falls to 0.17-0.60 past 7 drafts, so do not raise it |
+| `qwen35-dflash-p-min-0` | `hrx`, `qwen35`, drafter `dflash` | `--spec-draft-p-min 0` | with `--dflash`: 56.6 / 30.8 / 20.6 tok/s code / prose / short with the Q8_0 drafter; a non-zero threshold cut prose to 22.5-23.3 |
+| `bonsai-ternary-mtp-n2` | `hrx`, `qwen35`, drafter `mtp`, `file_type` 128 / 129 / 141 / 142 / 143 (PrismML's ternary types) | `--spec-draft-n-max 2` | with `--mtp MTP/mtp-Qwen3.8-27B-Q4_0.gguf`: 40.4 / 38.3 / 30.4 / 34.7 tok/s (code / prose / short / translation) against 41.7 / 36.8 / 27.2 / 33.2 at 3 drafts: the ternary files accept 0.76 of 2-token drafts, so short answers and translation win at 2 and only code wants 3-4. Narrowed by `file_type`, not by `prism.hadamard.version`: `tools/hadamard_fold.py` stamps that key on any rotated file, so key matching also caught the rotated NVFP4 arms and cost them 10-15% of decode (n2 9.25 / 10.78 / 10.84 against n3 10.67 / 12.12 / 12.03 tok/s on the 27B rotated arm with own-MTP drafting on, HRX0, 461-token prompt, 128 greedy tokens). The file type also covers Ternary-Bonsai-1.7B, which ships without the `prism.hadamard` keys |
+| `qwen35-mtp-max-3` | `hrx`, `qwen35`, drafter `mtp` | `--spec-draft-n-max 3` (what serve's `--mtp-max 3` passes) | with own-MTP drafting enabled (`ONEBIT_DEFAULT_DRAFT=1` or explicit `--mtp`): 32.6 / 26.9 / 28.0 tok/s (12.1 / 12.1 / 12.5 without); acceptance falls to 0.17-0.60 past 7 drafts, so do not raise it |
 | `hrx-graph-program-cache-128` | `hrx`, `qwen4exp` | `GGML_HRX_GRAPH_PROGRAM_CACHE=128` | Flash-Next's decode graph needs 66 programs against a default limit of 64 (933 and 779 trims in two 40-minute 18.8k runs), and one program that is not resident costs 41 ms (44-1584 nodes, warm, flat in graph size): ~4 ms/step at the observed ~1 trim per 10 steps, ~41 ms/step if it were 1 per step. The tok/s row itself is not measured - the 76.33 GiB file needs the whole box |
 | `qwen4exp-hrx-ub2048` | `hrx`, `qwen4exp` | `-ub 2048` | product path pp4096 205.05 vs 101.05 tok/s at `-ub 512` (2.03x; UD-IQ4_XS, ctx 16384, one library), pp512 183.76 vs 133.38; `llama-bench` on UD-IQ3_XXS pp4096 548.94 vs 343.71 (1.60x), pp512 tied (703 vs 710). The routed expert GEMMs are 34 % of prefill device time and see about 10 rows per expert at 512 (10 of 512 experts per token). Scoped to `qwen4exp`: Qwen3-Coder-30B-A3B loses 12 % at pp512 with 2048, and dense models are fastest at 512 |
 
@@ -94,6 +94,11 @@ llama.cpp caps the micro-batch at the batch (`n_ubatch = min(n_batch, n_ubatch)`
 `qwen4exp-hrx-ub2048` takes effect only at a batch of 2048 or more. That is llama-server's default,
 and serve sets no `-b` for a chat model; a `LLAMA_ARG_BATCH` below 2048 in the environment lowers it
 without a message.
+
+A recipe's `-ub 2048` can make a large-context launch too big for the host score buffers (see
+"Pre-flight reprice of the final launch" in `docs/serve.md`): serve drops it back to 512 for that
+launch, with one `1bit serve: memory: preflight: ...` line, and `ONEBIT_NO_PREFLIGHT_REPRICE=1` keeps
+the recipe's value.
 
 Both carry their full `measured` line in `config/recipes.json`. Older recipes were measured on build
 RFC #213 stage 3 removed: `rotated-moe-ub1024` and `rocm-dflash-p-min-0.4` (the lean ROCm build). New

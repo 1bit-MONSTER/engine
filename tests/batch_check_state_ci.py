@@ -550,7 +550,7 @@ def main():
         if family in ("lfm3", "qwen2", "qwen2vl", "qwen2_untied", "hy_v3", "hy_v3_sgate"):
             env["ONEBIT_TEST_LOGITS_OUT"] = logits_out
         env.pop("NPU_INFER_HOST_GEMM", None)   # init_host is host-GEMM already; nothing else should steer it
-        r = subprocess.run([sys.argv[1]], env=env, capture_output=True, text=True, timeout=110)
+        r = subprocess.run([sys.argv[1]], env=env, capture_output=True, text=True, timeout=300)
         for line in (r.stdout + r.stderr).splitlines():
             if (line.startswith(("PASS", "FAIL", "SKIP", "ALL PASS", "FAILED", "[batchcheck]", "ok:")) or
                     "short-convolution" in line or "linear/GDN" in line or "linear_attention" in line):

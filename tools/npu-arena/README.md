@@ -26,7 +26,7 @@ for that phase's bytes.  So the arena measures that ceiling first (`ceiling.sh`)
 judged against it rather than against another design class.  The layout that the engine ships today
 (`q4nx_weight_layout: "b8"`, npu/forward/include/q4nx_weight_layout.h) came out of this harness, and
 the remaining work is the stream structure (all 32 cores, N partitioned across rows) and a packed
-2-bit ternary weight stream; the measured records and the probe kernel live in the private kernel
+2-bit ternary weight stream; the measured records and the probe kernel live in the closed-source kernel
 tree (npu-kernels) with the rest of the ELF material.
 
 `ceiling.sh` (phase 1) runs the per-phase DMA ceiling probe: the phase's own objectfifos, taps,
@@ -45,7 +45,7 @@ rows).  Its output is `CEILING.md`; every later leaderboard row reports "% of ce
     tasks/<PHASE>/        kernel/ (the leader's source), harness/ (frozen), README.md, SKILLS.md
     oracle.sh             rebuild from source -> byte-exact -> GB/s
     submissions/<PHASE>/  leader.elf + leader-src (the code a submission must start from)
-    (records)             the leaderboard and harvest tables live in the private kernel tree
+    (records)             the leaderboard and harvest tables live in the closed-source kernel tree
 
 Phases for the 27B geometry (H=5120, IM=17408), decode tile M=16:
 
@@ -80,7 +80,7 @@ device run in `gpu-hold -l "npu arena"`, and prints the leaderboard row on ACCEP
 4. **Same bytes.** A submission may not shrink the weight stream by changing the data format
    (the harness's B is the engine's packed int8 B). Changing *how* those bytes are moved is the
    whole point; changing *what* is computed is out of scope for this arena.
-5. Accepted entries and the technique behind each one are recorded in the private kernel tree
+5. Accepted entries and the technique behind each one are recorded in the closed-source kernel tree
    (npu-kernels: `LEADERBOARD.md`, `HARVEST.md`), and the winner becomes the new `leader.elf` so the
    next entry has to beat it.
 

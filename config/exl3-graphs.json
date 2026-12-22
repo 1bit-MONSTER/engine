@@ -1,0 +1,261 @@
+{
+ "about": "EXL3 checkpoint classes the S4 loader maps to engine graphs (config/exl3-graphs.json, compiled in; docs/serve.md). One reviewed entry per class: config.json `architectures[0]` + `model_type`, the config geometry keys required for the graph, and the ordered HF tensor-name patterns -> graph slots. A class absent here is refused by name; tensor names are never aliased by similarity. Presence of a refused_feature in a checkpoint is recorded in the plan (vision/MTP tensors are mapped to their own slots so the inventory is complete; serving them refuses until an S3/S4 row covers them).",
+ "classes": {
+  "Qwen2ForCausalLM": {
+   "model_type": "qwen2",
+   "graph": "qwen2",
+   "text_config": false,
+   "config_required": [
+    "hidden_size",
+    "intermediate_size",
+    "num_hidden_layers",
+    "num_attention_heads",
+    "num_key_value_heads",
+    "vocab_size",
+    "max_position_embeddings",
+    "rms_norm_eps",
+    "bos_token_id",
+    "eos_token_id"
+   ],
+   "config_optional": [
+    "head_dim",
+    "rope_theta",
+    "rope_scaling",
+    "tie_word_embeddings"
+   ],
+   "supported_features": [
+    "dense",
+    "embedding",
+    "lm_head",
+    "bias"
+   ],
+   "refused_features": [],
+   "patterns": [
+    {
+     "match": "model.embed_tokens.weight",
+     "slot": "embed_tokens",
+     "kind": "tensor"
+    },
+    {
+     "match": "lm_head",
+     "slot": "lm_head",
+     "kind": "linear"
+    },
+    {
+     "match": "model.norm.weight",
+     "slot": "final_norm",
+     "kind": "tensor"
+    },
+    {
+     "match": "model.layers.{i}.input_layernorm.weight",
+     "slot": "layers.{i}.input_norm",
+     "kind": "tensor"
+    },
+    {
+     "match": "model.layers.{i}.post_attention_layernorm.weight",
+     "slot": "layers.{i}.post_attn_norm",
+     "kind": "tensor"
+    },
+    {
+     "match": "model.layers.{i}.self_attn.q_proj",
+     "slot": "layers.{i}.self_attn.q",
+     "kind": "linear"
+    },
+    {
+     "match": "model.layers.{i}.self_attn.k_proj",
+     "slot": "layers.{i}.self_attn.k",
+     "kind": "linear"
+    },
+    {
+     "match": "model.layers.{i}.self_attn.v_proj",
+     "slot": "layers.{i}.self_attn.v",
+     "kind": "linear"
+    },
+    {
+     "match": "model.layers.{i}.self_attn.o_proj",
+     "slot": "layers.{i}.self_attn.o",
+     "kind": "linear"
+    },
+    {
+     "match": "model.layers.{i}.mlp.gate_proj",
+     "slot": "layers.{i}.mlp.gate",
+     "kind": "linear"
+    },
+    {
+     "match": "model.layers.{i}.mlp.up_proj",
+     "slot": "layers.{i}.mlp.up",
+     "kind": "linear"
+    },
+    {
+     "match": "model.layers.{i}.mlp.down_proj",
+     "slot": "layers.{i}.mlp.down",
+     "kind": "linear"
+    }
+   ]
+  },
+  "Qwen3_5ForConditionalGeneration": {
+   "model_type": "qwen3_5",
+   "graph": "qwen35",
+   "text_config": true,
+   "config_required": [
+    "hidden_size",
+    "intermediate_size",
+    "num_hidden_layers",
+    "num_attention_heads",
+    "num_key_value_heads",
+    "vocab_size",
+    "max_position_embeddings",
+    "rms_norm_eps",
+    "bos_token_id",
+    "eos_token_id"
+   ],
+   "config_optional": [
+    "head_dim",
+    "rope_theta",
+    "rope_scaling",
+    "tie_word_embeddings",
+    "full_attention_interval",
+    "layer_types"
+   ],
+   "supported_features": [
+    "dense",
+    "embedding",
+    "lm_head",
+    "bias"
+   ],
+   "refused_features": [
+    "vision",
+    "mtp"
+   ],
+   "patterns": [
+    {
+     "match": "model.language_model.embed_tokens.weight",
+     "slot": "embed_tokens",
+     "kind": "tensor"
+    },
+    {
+     "match": "lm_head",
+     "slot": "lm_head",
+     "kind": "linear"
+    },
+    {
+     "match": "model.language_model.norm.weight",
+     "slot": "final_norm",
+     "kind": "tensor"
+    },
+    {
+     "match": "model.language_model.layers.{i}.input_layernorm.weight",
+     "slot": "layers.{i}.input_norm",
+     "kind": "tensor"
+    },
+    {
+     "match": "model.language_model.layers.{i}.post_attention_layernorm.weight",
+     "slot": "layers.{i}.post_attn_norm",
+     "kind": "tensor"
+    },
+    {
+     "match": "model.language_model.layers.{i}.linear_attn.norm.weight",
+     "slot": "layers.{i}.linear_attn.norm",
+     "kind": "tensor"
+    },
+    {
+     "match": "model.language_model.layers.{i}.linear_attn.A_log",
+     "slot": "layers.{i}.linear_attn.A_log",
+     "kind": "tensor"
+    },
+    {
+     "match": "model.language_model.layers.{i}.linear_attn.conv1d.weight",
+     "slot": "layers.{i}.linear_attn.conv1d",
+     "kind": "tensor"
+    },
+    {
+     "match": "model.language_model.layers.{i}.linear_attn.dt_bias",
+     "slot": "layers.{i}.linear_attn.dt_bias",
+     "kind": "tensor"
+    },
+    {
+     "match": "model.language_model.layers.{i}.linear_attn.in_proj_a.weight",
+     "slot": "layers.{i}.linear_attn.in_proj_a",
+     "kind": "tensor"
+    },
+    {
+     "match": "model.language_model.layers.{i}.linear_attn.in_proj_b.weight",
+     "slot": "layers.{i}.linear_attn.in_proj_b",
+     "kind": "tensor"
+    },
+    {
+     "match": "model.language_model.layers.{i}.linear_attn.in_proj_qkv",
+     "slot": "layers.{i}.linear_attn.in_proj_qkv",
+     "kind": "linear"
+    },
+    {
+     "match": "model.language_model.layers.{i}.linear_attn.in_proj_z",
+     "slot": "layers.{i}.linear_attn.in_proj_z",
+     "kind": "linear"
+    },
+    {
+     "match": "model.language_model.layers.{i}.linear_attn.out_proj",
+     "slot": "layers.{i}.linear_attn.out_proj",
+     "kind": "linear"
+    },
+    {
+     "match": "model.language_model.layers.{i}.self_attn.q_norm.weight",
+     "slot": "layers.{i}.self_attn.q_norm",
+     "kind": "tensor"
+    },
+    {
+     "match": "model.language_model.layers.{i}.self_attn.k_norm.weight",
+     "slot": "layers.{i}.self_attn.k_norm",
+     "kind": "tensor"
+    },
+    {
+     "match": "model.language_model.layers.{i}.self_attn.q_proj",
+     "slot": "layers.{i}.self_attn.q",
+     "kind": "linear"
+    },
+    {
+     "match": "model.language_model.layers.{i}.self_attn.k_proj",
+     "slot": "layers.{i}.self_attn.k",
+     "kind": "linear"
+    },
+    {
+     "match": "model.language_model.layers.{i}.self_attn.v_proj",
+     "slot": "layers.{i}.self_attn.v",
+     "kind": "linear"
+    },
+    {
+     "match": "model.language_model.layers.{i}.self_attn.o_proj",
+     "slot": "layers.{i}.self_attn.o",
+     "kind": "linear"
+    },
+    {
+     "match": "model.language_model.layers.{i}.mlp.gate_proj",
+     "slot": "layers.{i}.mlp.gate",
+     "kind": "linear"
+    },
+    {
+     "match": "model.language_model.layers.{i}.mlp.up_proj",
+     "slot": "layers.{i}.mlp.up",
+     "kind": "linear"
+    },
+    {
+     "match": "model.language_model.layers.{i}.mlp.down_proj",
+     "slot": "layers.{i}.mlp.down",
+     "kind": "linear"
+    },
+    {
+     "match": "mtp.{rest}",
+     "slot": "mtp.{rest}",
+     "kind": "any",
+     "feature": "mtp"
+    },
+    {
+     "match": "model.visual.{rest}",
+     "slot": "vision.{rest}",
+     "kind": "any",
+     "feature": "vision"
+    }
+   ]
+  }
+ }
+}

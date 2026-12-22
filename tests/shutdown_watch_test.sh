@@ -27,11 +27,16 @@ t=$(mktemp -d) || exit 1
 bad=0
 trap 'rm -rf "${t:?}"' EXIT
 check() { if [ "$1" = 0 ]; then echo "ok   $2"; else echo "FAIL $2"; bad=$((bad + 1)); fi; }
+# The watcher probes `read -t` to tell busybox ash (has it) from dash (no -t, exit 2). On a host whose /bin/sh
+# is bash, `read -t 0` succeeds and selects the fifo tick, so the fake-sleep arms below would never call their
+# fake sleep. Run the non-ash arms under dash when /bin/sh is bash and dash exists (CI's /bin/sh is dash).
+SH=sh
+if [ "$(readlink -f /bin/sh 2>/dev/null)" = /bin/bash ] && command -v dash > /dev/null 2>&1; then SH=dash; fi
 
 # 1. the watcher on a stand-in rc.shutdown: a script that runs `sleep 4` (a step that stalls), then `sleep 1`
-printf 'sleep 4\nsleep 1\n' > "$t/rc"
+printf 'sleep 4\nsleep 3\n' > "$t/rc"
 sh "$t/rc" & rc=$!
-ONEBIT_KMSG=$t/kmsg ONEBIT_WATCH_FIRST=2 sh "$watch" "$rc"
+ONEBIT_KMSG=$t/kmsg ONEBIT_WATCH_FIRST=2 "$SH" "$watch" "$rc"
 check $? "the watcher exits 0 once rc.shutdown has ended"
 wait "$rc" 2> /dev/null
 cat "$t/kmsg"
@@ -39,7 +44,7 @@ grep -q "^1bit-shutdown: watching rc.shutdown $rc\$" "$t/kmsg"; check $? "it say
 grep -qE '^1bit-shutdown: step [0-9]+ sleep 4$' "$t/kmsg"; check $? "the stalling step is named with its command line"
 grep -qE '^1bit-shutdown: still in [0-9]+ sleep 4 after 2 s, state [A-Z], wchan [^?]' "$t/kmsg"
 check $? "a step past the threshold gets its state and wchan"
-grep -qE '^1bit-shutdown: step [0-9]+ sleep 1$' "$t/kmsg"; check $? "the next step is named when it starts"
+grep -qE '^1bit-shutdown: step [0-9]+ sleep 3$' "$t/kmsg"; check $? "the next step is named when it starts"
 grep -q "^1bit-shutdown: rc.shutdown $rc finished\$" "$t/kmsg"; check $? "the end of rc.shutdown is said"
 [ "$(grep -c 'step [0-9]* sleep 4$' "$t/kmsg")" = 1 ]; check $? "a step is named once, not every second"
 ! grep -qv '^1bit-shutdown: ' "$t/kmsg"; check $? "every record is one whole line (one write each)"
@@ -47,7 +52,7 @@ grep -q "^1bit-shutdown: rc.shutdown $rc finished\$" "$t/kmsg"; check $? "the en
 # 1b. v2: a heartbeat while rc.shutdown waits, and a SIGTERM (rc.shutdown's kill loop) is said before the watcher exits
 printf 'sleep 5\n' > "$t/rc2"
 sh "$t/rc2" & rc2=$!
-ONEBIT_KMSG=$t/kmsg2 ONEBIT_WATCH_FIRST=60 ONEBIT_WATCH_HEARTBEAT=2 sh "$watch" "$rc2" & w2=$!
+ONEBIT_KMSG=$t/kmsg2 ONEBIT_WATCH_FIRST=60 ONEBIT_WATCH_HEARTBEAT=2 "$SH" "$watch" "$rc2" & w2=$!
 sleep 3
 kill -TERM "$w2"; wait "$w2" 2> /dev/null; wait "$rc2" 2> /dev/null
 cat "$t/kmsg2"
@@ -81,17 +86,40 @@ sh "$hook" "$t/old"; [ "$(grep -c '1bit-shutdown-heartbeat \$\$' "$t/old")" = 1 
 check $? "an rc.shutdown hooked before #3361 gets the heartbeat too, and keeps one watcher line"
 
 # 3. engine#3361: the heartbeat on a stand-in rc.shutdown that loses its step watcher, then stalls in `sleep 9`
-printf '#!/bin/sh\nsleep 30\n' > "$t/1bit-shutdown-watch"; chmod +x "$t/1bit-shutdown-watch"
-printf '#!/bin/sh\n"%s" & w=$!\nsleep 3\nkill $w\nsleep 9\n' "$t/1bit-shutdown-watch" > "$t/rc4"
+# arm 3 event-gated: the step watcher is killed when the test releases gate4a, then rc.shutdown blocks in `read` on
+# gate4b (one stable step, no transient `sleep` children changing the leaf), and the test releases gate4b after the
+# heartbeat has fired sysrq w and printed the stack dump. No fixed 1 s/2 s/9 s fences; a thermal freeze stretches
+# the bounded polls, not the arm's ordering.
+mkfifo "$t/gate4a"
+printf '#!/bin/sh\necho $$ > "%s"\nsleep 30\n' "$t/wpid4" > "$t/1bit-shutdown-watch"; chmod +x "$t/1bit-shutdown-watch"
+# rc.shutdown waits on gate4a for the test's signal, kills its step watcher, then sits in a long-lived sleep child
+# (the stable step leaf the heartbeat names) until the test kills that child after sysrq w.
+printf '#!/bin/sh\n"%s" & w=$!\nread _ < "%s"\nkill $w\nsleep 300 & s=$!\necho $s > "%s"\nwait $s\n' \
+    "$t/1bit-shutdown-watch" "$t/gate4a" "$t/step4pid" > "$t/rc4"
 sh "$t/rc4" & rc4=$!
-sleep 1
-( ONEBIT_KMSG="$t/kmsg4" ONEBIT_SYSRQ="$t/sysrq" ONEBIT_HB_DIR="$t/hbdir" ONEBIT_HB_PERIOD=2 ONEBIT_HB_W=3 ONEBIT_HB_STACKS=5 \
-    sh "$hb" $rc4 < /dev/null > /dev/null 2>&1 & )
-sleep 2
-hbpid=$(sed -n 's/^1bit-shutdown-hb: watching rc.shutdown [0-9]* as \([0-9]*\) .*/\1/p' "$t/kmsg4")
+_i=0; while [ ! -s "$t/wpid4" ] && [ "$_i" -lt 200 ]; do sleep 0.1; _i=$((_i + 1)); done
+( ONEBIT_HB_SPIN_FLAG="$t/none" ONEBIT_KMSG="$t/kmsg4" ONEBIT_SYSRQ="$t/sysrq" ONEBIT_HB_DIR="$t/hbdir" ONEBIT_HB_PERIOD=2 ONEBIT_HB_W=3 ONEBIT_HB_STACKS=5 \
+    "$SH" "$hb" $rc4 < /dev/null > /dev/null 2>&1 & )
+hbpid=
+_i=0; while [ -z "$hbpid" ] && [ "$_i" -lt 300 ]; do
+    hbpid=$(sed -n 's/^1bit-shutdown-hb: watching rc.shutdown [0-9]* as \([0-9]*\) .*/\1/p' "$t/kmsg4" 2> /dev/null)
+    [ -n "$hbpid" ] || sleep 0.1
+    _i=$((_i + 1))
+done
 [ -n "$hbpid" ] && kill -TERM "$hbpid" 2> /dev/null
+printf '\n' > "$t/gate4a"   # rc.shutdown kills its step watcher, then waits in a stable sleep child
+# wait for both sysrq w and the later stack dump (ONEBIT_HB_STACKS=5 needs the step still sitting still), with a
+# bounded deadline, before ending rc.shutdown
+_i=0
+while [ "$_i" -lt 1200 ]; do
+    [ "$(cat "$t/sysrq" 2> /dev/null)" = w ] &&
+        grep -q "stacks of its chain and of every D/R task" "$t/kmsg4" 2> /dev/null && break
+    sleep 0.1; _i=$((_i + 1))
+done
+step4=$(cat "$t/step4pid" 2> /dev/null)
+[ -n "$step4" ] && kill -TERM "$step4" 2> /dev/null   # sysrq w + stacks seen (or deadline): let rc.shutdown end
 wait $rc4
-for i in 1 2 3 4 5 6; do grep -q "finished" "$t/kmsg4" 2> /dev/null && break; sleep 1; done
+_i=0; while ! grep -q "finished" "$t/kmsg4" 2> /dev/null && [ "$_i" -lt 600 ]; do sleep 0.1; _i=$((_i + 1)); done
 grep -q "^1bit-shutdown-hb: step watcher [0-9]* is GONE (rc.shutdown in [0-9]* " "$t/kmsg4"
 check $? "it says when the step watcher disappears, and where rc.shutdown was then"
 grep -qE "^1bit-shutdown-hb: alive: rc.shutdown in [0-9]+ \[sleep\] state S" "$t/kmsg4" && ! grep -q "alive: .*\[1bit-shutdown-w\]" "$t/kmsg4"
@@ -105,24 +133,54 @@ check $? "it ticks once a second, it does not spin (a 13 s shutdown, a 2 s perio
 # a tick that returns at once (here: a fake `sleep` that does not sleep) is caught and replaced
 mkdir -p "$t/fastbin"; printf '#!/bin/sh\nexit 0\n' > "$t/fastbin/sleep"; chmod +x "$t/fastbin/sleep"
 printf '#!/bin/sh\n/bin/sleep 3\n' > "$t/rc5"; sh "$t/rc5" & rc5=$!
-( PATH="$t/fastbin:$PATH" ONEBIT_KMSG="$t/kmsg5" ONEBIT_SYSRQ="$t/sysrq5" ONEBIT_HB_DIR="$t/hbdir5" ONEBIT_HB_PERIOD=100 \
-    sh "$hb" $rc5 < /dev/null > /dev/null 2>&1 & )
+( PATH="$t/fastbin:$PATH" ONEBIT_HB_MOVED=1 ONEBIT_HB_SPIN_FLAG="$t/none" ONEBIT_KMSG="$t/kmsg5" ONEBIT_SYSRQ="$t/sysrq5" ONEBIT_HB_DIR="$t/hbdir5" ONEBIT_HB_PERIOD=100 \
+    "$SH" "$hb" $rc5 < /dev/null > /dev/null 2>&1 & )
 wait $rc5; sleep 2
 [ "$(grep -c "tick returned at once; falling back to /bin/sleep" "$t/kmsg5")" = 1 ] && grep -q "rc.shutdown $rc5 finished" "$t/kmsg5"
 check $? "a tick that returns at once is caught ONCE (more than 3 in a second -> /bin/sleep) and it still ends with rc.shutdown"
+# an uptime fraction of .08/.09 is a leading-zero number: $(( ... )) reads it as octal and aborts a non-interactive
+# shell, which killed the heartbeat's tick guard on 2 % of ticks (review of #4757). A fake /proc with a fixed
+# 4242.08 uptime requires the heartbeat to keep ticking (dash, busybox ash; here $SH).
+mkdir -p "$t/proc8/4242"
+printf '4242.08 4242.00\n' > "$t/proc8/uptime"
+printf '4242 (rc8) S 1 1 1 0 -1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n' > "$t/proc8/4242/stat"
+( ONEBIT_PROC="$t/proc8" ONEBIT_HB_MOVED=1 ONEBIT_HB_SPIN_FLAG="$t/none" ONEBIT_KMSG="$t/kmsg8" ONEBIT_SYSRQ="$t/sysrq8" \
+    ONEBIT_HB_DIR="$t/hbdir8" ONEBIT_HB_PERIOD=1 "$SH" "$hb" 4242 < /dev/null > /dev/null 2>&1 & echo $! > "$t/hb8.pid" )
+_i=0
+while [ "$_i" -lt 80 ]; do
+    [ "$(cat "$t/kmsg8" 2> /dev/null | grep -c "^1bit-shutdown-hb: alive:")" -ge 2 ] && break
+    sleep 0.1; _i=$((_i + 1))
+done
+hb8=$(cat "$t/hb8.pid" 2> /dev/null)
+[ "$(cat "$t/kmsg8" 2> /dev/null | grep -c "^1bit-shutdown-hb: alive:")" -ge 2 ] && [ -n "$hb8" ] && kill -0 "$hb8" 2> /dev/null
+check $? "an uptime fraction of .08 is not read as octal: the heartbeat keeps ticking (>= 2 alive lines)"
+kill -KILL "$hb8" 2> /dev/null; wait "$hb8" 2> /dev/null; rm -f "$t/hb8.pid"
+
 # engine#3361: timer wakeups STOP (here: a `sleep` that never returns). The default tick then makes no progress at all
 # (the control: the stall would silence it), and the timer-free spin tick keeps beating and still fires sysrq w.
 mkdir -p "$t/stuckbin"; printf '#!/bin/sh\nexec /bin/sleep 100000\n' > "$t/stuckbin/sleep"; chmod +x "$t/stuckbin/sleep"
-printf '#!/bin/sh\n/bin/sleep 7\n' > "$t/rc6"; sh "$t/rc6" & rc6=$!
-( PATH="$t/stuckbin:$PATH" ONEBIT_HB_SPIN_FLAG="$t/none" ONEBIT_KMSG="$t/kmsg6" ONEBIT_SYSRQ="$t/sysrq6" ONEBIT_HB_DIR="$t/hbdir6" \
-    ONEBIT_HB_PERIOD=2 ONEBIT_HB_W=3 sh "$hb" $rc6 < /dev/null > /dev/null 2>&1 & )
-( PATH="$t/stuckbin:$PATH" ONEBIT_HB_SPIN=1 ONEBIT_KMSG="$t/kmsg7" ONEBIT_SYSRQ="$t/sysrq7" ONEBIT_HB_DIR="$t/hbdir7" \
-    ONEBIT_HB_PERIOD=2 ONEBIT_HB_W=3 sh "$hb" $rc6 < /dev/null > /dev/null 2>&1 & )
-wait $rc6; sleep 3
+printf '#!/bin/sh\nexec /bin/sleep 30\n' > "$t/rc6"; sh "$t/rc6" & rc6=$!
+( PATH="$t/stuckbin:$PATH" ONEBIT_HB_MOVED=1 ONEBIT_HB_SPIN_FLAG="$t/none" ONEBIT_KMSG="$t/kmsg6" ONEBIT_SYSRQ="$t/sysrq6" ONEBIT_HB_DIR="$t/hbdir6" \
+    ONEBIT_HB_PERIOD=2 ONEBIT_HB_W=3 "$SH" "$hb" $rc6 < /dev/null > /dev/null 2>&1 & )
+( PATH="$t/stuckbin:$PATH" ONEBIT_HB_MOVED=1 ONEBIT_HB_SPIN=1 ONEBIT_KMSG="$t/kmsg7" ONEBIT_SYSRQ="$t/sysrq7" ONEBIT_HB_DIR="$t/hbdir7" \
+    ONEBIT_HB_PERIOD=2 ONEBIT_HB_W=3 "$SH" "$hb" $rc6 < /dev/null > /dev/null 2>&1 & )
+# event wait (deadline): the spin heartbeat must beat twice and fire sysrq w while rc6 still runs
+_i=0
+while [ "$_i" -lt 120 ]; do
+    [ "$(cat "$t/kmsg7" 2> /dev/null | grep -c "^1bit-shutdown-hb: alive:")" -ge 2 ] &&
+        [ "$(cat "$t/sysrq7" 2> /dev/null)" = w ] && break
+    sleep 0.25; _i=$((_i + 1))
+done
 ! grep -q "alive:" "$t/kmsg6" && [ ! -s "$t/sysrq6" ]
 check $? "the control: with timer wakeups stopped, the default tick makes no progress (no heartbeat, no sysrq)"
 grep -q "timer-free tick: spinning on" "$t/kmsg7" && [ "$(grep -c "^1bit-shutdown-hb: alive:" "$t/kmsg7")" -ge 2 ] && [ "$(cat "$t/sysrq7" 2> /dev/null)" = w ]
 check $? "ONEBIT_HB_SPIN=1: the timer-free tick still beats and fires sysrq w with timers stopped"
+kill -KILL "$rc6" 2> /dev/null; wait "$rc6" 2> /dev/null
+_i=0
+while [ "$_i" -lt 40 ]; do
+    grep -q "^1bit-shutdown-hb: rc.shutdown $rc6 finished" "$t/kmsg7" && break
+    sleep 0.25; _i=$((_i + 1))
+done
 grep -q "^1bit-shutdown-hb: rc.shutdown $rc6 finished" "$t/kmsg7"
 check $? "and it ends with rc.shutdown (the spin stops with it)"
 # the control is stuck in its fake sleep by design: stop it by its own pid (never by a name pattern, which could match

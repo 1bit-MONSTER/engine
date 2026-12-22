@@ -54,6 +54,8 @@
 #include "token_limit.h"   // engine#2897: -1 is "no limit", not zero
 #include "npu_spec_sampler.h"
 #include "npu_stop_tokens.h"
+#include "reasoning_budget.h"        // reasoning_budget_tokens honoured on chat completions (forced close tag)
+#include "reasoning_budget_field.h"  // request-field parsing + the 400s
 #include "stream_bridge.h"
 #include "npu_systemone.h"
 #include "tokenizer.h"
@@ -160,6 +162,7 @@ struct ForwardEngine {
     // it replaces (served 27B, prose, A B A B: a draft that keeps 2.24 tokens per round ran 2.51 tok/s with no fallback
     // against 3.88 with the default, which stops drafting after round 5).
     int spec_lookup = 0;
+    int reasoning_budget = -1;  // --reasoning-budget N: default when the chat request carries no field (-1 = none)
     double spec_fallback = 0.0;
     // --spec-adaptive-width (engine#4036): the width becomes a per-round decision from the acceptance the loop already
     // measures (npu/forward/include/spec_width.h) instead of the one K above. Off by default: it changes what every
@@ -257,6 +260,36 @@ void handle_generate_impl(ForwardEngine& e, const httplib::Request& req, httplib
         res.status = 400;
         res.set_content(R"({"error":{"message":"request body is not JSON"}})", "application/json");
         return;
+    }
+    // Reasoning budget (`reasoning_budget_tokens`, the llama.cpp route's field): honoured on chat completions
+    // below by forcing the closing think tag into the context (app/reasoning_budget.h); a wrong type is refused,
+    // and a budget on a raw completion is refused by name (no chat template / think block to budget there).
+    const onebit::ReasoningBudgetRequest rb = onebit::parse_reasoning_budget(body);
+    if (rb.invalid) {
+        res.status = 400;
+        res.set_content(nlohmann::json{{"error", {{"message", rb.error}}}}.dump(), "application/json");
+        return;
+    }
+    const long long eff_tokens = onebit::effective_reasoning_budget(rb, e.reasoning_budget);
+    const bool budget_on = eff_tokens >= 0;
+    const std::string budget_field = rb.present ? rb.key : std::string("reasoning_budget_tokens");
+    std::string budget_message;
+    if (budget_on) {
+        if (!chat) {
+            res.status = 400;
+            res.set_content(nlohmann::json{{"error", {{"message", onebit::reasoning_budget_raw_completion_refusal(budget_field)}}}}.dump(),
+                            "application/json");
+            return;
+        }
+        if (body.contains("reasoning_budget_message") && !body["reasoning_budget_message"].is_null()) {
+            if (!body["reasoning_budget_message"].is_string()) {
+                res.status = 400;
+                res.set_content(nlohmann::json{{"error", {{"message", "reasoning_budget_message must be a string"}}}}.dump(),
+                                "application/json");
+                return;
+            }
+            budget_message = body["reasoning_budget_message"].get<std::string>();
+        }
     }
     // engine#2893: `id_slot` is one of two body fields nothing in app/ or npu/ ever READS -- the engine only writes it
     // into bodies it sends TO llama-server (serve_hybrid.h:327,406), which is why it looks implemented from a distance.
@@ -415,11 +448,19 @@ void handle_generate_impl(ForwardEngine& e, const httplib::Request& req, httplib
                                   std::chrono::system_clock::now().time_since_epoch()).count());
     const std::string object = chat ? (stream ? "chat.completion.chunk" : "chat.completion") : "text_completion";
 
+    // A tool grammar (tool_choice "required" or a named function) constrains the reply to the qwen3 call
+    // markup whatever the container is (app/npu_tool_grammar.h), so that reply is split as qwen3.  Every
+    // other reply is in the container's own markup.  Computed before run(): the reasoning budget needs the
+    // family's think tags and whether the rendered prompt already opens the block.
+    const npu::AnswerFamily family = opts.tool_grammar ? npu::AnswerFamily::qwen3 : e.answer_family;
+    // A template whose generation prompt already opens the reasoning block leaves the answer inside it
+    // (npu::prompt_opens_reasoning).  Only a rendered chat prompt can: an ids prompt and /v1/completions are raw.
+    const bool starts_in_reasoning = chat && !prompt_is_ids && npu::prompt_opens_reasoning(prompt, family);
     CallStats stats;  // filled by run(): token counts and the prefix decision
     // Returns the finish_reason the request earned: "stop" for an end-of-sequence token,
     // a stop sequence or a grammar that allows nothing more, "length" when the token
     // budget ran out.
-    auto run = [&e, &req, prompt, system_prompt, prompt_ids, prompt_is_ids, max_tokens, cache_prompt, chat, &opts, gram, &stats, dump_req, bridge, images](
+    auto run = [&e, &req, prompt, system_prompt, prompt_ids, prompt_is_ids, max_tokens, cache_prompt, chat, &opts, gram, &stats, dump_req, bridge, images, family, starts_in_reasoning, rb, budget_on, eff_tokens, budget_message](
                    const std::function<bool(const std::string&, const std::vector<Emitted>&)>& on_text) {
         std::string finish = "stop";
         // The tokenizer is const and keeps no per-call state, so it runs before the lock.  A caller
@@ -766,6 +807,25 @@ void handle_generate_impl(ForwardEngine& e, const httplib::Request& req, httplib
         };
         bool stopped_at_eos = false, stopped_at_stop = false;
         int produced = 0;
+        // Reasoning budget, when the request asked for one: the family's own think tags, force sequence = the
+        // optional message tokens + the closing tag tokens; forced tokens are emitted instead of sampled so they
+        // enter the context and the answer continues after them (app/reasoning_budget.h, the vendored sampler's
+        // state machine).
+        std::unique_ptr<onebit::ReasoningBudget> budget;
+        if (budget_on) {
+            const npu::answer_detail::FamilyTags tg = npu::answer_detail::tags_of(family);
+            bool closed = false;
+            if (!starts_in_reasoning) {
+                // prompt carries a closed think block (e.g. the empty pair of a thinking-off request): DONE, as the
+                // vendored prefill would leave it; no open tag in the prompt leaves it IDLE (watching for one)
+                const size_t op = prompt.rfind(tg.think_open);
+                const size_t cl = prompt.rfind(tg.think_close);
+                closed = op != std::string::npos && cl != std::string::npos && cl > op;
+            }
+            budget = std::make_unique<onebit::ReasoningBudget>(onebit::make_reasoning_budget(
+                int(std::min<long long>(eff_tokens, 0x7fffffffLL)), tg.think_open, tg.think_close, budget_message,
+                [&e](const std::string& s) { return e.tok->encode(s); }, starts_in_reasoning, closed));
+        }
         // One chosen token through the reply: the end tokens, the grammar, the stop sequences and the hold-back that
         // keeps a partial stop match unsent. false = the reply ends here (an end token, a stop sequence, or a client
         // that stopped reading). The plain loop and the speculative one hand every token to this, in order.
@@ -775,6 +835,7 @@ void handle_generate_impl(ForwardEngine& e, const httplib::Request& req, httplib
                 (e.endoftext >= 0 && next == e.endoftext)) { stopped_at_eos = true; return false; }
             if (gram) gram->feed(grammar_state, e.tok_text[next]);
             const std::string piece = e.tok->decode(next);
+            if (budget) budget->accept(next, piece);
             pending += piece;
             // Raw distribution: sample_token() takes logits by const reference, so this is
             // pre-top_k/top_p/temperature and the grammar mask cannot narrow it.  Over the tokenizer's ids only, as
@@ -814,8 +875,10 @@ void handle_generate_impl(ForwardEngine& e, const httplib::Request& req, httplib
         // (Options::on_token_row), the base's own logits at that position, as the plain loop reports them.
         // --spec-sample widens it to sampled requests, whose drafts are then judged by the distribution-keeping rule
         // instead (npu::SpecSampler): the reply follows the same distribution as the plain loop's, not its stream.
+        // A reasoning budget forces token ids at a point the plain loop controls; the speculative path would have
+        // to reject drafts against the forced token, so a budgeted request runs the plain loop.
         const bool spec = (e.spec_lookup > 0 || e.draft) && (opts.sample.greedy() || e.spec_sample) &&
-                          e.dump_logits.empty() && !img;   // a picture's rotary positions are not the cache slots
+                          e.dump_logits.empty() && !img && !budget;   // a picture's rotary positions are not the cache slots
         if (spec) {
             struct ServeBase : npu::mtp::BaseModel {
                 Q4nxNpuForward& f;
@@ -910,23 +973,30 @@ void handle_generate_impl(ForwardEngine& e, const httplib::Request& req, httplib
         for (int n = 0; !spec && n < limit; n++) {
             // the client is gone: free the NPU (the bridge knows first when a write to it failed)
             if (req.is_connection_closed() || (bridge && bridge->cancelled())) break;
-            if (gram) refresh_allowed();
-            // Raw distribution for a reference comparison: sample_token() takes logits by const
-            // reference and the copy below happens before it runs, so what lands on disk is what
-            // the model produced, not what the sampler chose.
-            if (!e.dump_logits.empty()) {
-                const std::string path = e.dump_logits + "/step_" + std::to_string(dump_req) + "_" +
-                                          std::to_string(n) + ".bin";
-                if (std::FILE* f = onebit_fopen_private_wb(path.c_str())) {   // 0600, no symlink (file_create.h)
-                    std::fwrite(logits.data(), sizeof(float), logits.size(), f);
-                    std::fclose(f);
+            int next;
+            if (budget && budget->forcing()) {
+                // the forced closing-tag (or message) token: emitted instead of sampling; the grammar mask does not
+                // get a say (a tool grammar is not active inside the thinking block, as in the vendored sampler)
+                next = budget->next_forced();
+            } else {
+                if (gram) refresh_allowed();
+                // Raw distribution for a reference comparison: sample_token() takes logits by const
+                // reference and the copy below happens before it runs, so what lands on disk is what
+                // the model produced, not what the sampler chose.
+                if (!e.dump_logits.empty()) {
+                    const std::string path = e.dump_logits + "/step_" + std::to_string(dump_req) + "_" +
+                                              std::to_string(n) + ".bin";
+                    if (std::FILE* f = onebit_fopen_private_wb(path.c_str())) {   // 0600, no symlink (file_create.h)
+                        std::fwrite(logits.data(), sizeof(float), logits.size(), f);
+                        std::fclose(f);
+                    }
                 }
+                next = npu::sample_token(logits, opts.sample, rng, gram ? &allowed : nullptr, e.tok->size());
+                // -1: the grammar allows no token here, so the answer ends where it is.  An end token is
+                // in the mask only where the grammar can stop (refresh_allowed), so a constrained reply
+                // that completes reports "stop" instead of padding to the budget (engine#1182).
+                if (next < 0) { stopped_at_eos = true; break; }
             }
-            const int next = npu::sample_token(logits, opts.sample, rng, gram ? &allowed : nullptr, e.tok->size());
-            // -1: the grammar allows no token here, so the answer ends where it is.  An end token is
-            // in the mask only where the grammar can stop (refresh_allowed), so a constrained reply
-            // that completes reports "stop" instead of padding to the budget (engine#1182).
-            if (next < 0) { stopped_at_eos = true; break; }
             if (!deliver(next)) break;
             // No further token will be sampled after this one (limit reached), so the
             // decode step that would only produce the NEXT position's logits is a whole
@@ -997,13 +1067,6 @@ void handle_generate_impl(ForwardEngine& e, const httplib::Request& req, httplib
         return json{{"content", content}};
     };
 
-    // A tool grammar (tool_choice "required" or a named function) constrains the reply to the qwen3 call
-    // markup whatever the container is (app/npu_tool_grammar.h), so that reply is split as qwen3.  Every
-    // other reply is in the container's own markup.
-    const npu::AnswerFamily family = opts.tool_grammar ? npu::AnswerFamily::qwen3 : e.answer_family;
-    // A template whose generation prompt already opens the reasoning block leaves the answer inside it
-    // (npu::prompt_opens_reasoning).  Only a rendered chat prompt can: an ids prompt and /v1/completions are raw.
-    const bool starts_in_reasoning = chat && !prompt_is_ids && npu::prompt_opens_reasoning(prompt, family);
     auto wrap = [&](const std::string& content, const std::string& finish, const std::vector<Emitted>& lps) {
         json out;
         out["id"] = id;
@@ -1476,6 +1539,16 @@ int run_forward_serve(int argc, char** argv) {
     std::string spec_draft;          // --spec-draft <dir>: a DFlash draft package as the drafter
     int spec_draft_k = 0;            // --spec-draft-k K: drafts per round (default: the package's block - 1)
     int load_queue_ms = 45000;       // --load-queue-ms N (engine#2434): how long a refused NPU context is queued (serve's default)
+    int reasoning_budget = -1;       // --reasoning-budget N: default thinking budget for chat requests without the field
+    auto parse_budget = [](const std::string& v) -> int {
+        try {
+            size_t pos = 0;
+            const long long n = std::stoll(v, &pos);
+            if (pos == v.size() && n >= -1 && n <= 0x7fffffffLL) return int(n);
+        } catch (...) {}
+        throw std::runtime_error("--reasoning-budget takes -1 (no default/unrestricted), 0 (close the thinking block "
+                                 "at once) or N > 0 tokens, not '" + v + "'");
+    };
     for (int i = 0; i < argc; i++) {
         const std::string a = argv[i];
         auto next = [&]() -> std::string {
@@ -1503,10 +1576,13 @@ int run_forward_serve(int argc, char** argv) {
         else if (a == "--spec-draft") spec_draft = next();
         else if (a == "--spec-draft-k") spec_draft_k = std::stoi(next());
         else if (a == "--load-queue-ms") load_queue_ms = std::stoi(next());
+        else if (a == "--reasoning-budget") reasoning_budget = parse_budget(next());
+        else if (a.rfind("--reasoning-budget=", 0) == 0)
+            reasoning_budget = parse_budget(a.substr(std::string("--reasoning-budget=").size()));
         else throw std::runtime_error("unknown option " + a);
     }
     if (model.empty())
-        throw std::runtime_error("usage: 1bit forward-serve -m <model.q4nx> --kernels <dir> [-p PORT] [--npu-streams N] [--npu-target xdna] [--dump-logits <dir>] [--spec-lookup K | --spec-draft <dir> [--spec-draft-k K]] [--spec-fallback X] [--spec-sample] [--spec-adaptive-width]");
+        throw std::runtime_error("usage: 1bit forward-serve -m <model.q4nx> --kernels <dir> [-p PORT] [--npu-streams N] [--npu-target xdna] [--dump-logits <dir>] [--spec-lookup K | --spec-draft <dir> [--spec-draft-k K]] [--spec-fallback X] [--spec-sample] [--spec-adaptive-width] [--reasoning-budget N]");
     if (!spec_draft.empty() && spec_lookup > 0)
         throw std::runtime_error("--spec-draft and --spec-lookup are two drafters; give one");
     if (spec_draft_k != 0 && spec_draft.empty()) throw std::runtime_error("--spec-draft-k needs --spec-draft");
@@ -1545,6 +1621,7 @@ int run_forward_serve(int argc, char** argv) {
 
     ForwardEngine e;
     e.id = alias.empty() ? std::filesystem::path(dir).filename().string() : alias;
+    e.reasoning_budget = reasoning_budget;
     e.spec_lookup = spec_lookup;
     e.spec_fallback = spec_fallback;
     e.spec_sample = spec_sample;

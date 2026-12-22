@@ -29,14 +29,25 @@ This page holds the measurements, the expert cache (`moe/`, `1bit moe-cache`), s
 decode (`1bit serve --moe-slots`) and the
 tools that produced them (`tools/moe_trace.cpp`, `moe_policy.cpp`, `moe_expert_bench.cpp`).
 
-**Status (RFC #213 stage 3).** `--moe-slots` is kept: the option, its
-`--moe-subst` / `--moe-prefetch` companions and serve's code for them stay. The streamer itself
-lives in the llama.cpp Vulkan pin (`1bit/moe-stream`), which the engine no longer builds, so a
-build without it refuses `--moe-slots` with "not available in this build". It moves to HRX
-together with Qwen3.8-Flash-Next (`qwen4exp`); serve's HRX path for it sits behind
-`ONEBIT_MOE_STREAMING_HRX` until the HRX llama.cpp reads `ONEBIT_MOE_FILE` / `ONEBIT_MOE_SLOTS`.
-The `moe/` library and `1bit moe-cache` are unaffected. The measurements below were taken on
-Vulkan0 before the removal and are kept as the record.
+**Status (v2026.52).** `--moe-slots` is kept: the option, its
+`--moe-subst` / `--moe-prefetch` / `--moe-predict` companions and serve's code for them stay. The
+streamer now lives in the HRX llama.cpp fork (fork #764, ported together with Qwen3.8-Flash-Next
+(`qwen4exp`); the DL build fix is fork #767), and HRX source builds define
+`ONEBIT_MOE_STREAMING_HRX` and run it in the embedded server and the child on HRX0. Builds without
+it (binary drop, non-HRX) refuse `--moe-slots` with "not available in this build". `--moe-slots`
+works only with `--device hrx` and is **opt-in** for v2026.52: default off, no recipe or `auto`
+route enables it, and only an explicit `--moe-slots` activates streaming.
+
+**Why opt-in (HRX fused-kernel cost).** The streamed HRX graph loses two fused kernels (`o_proj`
+and `routed_ffn`): `llama-bench -p1 -n128 -r3` on HRX0 measures default **80.28 ± 0.31 tok/s** vs
+both fused kernels off **60.51 ± 0.69 tok/s** = **-24.6 %** (non-overlapping samples; `o_proj` alone
+~-1.2 %, samples overlap). Under 512-slot NVMe streaming (~2.4 tok/s, disk-bound) the loss is hidden;
+it matters at large slots or fast storage. Keeping the fused kernels on the streamed path is a
+follow-up row after v2026.52. The streamer's expert pin/prefetch control ops are CPU
+`GGML_OP_CUSTOM` nodes, so an explicit `--moe-slots` runs with HRX strict placement off by default
+(`--strict-device` still asks for strict and refuses those nodes). The `moe/` library and
+`1bit moe-cache` are unaffected. The measurements below were taken on Vulkan0 before the removal
+and are kept as the record.
 
 ## What one token needs
 
@@ -514,9 +525,9 @@ below the floor.
 
 ## Streaming in the inference path
 
-`1bit serve --moe-slots N` (docs/serve.md) streamed the routed experts of each MoE layer from
-the model file while it decoded (not in this build; see Status above). The llama.cpp Vulkan pin (fork PR #19, `1bit/moe-stream`)
-does the work, driven by environment variables that `serve` sets (`ONEBIT_MOE_FILE`,
+`1bit serve --moe-slots N` (docs/serve.md) streams the routed experts of each MoE layer from
+the model file while it decodes. The llama.cpp fork's streamer (fork PR #764, `1bit/moe-stream`
+originally on Vulkan) does the work, driven by environment variables that `serve` sets (`ONEBIT_MOE_FILE`,
 `ONEBIT_MOE_SLOTS`; `src/llama-moe-stream.h` lists the rest). The expert tensors load on the
 CPU memory-mapped (`-ot exps=CPU --no-host --no-repack --load-mode mmap`), so their pages are
 read only when a prompt batch touches them. Batches of up to 8 tokens (decode) use the slots;

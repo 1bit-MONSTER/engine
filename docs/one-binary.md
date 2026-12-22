@@ -50,12 +50,12 @@ Other backend options, all **OFF** and all for a reason:
 | `ONEBIT_HRX` | the separate HRX `llama-server` and its Lemonade wiring — the sidecar the in-process route replaces |
 | `ONEBIT_SD_HIP` | stable-diffusion.cpp's HIP backend (image generation) |
 | `ONEBIT_LAYA_GGML` | Laya on HRX as the router's scorer |
-| `ONEBIT_NPU`, `ONEBIT_NPU_ACCEL` | the NPU lane, against the private NPU runtime — separate stack, see [npu.md](npu.md) |
+| `ONEBIT_NPU`, `ONEBIT_NPU_ACCEL` | the NPU lane, against the closed-source NPU runtime — separate stack, see [npu.md](npu.md) |
 
 `ONEBIT_HRX_BUILD_TESTS` is **ON** ([#4355](https://github.com/1bit-MONSTER/engine/pull/4355)), but the suites it
 configures exist only in the **linked** configuration: the fork puts its whole HRX test block behind
-`if (TARGET ggml-hrx AND NOT GGML_BACKEND_DL)` (`third_party/llama.cpp/tests/CMakeLists.txt:783` at the pin this
-page is written against, `004fa33c4`), because with DL on `ggml-hrx` is a module and CMake will not link a module
+`if (TARGET ggml-hrx AND NOT GGML_BACKEND_DL)` (`third_party/llama.cpp/tests/CMakeLists.txt:816` at the pin this
+page is written against, `ecca4a7ff`), because with DL on `ggml-hrx` is a module and CMake will not link a module
 into a test executable: at that pin **26** `target_link_libraries(... ggml-hrx)` lines sit inside the guarded block,
 and the count moves whenever the submodule moves. So the default build does not
 produce those rows. [#4399](https://github.com/1bit-MONSTER/engine/pull/4399) is merged and says so at configure

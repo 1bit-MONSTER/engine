@@ -32,6 +32,13 @@
 #
 # --wheel FILE      use FILE instead of downloading the pinned wheel from PyPI (it must still match wheel_sha256)
 # --cards-from DIR  read <DIR>/<card>/<path> instead of downloading the card's files (each must still match its pin)
+# --check-cards     run only the online card-revision preflight (no payload needed; used by cut.sh before any
+#                   work). With --cards-from there is no online fetch, so the preflight is skipped.
+#                   For a clean online fetch every pinned card revision must answer HTTP 200 on the Hugging Face
+#                   API before the wheel is downloaded or the payload is touched; otherwise it lists every
+#                   non-200 card revision and prints the exact LOOM_CARDS_FROM=<dir> line to re-run with
+#                   (ONEBIT_LOOM_CARDS_SEED overrides the suggested dir; default
+#                   $HOME/release-archive/v2026.51/loom-cards).
 # ONEBIT_LOOM_PIN=<file> and ONEBIT_LOOM_CARDS_PIN=<file> read other pin files (the test).
 # Exit: 0 staged, 1 usage, 2 refused (download failed, sha256 or size mismatch, a pin incomplete).
 set -eu
@@ -41,25 +48,74 @@ here=$(cd "$(dirname "$0")" && pwd)
 # the repository's config/ is three levels up from os/v3/puppy (it read os/config/loom.config, which does not exist, so every
 # cut.sh from main failed here with a misleading "has no wheel": the test always set ONEBIT_LOOM_PIN and never ran this path)
 pin=${ONEBIT_LOOM_PIN:-$here/../../../config/loom.config}
-[ -f "$pin" ] || { echo "$prog: REFUSED: no Loom pin file at $pin (ONEBIT_LOOM_PIN names another)" >&2; exit 2; }
 cards=${ONEBIT_LOOM_CARDS_PIN:-$here/loom-cards.pin}
 
-payload= wheel= cards_from=
+payload= wheel= cards_from= check_only=0
 while [ $# -gt 0 ]; do
     case $1 in
-        --wheel) wheel=${2:-}; shift 2 || { echo "$prog: --wheel needs a file" >&2; exit 1; } ;;
-        --cards-from) cards_from=${2:-}; shift 2 || { echo "$prog: --cards-from needs a directory" >&2; exit 1; } ;;
+        --wheel) [ $# -ge 2 ] || { echo "$prog: --wheel needs a file" >&2; exit 1; }; wheel=$2; shift 2 ;;
+        --cards-from) [ $# -ge 2 ] || { echo "$prog: --cards-from needs a directory" >&2; exit 1; }; cards_from=$2; shift 2 ;;
+        --check-cards) check_only=1; shift ;;
         -h|--help) sed -n '/^# stage-loom.sh/,/^# Exit:/p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         -*) echo "$prog: unknown option $1" >&2; exit 1 ;;
         *) [ -z "$payload" ] || { echo "$prog: one payload dir only" >&2; exit 1; }; payload=$1; shift ;;
     esac
 done
-[ -n "$payload" ] && [ -d "$payload" ] || { echo "usage: $prog <payload dir> [--wheel FILE] [--cards-from DIR]" >&2; exit 1; }
+
+# Preflight the pinned card revisions BEFORE any download or payload change (cut.sh calls this with --check-cards
+# before its first work step). A clean online fetch fails fast on unpublished pins, names every failing revision and
+# prints the exact LOOM_CARDS_FROM line that seeds the previous release's copies instead.
+check_cards() {
+    if [ -n "$cards_from" ]; then
+        echo "$prog: card preflight skipped (--cards-from $cards_from)" >&2
+        return 0
+    fi
+    [ -f "$cards" ] || { echo "$prog: REFUSED: no Loom cards pin file at $cards (ONEBIT_LOOM_CARDS_PIN names another)" >&2; return 2; }
+    command -v curl > /dev/null 2>&1 || { echo "$prog: REFUSED: needs curl for the Loom card preflight" >&2; return 2; }
+    n=0 bad=0 badlist=
+    while read -r name repo rev; do
+        [ -n "${name:-}" ] || continue
+        if [ -z "${repo:-}" ] || [ -z "${rev:-}" ]; then
+            echo "$prog: REFUSED: malformed card line in $cards: $name ${repo:-} ${rev:-}" >&2
+            return 2
+        fi
+        n=$((n + 1))
+        url="https://huggingface.co/api/models/$repo/revision/$rev"
+        code=$(curl -sS -o /dev/null -L --retry 2 --connect-timeout 10 --max-time 20 -w '%{http_code}' "$url" 2>/dev/null || true)
+        [ -n "$code" ] || code=000
+        if [ "$code" != 200 ]; then
+            bad=$((bad + 1))
+            badlist="${badlist}  $name $repo@$rev HTTP $code
+"
+        fi
+    done << EOF
+$(awk '$1 == "card" { print $2, $3, $4 }' "$cards")
+EOF
+    [ "$n" -gt 0 ] || { echo "$prog: REFUSED: $cards names no card" >&2; return 2; }
+    if [ "$bad" -gt 0 ]; then
+        seed=${ONEBIT_LOOM_CARDS_SEED:-$HOME/release-archive/v2026.51/loom-cards}
+        echo "$prog: REFUSED: $bad of $n pinned Loom card revision(s) do not answer HTTP 200:" >&2
+        printf '%s' "$badlist" >&2
+        echo "$prog: seed the previous release's card copies and re-run with this line:" >&2
+        echo "LOOM_CARDS_FROM=$seed" >&2
+        return 2
+    fi
+    echo "$prog: preflight ok: $n pinned Loom card revision(s) reachable (HTTP 200)" >&2
+    return 0
+}
+
+if [ "$check_only" = 1 ]; then
+    if check_cards; then exit 0; else exit 2; fi
+fi
+[ -n "$payload" ] && [ -d "$payload" ] || { echo "usage: $prog <payload dir> [--wheel FILE] [--cards-from DIR] [--check-cards]" >&2; exit 1; }
+[ -f "$pin" ] || { echo "$prog: REFUSED: no Loom pin file at $pin (ONEBIT_LOOM_PIN names another)" >&2; exit 2; }
 
 val() { sed -n "s/^$1=//p" "$pin" | head -1; }
 wname=$(val wheel) wsha=$(val wheel_sha256) ssha=$(val loom_serve_sha256)
 [ -n "$wname" ] && [ -n "$wsha" ] && [ -n "$ssha" ] || { echo "$prog: REFUSED: $pin has no wheel / wheel_sha256 / loom_serve_sha256" >&2; exit 2; }
 command -v python3 > /dev/null || { echo "$prog: REFUSED: needs python3 to read the wheel" >&2; exit 2; }
+if check_cards; then :; else exit 2; fi
+[ -f "$cards" ] || { echo "$prog: REFUSED: no Loom cards pin file at $cards (ONEBIT_LOOM_CARDS_PIN names another)" >&2; exit 2; }
 
 work=$(mktemp -d)
 trap 'rm -rf "${work:?}"' EXIT

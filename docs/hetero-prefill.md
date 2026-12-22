@@ -377,7 +377,7 @@ row-groups), with a **~400 us** GPU-NPU sync treated as a first-class cost, i.e.
 
 Licence note for the one paper with code (TileFuse): the `mlir-aie` fork's `LICENSE` is *Apache License v2.0 with LLVM Exceptions*
 (GitHub reports it as "Other", so the file is the authority). Reading it for understanding is fine; any port keeps the notice and lands
-in the private kernel repositories, not in this tree.
+in the closed-source kernel repositories, not in this tree.
 
 ## The DRM buffer, measured
 

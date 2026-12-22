@@ -138,7 +138,8 @@ mode; in keyed mode, without the key the same request answers **401**, and with 
 
 The `chat_template_kwargs` bit is for the thinking models in the catalogue: without it Qwen3 answers in
 `reasoning_content` and `content` stays empty, which is correct but reads like a failure in a one-line
-test. Drop it if you want the reasoning, and read `reasoning_content` instead.
+test. Drop it if you want the reasoning, and read `reasoning_content` instead. To keep the reasoning but stop
+it after a fixed number of tokens, see [Limit thinking](#8-limit-thinking-stop-the-think-block-without-losing-the-reasoning).
 
 **Which model id.** `GET /api/v1/models` is the list to use — it is Lemonade's catalogue plus whatever is
 on the stick's `1BIT-DATA:models/`, registered by the boot. On the shipped appliance that includes the
@@ -239,6 +240,78 @@ only matters once the box is keyed (blank mode has no key to pass).
 | SSH | keys only: `/data/ssh/authorized_keys` on the stick is copied to `/root/.ssh/authorized_keys` at boot. `prepare-stick --ssh-pubkey` writes it |
 | rotate the key | write the new one and restart the service: `sudo sh -c 'printf "LEMONADE_API_KEY=%s\n" "$(head -c 24 /dev/urandom \| od -An -tx1 \| tr -d " \\n")" > /data/lemonade/lemond.conf' && sudo /etc/init.d/10lemonade restart`. Every client's key has to be updated with it. Re-running `prepare-stick --mint` on a reflashed stick does the same thing offline |
 
+## 8. Limit thinking: stop the think block without losing the reasoning
+
+A thinking model with thinking on can spend the whole `max_tokens` budget inside its thinking block and never
+reach its answer: `content` comes back empty and `finish_reason` is `length`. Switching thinking off
+(`chat_template_kwargs.enable_thinking: false`, section 2) loses the reasoning as well. The engine's llama.cpp
+route (the GGUF and HRX rows such as `Qwen3-0.6B-1bit`) instead takes a **token budget for the think block**
+in the request:
+
+`"reasoning_budget_tokens": N` — while the model is inside its thinking block the server counts generated
+tokens; at N it forces the model's own closing think tag and lets the answer continue under the normal
+`max_tokens`. `0` closes the block immediately (no thinking); unset or `-1` is unrestricted (the default).
+The open/close tag pair comes from the model's chat template, so it follows the model family; an optional
+`"reasoning_budget_message": "…"` is forced before the closing tag.
+
+```sh
+curl -s -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' \
+  -d '{"model":"Qwen3-0.6B-1bit","messages":[{"role":"user","content":"What is 2+2? Answer in one word."}],"max_tokens":160,"temperature":0,"reasoning_budget_tokens":8}' \
+  http://$BOX:13305/api/v1/chat/completions
+```
+
+Measured on the appliance engine build of 2026-12-21 (Qwen3-0.6B Q4_K_M, through Lemonade — the request
+field passes through Lemonade unchanged):
+
+- **without the field**: 160 completion tokens, `finish_reason: "length"`, all of it in `reasoning_content`,
+  `content: ""`;
+- **with `"reasoning_budget_tokens": 8`**: `reasoning_content` stops at `Okay, the user is asking,` (the
+  8-token budget), the block closes and `content` is the answer — `2+2. The answer is 4. But they want it in
+  one word. So, the answer is "four".` — `finish_reason: "stop"`, 38 completion tokens in total;
+- **streamed** (`"stream": true`): the same split arrives as 7 `reasoning_content` deltas and then 26
+  `content` deltas; the forced closing tag is printed in neither;
+- a budget larger than `max_tokens` (1000 here) never fires: the reply ends inside the thinking block with
+  `finish_reason: "length"` as before — the budget can only close the block **earlier**, never extend the
+  answer;
+- `"reasoning_budget_tokens": 0` (measured on `1bit serve` directly): no `reasoning_content` at all, `content`
+  starts with the model's first token;
+- on the hard-maths prompt (`Find all positive integers n such that n^2 + 1 is divisible by exactly three
+  distinct primes, and prove your answer. Be thorough.`, Qwen3-0.6B Q4_K_M, CPU, `max_tokens` 1400): without
+  the field all 1400 completion tokens stay in `reasoning_content` (`content: ""`); with
+  `"reasoning_budget_tokens": 1024` the thinking block closes at the 1024-token budget and `content` follows
+  (374 tokens when `max_tokens` is 1400), with no closing tag leaked.
+
+**A default for every request.** `1bit serve --reasoning-budget N` sets the thinking budget for chat requests
+that carry no `reasoning_budget_tokens` field (`-1` unrestricted, `0` close the block at once, `N > 0`
+tokens): on the llama.cpp routes it is passed to llama-server as `--reasoning-budget N` (the environment
+variable `LLAMA_ARG_THINK_BUDGET` still works there too), on the NPU routes the same option is the default.
+`1bit llama-serve --reasoning-budget N` is the same default on the in-process route. The request field
+overrides the CLI default (`0` and `N > 0`); `-1` in a request means "use the server default" (the vendored
+llama-server's own rule), so it is unrestricted only when no CLI default is set — a request `-1` **cannot
+cancel** a CLI default; to run truly unlimited, restart the server without `--reasoning-budget`. Routes where a
+default cannot be honoured refuse the flag at startup instead of ignoring it: `--through llamacpp`, the Loom
+route, a RAG role (`--embed`/`--rerank`/`--embedding`/`--reranking`) and the private NPU route. The request
+field also answers to the alias `thinking_budget_tokens`.
+
+**Which rows.** The budget is enforced on `/v1/chat/completions` of this tree's engine builds:
+
+- the GGUF and HRX rows (`…-1bit`, e.g. `Qwen3-0.6B-1bit`, `Qwen3-4B-1bit`, `Qwen3.8-27B-1bit`) through
+  the embedded llama-server, and `1bit llama-serve` (the in-process loop) through the same vendored sampler;
+- the NPU rows (`…-NPU-1bit`, e.g. `Qwen3-0.6B-NPU-1bit`) through `1bit serve` and `1bit forward-serve`: the
+  route counts the thinking tokens, forces the model family's closing think tag (after an optional
+  `reasoning_budget_message`) as tokens, and lets the answer continue under `max_tokens` (`0` closes the
+  block at once, `-1`/unset is unrestricted); the speculative path is off while a request carries a budget.
+
+Routes with no place to force a token answer **400** naming the field instead of ignoring it: the private
+NPU route, the Loom route (where `-1`/null and an empty `reasoning_budget_message` are neutral and dropped)
+and the `--pm` loop. A budget on a raw `/v1/completions` (or `/completion`) request is refused with 400 naming
+the field on every route here (there is no chat template or think block to budget); the sentence is the same on
+every route (only the field spelling the caller used changes, alias included):
+`<key> is only supported on /v1/chat/completions on this route (a raw completion has no chat template or think
+block to budget)`. Engine builds from before
+this change (the 2026-12-20 package `abb4f8dc`) accept and ignore the field: on those, use
+`chat_template_kwargs.enable_thinking: false` to turn thinking off.
+
 ## Sources
 
 - the App Store listing, [apps.apple.com/app/id6757372210](https://apps.apple.com/app/id6757372210) — name,
@@ -261,6 +334,7 @@ Against the cycle-13 appliance image booted in QEMU (`sha256 dcc619ff…`, kerne
 | the key's file | `readlink -f /etc/1bit/lemond.conf` → `/data/lemonade/lemond.conf`, `0600 root`; a key written there plus `/etc/init.d/10lemonade restart` takes effect on the next request |
 | the web app | `GET http://<box>:13305/` → 200, `text/html`, `<title>Lemonade App</title>`, with and without a key (it is static; its own API calls are what 401) |
 | the `curl` chat example | `POST /api/v1/chat/completions` with `chat_template_kwargs.enable_thinking=false`: **200**, `content: "Sure! 😊"`, `finish_reason: stop` |
+| `reasoning_budget_tokens` (2026-12-21 main build `8d33906f`, llama.cpp `8d12c86e29a0`, Qwen3-0.6B Q4_K_M via Lemonade) | no field: 160 tokens all `reasoning_content`, `content: ""`, `length`; field 8: `reasoning_content` `Okay, the user is asking,` then `content` `…the answer is "four".`, `stop`, 38 tokens; stream: 7 reasoning + 26 content deltas, close tag not leaked; 0: no reasoning; 1000: still `length` in reasoning; `LLAMA_ARG_THINK_BUDGET=8`: same as the field |
 | the OpenAI SDK example | run from another machine against the forwarded port with `base_url=…/api/v1` and `api_key`: `models.list()` → `['rlk-cpu']`, `chat.completions.create()` → 200 with `content: 'Sure! 😊'` once `enable_thinking` is off |
 | the CLI flags | `lemonade --help` on the box: `--host HOST`, `--port PORT`, `--api-key KEY`, `--discovery/--no-discovery`, `LEMONADE_HOST/PORT/API_KEY`; `lemonade --host 10.0.2.2 --port 21305 --api-key <key> status` answered |
 | the discovery beacon | `lemonade scan` on the box: `Discovered: puppypc19045 at http://127.0.0.1:13305/api/v1/`; `lemond` logs `Net Broadcast` on each RFC1918 interface |

@@ -42,6 +42,9 @@ struct inproc_cfg {
     // resolves to ON and builds the worse graph -- so an in-process route that leaves it AUTO answers differently from
     // the child on exactly those models (review on #4392, engine#3709).
     const char * fa    = nullptr;
+    // Default reasoning budget for chat requests that carry no field (1bit llama-serve --reasoning-budget N; -1
+    // = none). A request field other than -1 overrides it, the same rule the llama-server flag uses.
+    int          reasoning_budget = -1;
 };
 
 // Load (or reload) the model this process will serve. Safe to call once; returns false with `err` set.

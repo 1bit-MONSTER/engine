@@ -159,7 +159,7 @@ print("ok" if len(starts) == 5 and len(ends) == 5 and len(head) == 1 else
 PY
 )
 check "the run log has a header, one start and one end per subtask" '[ "$logcheck" = ok ]'
-check "  its path is in pm.run" '[ "$(jq "d[\"pm\"][\"run\"][\"log\"]" <"$scratch/r1.json")" = "$log" ]'
+check "  its path is in pm.run" '[ "$(jq "d[\"pm\"][\"run\"][\"log\"]" <"$scratch/r1.json")" = "$(python3 -c "import os,sys; print(os.path.realpath(sys.argv[1]))" "$log")" ]'
 check "  an end line carries kind, model, exit, acceptance, tokens and ms" 'python3 -c "import json,sys
 e = [json.loads(l) for l in open(sys.argv[1])]
 e = [x for x in e if x[\"sub\"] == \"s1\" and x[\"phase\"] == \"end\"][0]

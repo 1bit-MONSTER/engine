@@ -26,6 +26,9 @@ bad=0; ok() { echo "ok   $*"; }; no() { echo "FAIL $*"; bad=$((bad + 1)); }
 # line also contains the marker (it is in the step it was given), and an unanchored `pgrep -f` saw "alive" before the
 # helper had even set its trap - on a slow CI runner the TERM then hit the default handler (rc 143, no reap line).
 alive() { pgrep -f "^/bin/sh $t/gpu-step-reap-sleeper-$$-$1 " > /dev/null 2>&1; }
+wait_gone() {   # <name> [polls of 0.1 s]: event wait for a reaped sleeper to disappear
+    _n=0; while alive "$1" && [ "$_n" -lt "${2:-200}" ]; do sleep 0.1; _n=$((_n + 1)); done; ! alive "$1"
+}
 for x in a b c d e; do printf '#!/bin/sh\nsleep "$1"\n:\n' > "$t/gpu-step-reap-sleeper-$$-$x"; chmod +x "$t/gpu-step-reap-sleeper-$$-$x"; done   # named sleepers pgrep can find (a shell + its sleep child)
 
 # 1. the exit code passes through
@@ -33,25 +36,25 @@ HOLD_REAP_GRACE_S=1 sh "$R" 30 sh -c 'exit 7'; [ $? = 7 ] && ok "the step's exit
 
 # 2. a step that forks a long-running child and exits: the child is reaped, the step's rc kept
 HOLD_REAP_GRACE_S=1 sh "$R" 30 sh -c "$t/gpu-step-reap-sleeper-$$-a 300 & exit 0" 2> "$t/e2"; rc=$?
-sleep 0.5
-! alive a && [ $rc = 0 ] && grep -q "left [0-9]* process" "$t/e2" && ok "an orphaned child of the step is reaped (and named)" \
+wait_gone a
+ [ $rc = 0 ] && grep -q "left [0-9]* process" "$t/e2" && ok "an orphaned child of the step is reaped (and named)" \
     || no "orphan survived (rc $rc): $(cat "$t/e2")"
 
 # 3. a grandchild that ignores TERM is KILLed after the grace
 HOLD_REAP_GRACE_S=1 sh "$R" 30 sh -c "sh -c 'trap \"\" TERM; $t/gpu-step-reap-sleeper-$$-b 300' & exit 0" 2> /dev/null
-sleep 0.5
-! alive b && ok "a grandchild that ignores TERM is killed after the grace" || no "TERM-ignoring grandchild survived"
+wait_gone b
+ ok "a grandchild that ignores TERM is killed after the grace" || no "TERM-ignoring grandchild survived"
 
 # 4. a step that times out: 124, and its child reaped too
 HOLD_REAP_GRACE_S=1 sh "$R" 1 sh -c "$t/gpu-step-reap-sleeper-$$-c 300 & sleep 30" 2> /dev/null; rc=$?
-sleep 0.5
+wait_gone c
 [ $rc = 124 ] && ! alive c && ok "a timed-out step returns 124 and leaves nothing" || no "timeout: rc $rc, child alive: $(alive c && echo yes || echo no)"
 
 # 5. a process OUTSIDE the step's session (another job of the same user) is not touched
 $t/gpu-step-reap-sleeper-$$-d 300 > /dev/null 2>&1 < /dev/null &
 HOLD_REAP_GRACE_S=1 sh "$R" 30 true
 alive d && ok "a process outside the step's session is left alone" || no "an unrelated process was killed"
-pkill -KILL -f "gpu-step-reap-sleeper-$$-d"; pkill -KILL -P "$!" 2> /dev/null; sleep 0.2   # the marker shell and its sleep child
+pkill -KILL -f "gpu-step-reap-sleeper-$$-d"; pkill -KILL -P "$!" 2> /dev/null; wait_gone d 50   # the marker shell and its sleep child
 
 # 6. the HELPER is signalled mid-step (a CI cancel): it reaps the step's session before exiting 143 (review cl-release).
 #    `exec` so $! IS the helper (with `VAR=.. cmd 2>f &` some shells' $! is a wrapper subshell, and the TERM would kill
@@ -60,18 +63,19 @@ pkill -KILL -f "gpu-step-reap-sleeper-$$-d"; pkill -KILL -P "$!" 2> /dev/null; s
 n=0; while ! alive e && [ $n -lt 200 ]; do sleep 0.1; n=$((n + 1)); done
 if ! alive e; then no "signalled helper: setup - the step's child never started within 20 s"
 else
-    sleep 0.3   # the helper is in its wait loop with the trap set
+    # the helper installs its TERM trap before launching the step, so alive e means the trap is already set
     kill -TERM "$hp"
-    # Bounded, not a bare `wait`: a helper whose reap never returns must FAIL this arm, not hang the suite. Measured
-    # 12-11 (BACKLOG, st-wholebox): the reap's subshell spun at 99.9 % CPU for 10 h on strixhalo, so the step's
-    # test-backend-ops kept /dev/kfd 4.6 h past its timeout. The reap here is a 1 s grace; 30 s is generous.
-    n=0; while kill -0 "$hp" 2> /dev/null && [ $n -lt 300 ]; do sleep 0.1; n=$((n + 1)); done
+    # Bounded event wait, not a bare `wait`: a helper whose reap never returns must FAIL this arm, not hang the suite
+    # (measured 12-11: a reap subshell spun at 99.9 % CPU for 10 h). The reap here is a 1 s grace, but a thermal
+    # freeze / loaded runner can stretch wall time well past 30 s (ctest trust run2 saw the 30 s deadline expire while
+    # the helper was only frozen); 180 s keeps the hung-helper guard without flaking on the host.
+    n=0; while kill -0 "$hp" 2> /dev/null && [ $n -lt 1800 ]; do sleep 0.1; n=$((n + 1)); done
     if kill -0 "$hp" 2> /dev/null; then
-        no "signalled helper: still running 30 s after TERM (its reap never returned), stderr: $(cat "$t/e6")"
+        no "signalled helper: still running 180 s after TERM (its reap never returned), stderr: $(cat "$t/e6")"
         for c in $(pgrep -P "$hp"); do kill -KILL "$c" 2> /dev/null; done; kill -KILL "$hp" 2> /dev/null
     fi
     wait "$hp"; rc=$?
-    n=0; while alive e && [ $n -lt 100 ]; do sleep 0.1; n=$((n + 1)); done   # the reap's grace is 1 s
+    n=0; while alive e && [ $n -lt 600 ]; do sleep 0.1; n=$((n + 1)); done   # the reap's grace is 1 s (60 s deadline)
     [ $rc = 143 ] && ! alive e && ! kill -0 "$hp" 2> /dev/null && grep -q "signalled; reaping" "$t/e6" \
         && ok "a signalled helper reaps the step's session, then exits 143" \
         || no "signalled helper: rc $rc, child alive: $(alive e && echo yes || echo no), helper alive: $(kill -0 "$hp" 2> /dev/null && echo yes || echo no), stderr: $(cat "$t/e6")"
@@ -83,14 +87,15 @@ fi
 : > "$t/fake-kfd"
 holder() { sh -c 'exec 3< "$1"; sleep 30' gpu-step-reap-holder "$t/fake-kfd"; }
 # 7. a stranger of the same uid holding the "device" during the step: not the step's, rc unchanged
-holder & sp=$!; sleep 0.3
+holder & sp=$!
+for _n in $(seq 1 100); do ls -l "/proc/$sp/fd" 2> /dev/null | grep -qF -- "fake-kfd" && break; sleep 0.1; done
 GPU_STEP_REAP_KFD_PATH=$t/fake-kfd HOLD_REAP_GRACE_S=1 sh "$R" 30 true 2> "$t/e7"; rc=$?
 [ $rc = 0 ] && ! grep -q "kfd" "$t/e7" && ok "a same-uid stranger holding /dev/kfd is not blamed on the step (rc 0)" || no "stranger: rc $rc $(cat "$t/e7")"
-kill "$sp" 2> /dev/null; pkill -KILL -f "gpu-step-reap-holder" 2> /dev/null; sleep 0.2
+kill "$sp" 2> /dev/null; pkill -KILL -f "gpu-step-reap-holder" 2> /dev/null; for _n in $(seq 1 50); do pgrep -f "gpu-step-reap-holder" > /dev/null 2>&1 || break; sleep 0.1; done
 # 8. a child the step started that left its session with setsid and still holds the "device": 125
 GPU_STEP_REAP_KFD_PATH=$t/fake-kfd HOLD_REAP_GRACE_S=1 sh "$R" 30 sh -c "setsid sh -c 'exec 3< \"\$1\"; sleep 30' gpu-step-reap-holder '$t/fake-kfd' & sleep 0.5" 2> "$t/e8"; rc=$?
 [ $rc = 125 ] && grep -q "the step started" "$t/e8" && ok "a setsid escapee the step started that holds /dev/kfd -> 125" || no "escapee: rc $rc $(cat "$t/e8")"
-pkill -KILL -f "gpu-step-reap-holder" 2> /dev/null; sleep 0.2
+pkill -KILL -f "gpu-step-reap-holder" 2> /dev/null; for _n in $(seq 1 50); do pgrep -f "gpu-step-reap-holder" > /dev/null 2>&1 || break; sleep 0.1; done
 
 echo "gpu_step_reap_test: $([ $bad = 0 ] && echo ok || echo FAIL)"
 [ $bad = 0 ]

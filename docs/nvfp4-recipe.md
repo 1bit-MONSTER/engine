@@ -36,6 +36,10 @@ and measured on strixhalo against one BF16 reference, on one instrument (2026-12
 | NVFP4, attention+head+embd F16 | 0.033189 | 91.789 % | 27.57 GiB | 5.48 | 9.54 |
 | **`Q4_K_M`, plain `llama-quantize`** | **0.020742** | **93.627 %** | **15.66 GiB** | **12.54** | **19.83** |
 
+The `+MTP` columns were measured with an explicit `--spec-type draft-mtp --spec-draft-n-max 3`; that
+explicit flag is unchanged by the v2026.52 own-MTP opt-in default (without `ONEBIT_DEFAULT_DRAFT=1` or
+`--mtp`, `1bit serve` does not draft from a model's own head).
+
 **On this model family, in ggml, a k-quant beats NVFP4 on quality, bytes and speed — all three at
 once.** No per-component F16 island inside the NVFP4 allocation reaches `Q4_K_M` at any size, and the
 rung that comes closest costs 24.47 GiB against 15.66 GiB. NVFP4's value here is on the native Loom

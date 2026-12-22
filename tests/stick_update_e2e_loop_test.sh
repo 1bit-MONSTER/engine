@@ -69,9 +69,10 @@ export ONEBIT_UPDATE_VERIFIER="$here/tools/release_sign.py"
 
 # ── two releases ────────────────────────────────────────────────────────────────────────────────────────────────
 rel() {  # <dir> <tag>
-    mkdir -p "$1/etc/1bit" && echo "payload=lemonade-onebit-$2" > "$1/etc/1bit/release-identity"
+    mkdir -p "$1/etc/1bit" "$1/etc/init.d" && echo "payload=lemonade-onebit-$2" > "$1/etc/1bit/release-identity"
     cp "$here/os/v3/puppy/embed/etc/1bit/release-owned" "$1/etc/1bit/release-owned"
     cp "$w/key.pub" "$1/etc/1bit/release-pub"
+    echo "release default of $2" > "$1/etc/init.d/05onboard-data"   # a release-owned code file (the move pass's target)
     mksquashfs "$1" "$1.sfs" -noappend -no-progress -all-root > /dev/null || exit 1
 }
 rel "$w/old" v2026.49
@@ -127,8 +128,11 @@ EOF
     mount "${dev}p2" "$w/d" || exit 1
     touch "$w/d/.installed"
     set_of "$w/d/1bit" "$w/old.sfs" v2026.49
-    mkdir -p "$w/d/1bit/upup64rsave/upper/root" "$w/d/1bit/upup64rsave/work"
+    mkdir -p "$w/d/1bit/upup64rsave/upper/root" "$w/d/1bit/upup64rsave/work" \
+             "$w/d/1bit/upup64rsave/upper/etc/init.d" "$w/d/1bit/upup64rsave/upper/etc/udev/rules.d"
     echo 3909-pre > "$w/d/1bit/upup64rsave/upper/root/marker"
+    echo "hand edit of 05onboard-data" > "$w/d/1bit/upup64rsave/upper/etc/init.d/05onboard-data"
+    echo "the machine's own udev rule" > "$w/d/1bit/upup64rsave/upper/etc/udev/rules.d/99-1bit-kfd-render.rules"
     umount "$w/d"; sync
 }
 install_disk "$w/inst.img"; inst=$dev
@@ -153,6 +157,10 @@ sync; after=$(sha256sum < "$w/inst.img")
     printf '%s' "$out" | grep -q "release: v2026.50 over the installed v2026.49" &&
     printf '%s' "$out" | grep -q "the release key the installed system trusts"
 check $? "--plan: the disk, both releases, the slot it writes and the trust line (rc $rc)"
+printf '%s' "$out" | grep -q "^  save layer moves, checked against the new release's etc/1bit/release-owned" &&
+    printf '%s' "$out" | grep -q "^  would move /etc/init.d/05onboard-data (file) out of the save layer" &&
+    printf '%s' "$out" | grep -q "^  would leave /etc/udev/rules.d/99-1bit-kfd-render.rules in place"
+check $? "--plan lists the save-layer move pass's decisions: the release copy would move, the local addition stays"
 [ "$before" = "$after" ]; check $? "--plan wrote nothing: the install's disk image is byte-identical (ro,noload mounts, ESP read-only)"
 # engine#3914: the set's signature, checked by the INSTALLED system's key before a byte is written. An unsigned set
 # (an image cut without the release key, a hand-made stick) is refused; --allow-unsigned is the dev-stick way through.
@@ -209,6 +217,10 @@ check $r "/1bit-alt holds the stick's set byte for byte (the boot line too)"
 [ "$(readlink "$w/d/1bit-alt/upup64rsave")" = ../1bit/upup64rsave ]; check $? "/1bit-alt reaches the save layer through ../1bit/upup64rsave"
 [ "$(cat "$w/d/1bit/vmlinuz")" = "kernel of v2026.49" ] && [ "$(cat "$w/d/1bit/upup64rsave/upper/root/marker")" = 3909-pre ]
 check $? "/1bit (the old release, the rollback) and the save layer are untouched"
+[ ! -e "$w/d/1bit/upup64rsave/upper/etc/init.d/05onboard-data" ] &&
+    [ "$(cat "$w/d/1bit/upup64rsave/upper/etc/udev/rules.d/99-1bit-kfd-render.rules")" = "the machine's own udev rule" ] &&
+    printf '%s' "$out" | grep -q "moved /etc/init.d/05onboard-data (file) out of the save layer"
+check $? "the update moved the save layer's copy of the release file out, and left the local addition in place"
 l4=$(awk 'BEGIN{n=0;i=0} /^[[:space:]]*menuentry/{i=n;n++} /^[[:space:]]*linux / && i==4' "$w/e/EFI/BOOT/grub.cfg")
 echo "     entry 4: $l4"
 [ "$(sed -n 's/^set default=//p' "$w/e/EFI/BOOT/grub.cfg")" = 4 ] && printf '%s' "$l4" | grep -q "psubdir=1bit-alt" &&
@@ -255,6 +267,8 @@ umount /proc/cmdline
 echo "$out" | tail -1 | sed 's/^/     /'
 mount -o ro "${inst}p1" "$w/e"
 [ "$rc" = 0 ] && [ "$(sed -n 's/^set default=//p' "$w/e/EFI/BOOT/grub.cfg")" = 5 ]; check $? "--rollback puts the default back on the RECORDED /1bit-alt entry, 5 - not the slot rule's 4 (rc $rc)"
+[ "$(cat /data/1bit/upup64rsave/upper/etc/init.d/05onboard-data 2> /dev/null)" = "hand edit of 05onboard-data" ]
+check $? "--rollback put the shadowed copy of the release file back into the save layer"
 umount "$w/e"
 # a stale or edited record naming the stick-updater/installer entry (psubdir=1bit too) is ignored: the slot rule applies
 umount /data; mount "${inst}p2" /data

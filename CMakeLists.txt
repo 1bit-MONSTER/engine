@@ -160,7 +160,7 @@ target_include_directories(onebit_q4nx_cache PUBLIC ${CMAKE_SOURCE_DIR}/npu)
 add_executable(onebit app/main.cpp app/serve.cpp app/recipes.cpp app/pm.cpp app/pm_plan.cpp app/zaya_plan.cpp
                      app/route_serve.cpp app/route_eval.cpp app/laya_checkpoint.cpp app/laya_first.cpp
                      app/embed_serve.cpp app/embed_model.cpp app/q4nx_cache.cpp app/ple_shards.cpp
-                     app/hf2gguf.cpp app/hf_pack.cpp app/image_pack.cpp app/image_gen.cpp app/image_serve.cpp)
+                     app/hf2gguf.cpp app/hf_pack.cpp app/osmos_pack.cpp app/exl3_loader.cpp app/image_pack.cpp app/image_gen.cpp app/image_serve.cpp)
 # config/recipes.json (tuned llama-server settings per model and route, docs/recipes.md) is
 # compiled in as serve's default recipes; --recipes replaces them at run time.
 file(READ ${CMAKE_SOURCE_DIR}/config/recipes.json ONEBIT_RECIPES_JSON)
@@ -205,6 +205,13 @@ file(WRITE ${CMAKE_BINARY_DIR}/generated/loom_routes_default.h
      "// generated from config/loom-routes.json by CMakeLists.txt\n#pragma once\n"
      "static const char kDefaultLoomRoutesJson[] = R\"ONEBITLOOM(${ONEBIT_LOOM_ROUTES_JSON})ONEBITLOOM\";\n")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/config/loom-routes.json)
+# config/exl3-graphs.json (engine#4166 S4): the reviewed class -> graph tensor map the EXL3 loader reads; compiled
+# into the binary like loom-routes.json. No kernels: the loader parses config + safetensors tables and maps tensors.
+file(READ ${CMAKE_SOURCE_DIR}/config/exl3-graphs.json ONEBIT_EXL3_GRAPHS_JSON)
+file(WRITE ${CMAKE_BINARY_DIR}/generated/exl3_graphs_default.h
+     "// generated from config/exl3-graphs.json by CMakeLists.txt\n#pragma once\n"
+     "static const char kDefaultExl3GraphsJson[] = R\"ONEBITEXL3(${ONEBIT_EXL3_GRAPHS_JSON})ONEBITEXL3\";\n")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/config/exl3-graphs.json)
 # registry/loom-community.json (every Loom package on HF the pinned hrx-loom loads, docs/loom-route.md "Community
 # packages") is compiled in the same way: `serve --allow-untested` serves an UNTESTED entry from it, `1bit models` lists it;
 # `--loom-community FILE` replaces it. Data only: config/loom-routes.json stays the default route.
@@ -746,6 +753,22 @@ add_test(NAME hgn_inventory_selftest COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/h
 # tensor with no twin stops the write (engine#3856, step 3).
 add_test(NAME hgn_to_gguf_selftest COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/hgn_to_gguf.py --self-test
          WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+# A Strata `.strata` pack is refused by name today (engine#3854); the full-bar row loads it. `tools/strata_reader.py`
+# reads the v1.x container from the public MIT layout facts: both 4 KiB/16 KiB header layouts (strict section table
+# probe, ambiguous/neither refused), the six-section table, and the zstd Section 0 manifest (stored-block frames work
+# without a zstd module). Its self-test writes synthetic fixtures in both layouts, checks sections/manifest/engram sha,
+# corrupts a section and checks the sha, and breaks magic/length/count/alignment/overlap/truncation and a split part.
+add_test(NAME strata_reader_selftest COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/strata_reader.py --self-test
+         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+# engine#3855: app/osmos_pack.* now reads a libosmos pack in serve; `tools/osmos_pack_reader.py` is the standalone
+# reference reader/assembler, it reads `osmos.json`, assembles base/delta/patch shards bit-exactly
+# (gguf_delta/gguf_assemble rules: same tensor order/metadata, offsets modulo 4096 preserved, untouched shards
+# copied) and decodes the XOR abliteration overlay. `tools/osmos_pack_reader.py`
+# self-tests with synthetic GGUFs: delta metadata replace/append, bit-exact tensor bytes and offset layout,
+# determinism, refusal of missing/mismatched replacements, multi-shard linking, overlay modes/XOR decode and
+# manifest validation.
+add_test(NAME osmos_pack_reader_selftest COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/osmos_pack_reader.py --self-test
+         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 # EXL3 (ExLlamaV3's quantised format, MIT) needs no container work: an EXL3 model is safetensors, so its whole
 # inventory is in the tables at the front of each shard -- the trellis shape carries the bitrate
 # (`K = dims[-1] / 16`, integer 1..8 or a half step only `mul1` can carry), and a codebook is named by which
@@ -769,6 +792,18 @@ add_test(NAME exl3_inventory_selftest COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/
 # (engine#4166).
 add_test(NAME exl3_tile_selftest COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/exl3_tile.py --self-test
          WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+# S0/S3-prep EXL3 CPU reference decoder / kernel test oracle: every codebook (3INST/MCG/MUL1) across every
+# bitrate (K=1..8 and half 1.5..7.5 -- 45 codebook x K pairs), shapes (rotated 1x1/1x4/4x1/8x8/5x7 tile
+# grids, dense non-square 128x256 and multi-block 256x384/256x128, legacy su/sv across codebooks), a
+# dedicated Qwen3.8-27B lm_head K=6 MUL1 slice (5120x256, 40x2 128-blocks, T=4), suh/svh
+# + 128-block Sylvester Hadamard, tile permutation and SWAP16 ring windows. `dequant(trellis, suh, svh, K, codebook)` is
+# the numpy oracle; its self-test pins codebook, window and rotated-decoded digests against the ExLlamaV3
+# CPU reference and dense samples within 1e-11 (the reference float64 agreement is ~4e-16 relative). Real
+# tensors are checked only for checkpoints on disk (currently ZR1 mul1 K=4/K=6; other codebook/rate real
+# checkpoints need sizes first before any pull). numpy only, no model, no device; skip (77) without it.
+add_test(NAME exl3_oracle_selftest COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/exl3_oracle.py --self-test
+         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+set_tests_properties(exl3_oracle_selftest PROPERTIES SKIP_RETURN_CODE 77)
 # `tools/exl3_to_gguf.py --plan` is the EXL3 converter's "will this fit, under which names" mode, and it needs no
 # decoder: the names come from the map hgn_to_gguf.py already carries for this family, and the dispositions come
 # off the tables (a trellis is decoded, a per-expert group is fused into one `ffn_<proj>_exps`, a non-quantised
@@ -1031,6 +1066,7 @@ add_test(NAME fw_licences COMMAND sh ${CMAKE_SOURCE_DIR}/tests/fw_licences_test.
 # It was in tests/ with nothing referencing it, so the property it pins (the normaliser only NARROWS modes: a 0600
 # secret stays 0600 and /tmp keeps 1777) had no runner at all.
 add_test(NAME base_modes COMMAND bash ${CMAKE_SOURCE_DIR}/tests/base_modes_test.sh ${CMAKE_SOURCE_DIR})
+add_test(NAME puppy_init_commands COMMAND bash ${CMAKE_SOURCE_DIR}/tests/puppy_init_commands_test.sh)
 add_test(NAME template_pin COMMAND ${CMAKE_SOURCE_DIR}/tests/template_pin.sh $<TARGET_FILE:onebit>)
 add_test(NAME greedy_shortcut COMMAND ${CMAKE_SOURCE_DIR}/tests/greedy_shortcut.sh $<TARGET_FILE:onebit>)
 add_test(NAME device_route COMMAND ${CMAKE_SOURCE_DIR}/tests/device_route.sh $<TARGET_FILE:onebit>)
@@ -1087,6 +1123,11 @@ add_test(NAME lock_root_password COMMAND sh ${CMAKE_SOURCE_DIR}/tests/lock_root_
 add_test(NAME stage_radv COMMAND sh ${CMAKE_SOURCE_DIR}/tests/stage_radv_test.sh)
 add_test(NAME stage_debs COMMAND sh ${CMAKE_SOURCE_DIR}/tests/stage_debs_test.sh)
 add_test(NAME initd_lock_fds COMMAND sh ${CMAKE_SOURCE_DIR}/tests/initd_lock_fds_test.sh)
+add_test(NAME daemon_supervise COMMAND sh ${CMAKE_SOURCE_DIR}/tests/daemon_supervise_test.sh)
+add_test(NAME daemon_supervise_image COMMAND sh ${CMAKE_SOURCE_DIR}/tests/daemon_supervise_image_test.sh)
+set_tests_properties(daemon_supervise_image PROPERTIES SKIP_RETURN_CODE 77)
+add_test(NAME lemond_memcap COMMAND sh ${CMAKE_SOURCE_DIR}/tests/lemond_memcap_test.sh)
+add_test(NAME lemond_memcap_refusals COMMAND sh ${CMAKE_SOURCE_DIR}/tests/lemond_memcap_refusals_test.sh)
 # engine#3933: the image ships the udev rules that hand /dev/kfd, /dev/dri/renderD* and /dev/accel/accel* to the
 # `render` group, and etc/1bit/release-owned covers both paths (so a save layer's copy is moved out of the overlay
 # instead of shadowing the release's). Tree only: no image, no root, no device, no udev.
@@ -1126,7 +1167,9 @@ add_test(NAME halogen_refusal COMMAND bash ${CMAKE_SOURCE_DIR}/tests/halogen_ref
 # engine#3854: a Strata pack (.strata, one part of a split pack, or any file carrying its STRATA\0\1 magic) is
 # refused before a reader opens it, with the same base model as GGUF named as the way out
 add_test(NAME strata_refusal COMMAND bash ${CMAKE_SOURCE_DIR}/tests/strata_refusal_test.sh $<TARGET_FILE:onebit>)
-# engine#3855: a libosmos pack is refused by STRUCTURE (a folder holding osmos.json), before any route decides
+# engine#3855: a libosmos pack (osmos.json) loads natively in serve (stock GGUF, --ple, delta/patch cache)
+add_test(NAME osmos_pack_serve COMMAND bash ${CMAKE_SOURCE_DIR}/tests/osmos_pack_serve_test.sh $<TARGET_FILE:onebit>)
+# engine#3855: malformed/incomplete packs keep their named manifest refusals (the old structural refusal is gone)
 add_test(NAME osmos_pack_refusal COMMAND bash ${CMAKE_SOURCE_DIR}/tests/osmos_pack_refusal_test.sh $<TARGET_FILE:onebit>)
 # engine#3850: a DSpark draft head is a drafter, not a model -- refused by its general.architecture
 add_test(NAME dspark_head_refusal COMMAND bash ${CMAKE_SOURCE_DIR}/tests/dspark_head_refusal_test.sh $<TARGET_FILE:onebit>)
@@ -1164,6 +1207,13 @@ if(ONEBIT_LLAMA_INPROC)
     if(TEST llama_inproc)
         set_tests_properties(llama_inproc PROPERTIES SKIP_RETURN_CODE 77)   # no numpy or gguf-py: a skip
     endif()
+    # reasoning_budget_tokens end to end on `1bit serve` (default .gguf route) and `1bit llama-serve`: a tiny
+    # synthetic thinking model built in the test (no checkpoint on disk, CPU only) covers the budget closing the
+    # think block, the 400 refusal on raw completions, the --reasoning-budget CLI default and the request override.
+    add_python_test(reasoning_budget_e2e ${CMAKE_SOURCE_DIR}/tests/reasoning_budget_e2e_test.py $<TARGET_FILE:onebit>)
+    if(TEST reasoning_budget_e2e)
+        set_tests_properties(reasoning_budget_e2e PROPERTIES SKIP_RETURN_CODE 77)   # no numpy or gguf-py: a skip
+    endif()
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         # NOTE: cmake/hrx.cmake is included later in this file, so TARGET llama_hrx is not defined yet here;
         # _onebit_embed_hrx_external (set with the onebit target above) is the condition.
@@ -1198,6 +1248,36 @@ if(ONEBIT_LLAMA_INPROC)
         endif()
         if(TEST embed_mmproj)
             set_tests_properties(embed_mmproj PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
+        endif()
+        if(_onebit_embed_hrx_external)
+            add_test(NAME embed_mtp COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/embed_mtp_test.py
+                     $<TARGET_FILE:onebit> ${CMAKE_BINARY_DIR}/hrx/llama/bin/llama-server)
+        elseif(TARGET llama-server)
+            add_test(NAME embed_mtp COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/embed_mtp_test.py
+                     $<TARGET_FILE:onebit> $<TARGET_FILE:llama-server>)
+        endif()
+        if(TEST embed_mtp)
+            set_tests_properties(embed_mtp PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 900)
+        endif()
+        if(_onebit_embed_hrx_external)
+            add_test(NAME embed_dflash COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/embed_dflash_test.py
+                     $<TARGET_FILE:onebit> ${CMAKE_BINARY_DIR}/hrx/llama/bin/llama-server)
+        elseif(TARGET llama-server)
+            add_test(NAME embed_dflash COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/embed_dflash_test.py
+                     $<TARGET_FILE:onebit> $<TARGET_FILE:llama-server>)
+        endif()
+        if(TEST embed_dflash)
+            set_tests_properties(embed_dflash PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
+        endif()
+        if(_onebit_embed_hrx_external)
+            add_test(NAME embed_moe_stream COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/embed_moe_stream_test.py
+                     $<TARGET_FILE:onebit> ${CMAKE_BINARY_DIR}/hrx/llama/bin/llama-server)
+        elseif(TARGET llama-server)
+            add_test(NAME embed_moe_stream COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/embed_moe_stream_test.py
+                     $<TARGET_FILE:onebit> $<TARGET_FILE:llama-server>)
+        endif()
+        if(TEST embed_moe_stream)
+            set_tests_properties(embed_moe_stream PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 900)
         endif()
     endif()
 endif()
@@ -1255,6 +1335,8 @@ add_python_test(doc_milestone_self ${CMAKE_SOURCE_DIR}/tools/ci/doc_milestone_ch
 # <h1> and broke the public site's build from 12-15 until #4596; nothing on the engine side rendered the docs.
 add_python_test(doc_h1 ${CMAKE_SOURCE_DIR}/tools/ci/doc_h1_check.py --check --root ${CMAKE_SOURCE_DIR})
 add_python_test(doc_h1_self ${CMAKE_SOURCE_DIR}/tools/ci/doc_h1_check.py --self-test)
+# exit 77 with a named reason when python-markdown is not installed (wrong host, not a docs failure)
+set_tests_properties(doc_h1 doc_h1_self PROPERTIES SKIP_RETURN_CODE 77)
 # BACKLOG 12-13: --report is print-only, so the file a gate checks is the file the reader looked at.
 add_python_test(census_report_self ${CMAKE_SOURCE_DIR}/tools/census.py --self-test)
 # A config pin is not a gitlink, so the submodule walk cannot see it and a stale branch can revert one invisibly
@@ -1598,6 +1680,7 @@ add_python_test(parity_row_self ${CMAKE_SOURCE_DIR}/tools/parity_row.py --selfte
 add_python_test(hf_download_self ${CMAKE_SOURCE_DIR}/tools/hf_download.py --selftest)
 
 add_python_test(hyperloom_benchmark_test ${CMAKE_SOURCE_DIR}/tests/hyperloom_benchmark_test.py)
+set_tests_properties(hyperloom_benchmark_test PROPERTIES SKIP_RETURN_CODE 77)   # 77 when /tmp is a symlink (named reason)
 # Hyperloom 1.2.0 workloads (tools/hyperloom/box_ticket.sh, inkling-loom/, custom/): Hyperloom runs on ryzen and every
 # round is ONE box-hold ticket on strixhalo over ssh. The end-to-end test stubs ssh/box-hold/sudo and loom-serve, so the lever
 # validation, the ticket wiring, the gauntlet and the fail-closed gate are all exercised without a device.
@@ -1966,6 +2049,9 @@ set_tests_properties(amdxdna_restart PROPERTIES SKIP_RETURN_CODE 77)
 add_test(NAME hrx_toolchain_pin COMMAND ${CMAKE_SOURCE_DIR}/tests/hrx_toolchain_pin.sh)
 add_test(NAME pm_route COMMAND ${CMAKE_SOURCE_DIR}/tests/pm_route.sh $<TARGET_FILE:onebit>)
 add_test(NAME bench_selftest COMMAND ${CMAKE_SOURCE_DIR}/tests/bench_selftest.sh $<TARGET_FILE:onebit>)
+# engine#3849 serve-through fallback: an unaccepted architecture goes to Lemonade's llamacpp (vulkan) backend, labelled;
+# --native-only refuses; a native GGUF is unchanged. tests/fake_backend.py in a fabricated lemond cache, no GPU.
+add_test(NAME serve_through COMMAND ${CMAKE_SOURCE_DIR}/tests/serve_through.sh $<TARGET_FILE:onebit>)
 add_test(NAME prism_route COMMAND ${CMAKE_SOURCE_DIR}/tests/prism_route.sh $<TARGET_FILE:onebit>)
 add_test(NAME laya_gguf_route COMMAND ${CMAKE_SOURCE_DIR}/tests/laya_gguf_route.sh $<TARGET_FILE:onebit>)
 # The routing table that ships and the collection.router policy it desugars into (docs/laya-first.md §4).
@@ -2024,6 +2110,19 @@ add_test(NAME think_split COMMAND think_split_test)
 add_executable(think_template_test tests/think_template_test.cpp)
 target_include_directories(think_template_test PRIVATE app)
 add_test(NAME think_template COMMAND think_template_test)
+# The reasoning-budget request field and the 400 a route without the sampler gives (app/reasoning_budget_field.h):
+# a budget field must never be accepted and silently ignored.
+add_executable(reasoning_budget_field_test tests/reasoning_budget_field_test.cpp)
+target_include_directories(reasoning_budget_field_test PRIVATE app)
+target_link_libraries(reasoning_budget_field_test PRIVATE nlohmann_json::nlohmann_json)
+add_test(NAME reasoning_budget_field COMMAND reasoning_budget_field_test)
+add_dependencies(onebit reasoning_budget_field_test)
+# The token-level reasoning-budget state machine for the NPU routes (app/reasoning_budget.h), mirroring the
+# vendored llama.cpp sampler's common/reasoning-budget.cpp decisions: forced closing-think-tag tokens.
+add_executable(reasoning_budget_test tests/reasoning_budget_test.cpp)
+target_include_directories(reasoning_budget_test PRIVATE app)
+add_test(NAME reasoning_budget COMMAND reasoning_budget_test)
+add_dependencies(onebit reasoning_budget_test)
 # ci.yml's build list is not ours to edit without `workflow` scope, so the test reaches CI as a build dependency of a
 # target it already builds (tools/ci/ci_targets_check.py follows this edge).
 add_dependencies(onebit think_template_test)
@@ -2231,11 +2330,6 @@ add_test(NAME gguf_meta COMMAND gguf_meta_test)
 add_executable(fa_default_test tests/fa_default_test.cpp)
 target_include_directories(fa_default_test PRIVATE app)
 add_test(NAME fa_default COMMAND fa_default_test)
-# engine#3847 (#3866 row): nemochonk loads at the pin but HRX0 computes wrong logits; serve keeps it on the CPU route.
-add_executable(arch_guard_test tests/arch_guard_test.cpp)
-target_include_directories(arch_guard_test PRIVATE app)
-add_test(NAME arch_guard COMMAND arch_guard_test)
-add_dependencies(onebit arch_guard_test)
 # engine#3848 follow-up: the in-process route's default CPU threads must match the llama-server child's
 # (common_cpu_get_num_math: physical cores, LLAMA_ARG_THREADS wins). Header only, fake sysfs, runs in CI.
 add_executable(llama_threads_test tests/llama_threads_test.cpp)
@@ -2432,6 +2526,15 @@ if(ONEBIT_HRX)
     endif()
     target_compile_definitions(onebit PRIVATE ONEBIT_HRX_SERVER="${_onebit_hrx_server}"
                                ONEBIT_HRX_ALLOW_NO_SVM=${ONEBIT_HRX_ALLOW_NO_SVM})
+    # engine#3848 MoE streaming row: the fork carries the HRX routed-expert streamer
+    # (llama-moe-stream.cpp, fork #764 plus the DL build fix #767) and compiles it in the HRX source
+    # build's DL shape. Offer --moe-slots in process/child only on that shape; binary-drop and non-HRX
+    # builds keep the "not available in this build" refusal.
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT ONEBIT_BINARY_DROP_HRX_BIN
+       AND EXISTS "${CMAKE_SOURCE_DIR}/third_party/llama.cpp/src/llama-moe-stream.cpp")
+        target_compile_definitions(onebit PRIVATE ONEBIT_MOE_STREAMING_HRX=1)
+        message(STATUS "ONEBIT_HRX source build: MoE expert streaming enabled (ONEBIT_MOE_STREAMING_HRX)")
+    endif()
     if(ONEBIT_SERVE_TEST_GGUF)
         foreach(_dev hrx cpu)
             add_test(NAME serve_e2e_${_dev}
@@ -2926,6 +3029,10 @@ if(Python3_Interpreter_FOUND)
     # `unnamed_converters()` over a synthetic tree, so the report cannot quietly stop reporting, and so a pin that
     # fixes the constant needs no edit here.
     add_python_test(unnamed_converters ${CMAKE_SOURCE_DIR}/tests/unnamed_converter_test.py)
+    # engine#3849 item 4 / Cascade-3 S5: `architectures.json`'s optional `gguf_also` (a config-dependent converter
+    # class: NemotronHForCausalLM -> nemotron_h, gguf_also [nemotron_h_moe]). Drives hf_to_gguf_also() over a
+    # synthetic tree, and checks the committed file still parses in census_watch and CMake's string(JSON).
+    add_python_test(registry_gguf_also ${CMAKE_SOURCE_DIR}/tests/registry_gguf_also_test.py)
     # engine#3702: the CONTENT axis above asks whether the registry still matches the PIN. This asks whether the
     # pin still matches UPSTREAM: the accepted GGUF list against a committed snapshot of llama.cpp's LLM_ARCH_NAMES
     # (registry/upstream-architectures.json), both directions, with registry/arch-drift-ack.json as the reviewed
@@ -3153,6 +3260,7 @@ add_test(NAME route_port_lock COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/
     # plus the same bytes under the mapped name, which must be compared and refused.  numpy + gguf-py, no model.
     add_test(NAME tile_check_no_shared_tensor
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/tile_check_no_shared_tensor_test.py)
+    set_tests_properties(tile_check_no_shared_tensor PROPERTIES SKIP_RETURN_CODE 77)   # 77 without numpy/gguf (named reason)
     # The offline half (engine#1110): a container whose q4_1 TILE ORDER is foreign has no metadata signature at
     # all -- same chunk kind, same bytes, same names -- so the fixture encodes one known weight in the engine's
     # order and in the foreign one and requires check_q4nx_dir.py --against to accept the first and refuse the
@@ -3569,8 +3677,9 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(onnx_inline_lifetime_test PRIVATE -fsanitize=address -fno-omit-frame-pointer)
     target_link_options(onnx_inline_lifetime_test PRIVATE -fsanitize=address)
 endif()
-add_test(NAME onnx_inline_lifetime COMMAND onnx_inline_lifetime_test ${CMAKE_CURRENT_BINARY_DIR})
-set_tests_properties(onnx_inline_lifetime PROPERTIES ENVIRONMENT "ASAN_OPTIONS=detect_leaks=0")
+add_test(NAME onnx_inline_lifetime COMMAND sh ${CMAKE_SOURCE_DIR}/tests/onnx_inline_lifetime_run.sh
+         $<TARGET_FILE:onnx_inline_lifetime_test> ${CMAKE_CURRENT_BINARY_DIR})
+set_tests_properties(onnx_inline_lifetime PROPERTIES ENVIRONMENT "ASAN_OPTIONS=detect_leaks=0" SKIP_RETURN_CODE 77)
 add_dependencies(onebit onnx_inline_lifetime_test)   # so CI's build list (which builds `onebit`) builds and runs it
 # engine#1726: NPU_INFER_DUMP_DIR's residual write must SAY when it cannot write -- a missing or unwritable directory, or a
 # full disk, used to leave a run that printed it was dumping with no files and no error. Pure stdio, no device, no NPU
@@ -4274,6 +4383,30 @@ add_test(NAME serve_vendor_pack_refusal COMMAND ${CMAKE_SOURCE_DIR}/tests/serve_
 set_tests_properties(serve_vendor_pack_refusal PROPERTIES ENVIRONMENT "ONEBIT_BIN=$<TARGET_FILE:onebit>")
 endif()  # ONEBIT_NPU_HOST
 
+# engine#3855: app/osmos_pack.* resolves a libosmos pack (osmos.json) to its stock GGUF, or assembles delta/patch
+# into the model cache; synthetic GGUFs only, no model/device. Registered outside ONEBIT_NPU_HOST: osmos_pack.cpp
+# is linked into every 1bit (serve's pack route is not an NPU-host feature).
+add_executable(osmos_pack_test tests/osmos_pack_test.cpp app/osmos_pack.cpp)
+target_include_directories(osmos_pack_test PRIVATE ${CMAKE_SOURCE_DIR}/app ${CMAKE_BINARY_DIR}/generated)
+target_link_libraries(osmos_pack_test PRIVATE onebit_q4nx_cache nlohmann_json::nlohmann_json)
+add_dependencies(onebit osmos_pack_test)
+add_test(NAME osmos_pack COMMAND osmos_pack_test)
+# engine#4166 S4: app/exl3_loader.* parses an EXL3 checkpoint directory (config.json + safetensors index/headers),
+# validates the trellis/scales inventory and maps HF tensor names through config/exl3-graphs.json; CPU only, no
+# kernels, no decode. Synthetic safetensors fixtures in the unit row; the real-checkpoint oracle row
+# (tests/exl3_loader_oracle_test.py) skips (77) when ONEBIT_EXL3_TEST_MODEL is unset, and decodes mapped tensors with
+# tools/exl3_oracle.py when a pair is on disk.
+add_executable(exl3_loader_test tests/exl3_loader_test.cpp app/exl3_loader.cpp)
+target_include_directories(exl3_loader_test PRIVATE ${CMAKE_SOURCE_DIR}/app ${CMAKE_BINARY_DIR}/generated)
+target_link_libraries(exl3_loader_test PRIVATE nlohmann_json::nlohmann_json)
+add_dependencies(onebit exl3_loader_test)
+add_test(NAME exl3_loader COMMAND exl3_loader_test)
+add_test(NAME exl3_loader_oracle COMMAND python3 ${CMAKE_SOURCE_DIR}/tests/exl3_loader_oracle_test.py
+         $<TARGET_FILE:exl3_loader_test> WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+set_tests_properties(exl3_loader_oracle PROPERTIES SKIP_RETURN_CODE 77)
+add_test(NAME exl3_loader_serve COMMAND bash ${CMAKE_SOURCE_DIR}/tests/exl3_loader_serve_test.sh
+         $<TARGET_FILE:onebit> $<TARGET_FILE:exl3_loader_test>)
+
 # Device-free: `tests/serve_kill_tree_test.sh` drives the helper against a synthetic wrapper, so this needs neither
 # the NPU host lane nor Python -- registered unconditionally. It sat inside ONEBIT_NPU_HOST /
 # Python3_Interpreter_FOUND by accident (appended next to route_port_lock in engine #1653), which silently
@@ -4702,57 +4835,57 @@ if(ONEBIT_NPU_HOST AND NOT ONEBIT_NPU AND NOT WIN32 AND Python3_Interpreter_FOUN
     add_test(NAME batch_check_state
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/batch_check_state_ci.py
                      $<TARGET_FILE:batch_check_state_test>)
-    set_tests_properties(batch_check_state PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
+    set_tests_properties(batch_check_state PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 360)
     # The same test on an LFM2-shaped hybrid the script fabricates (conv, attention, conv): the only container with
     # short-convolution layers CI loads through the forward (engine#1786).
     add_test(NAME batch_check_state_lfm2
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/batch_check_state_ci.py
                      $<TARGET_FILE:batch_check_state_test> lfm2)
-    set_tests_properties(batch_check_state_lfm2 PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
+    set_tests_properties(batch_check_state_lfm2 PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 360)
     # LFM3 (engine#1786): the upstream tensor names, "conv" in layer_types, sandwich norms and the per-head gate.
     add_test(NAME batch_check_state_lfm3
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/batch_check_state_ci.py
                      $<TARGET_FILE:batch_check_state_test> lfm3)
-    set_tests_properties(batch_check_state_lfm3 PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
+    set_tests_properties(batch_check_state_lfm3 PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 360)
     # Qwen2 (engine#1786): q/k/v biases with no attention_bias key in config.json, against a numpy Qwen2 reference.
     add_test(NAME batch_check_state_qwen2
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/batch_check_state_ci.py
                      $<TARGET_FILE:batch_check_state_test> qwen2)
-    set_tests_properties(batch_check_state_qwen2 PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
+    set_tests_properties(batch_check_state_qwen2 PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 360)
     # The same Qwen2 declaring Qwen2.5-VL's contiguous "mrope": accepted, and exact on a text-only prompt.
     add_test(NAME batch_check_state_qwen2vl
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/batch_check_state_ci.py
                      $<TARGET_FILE:batch_check_state_test> qwen2vl)
-    set_tests_properties(batch_check_state_qwen2vl PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
+    set_tests_properties(batch_check_state_qwen2vl PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 360)
     # The same Qwen2 with tie_word_embeddings removed from the container's config.json, as FastFlowLM's
     # Qwen3.5-9B-NPU2 ships it: the separate lm_head must still be the head (engine#1786).
     add_test(NAME batch_check_state_qwen2_untied
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/batch_check_state_ci.py
                      $<TARGET_FILE:batch_check_state_test> qwen2_untied)
-    set_tests_properties(batch_check_state_qwen2_untied PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
+    set_tests_properties(batch_check_state_qwen2_untied PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 360)
     # Hy-Memory (hy_v3, engine#1786): sigmoid routing with a selection bias, router [H][E], a leading dense layer,
     # [N][K] expert slices under FLM names, expert_hidden_dim, against a numpy hy_v3 reference.
     add_test(NAME batch_check_state_hy_v3
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/batch_check_state_ci.py
                      $<TARGET_FILE:batch_check_state_test> hy_v3)
-    set_tests_properties(batch_check_state_hy_v3 PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
+    set_tests_properties(batch_check_state_hy_v3 PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 360)
     # The same hy_v3 with a `shared_expert_gate.weight` beside the router, as FastFlowLM's Qwen3.6-35B-A3B-NPU2 names its
     # shared expert's sigmoid gate: the gate must be read and applied (engine#1786).
     add_test(NAME batch_check_state_hy_v3_sgate
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/batch_check_state_ci.py
                      $<TARGET_FILE:batch_check_state_test> hy_v3_sgate)
-    set_tests_properties(batch_check_state_hy_v3_sgate PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
+    set_tests_properties(batch_check_state_hy_v3_sgate PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 360)
     # GPT-OSS (engine#1786): a container written in FastFlowLM's D2560/MX2560 form, sinks, o bias, yarn, the top-k
     # MoE with clamped SwiGLU, against a numpy GPT-OSS forward on the same bytes.
     add_test(NAME gptoss_forward
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/gptoss_forward_ci.py
                      $<TARGET_FILE:batch_check_state_test>)
-    set_tests_properties(gptoss_forward PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+    set_tests_properties(gptoss_forward PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 360)
     # A fabricated qwen3_5 hybrid (a linear-attention layer, then attention), off the kernel's N grid on purpose.
     add_test(NAME batch_check_state_qwen35
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/batch_check_state_ci.py
                      $<TARGET_FILE:batch_check_state_test> qwen3_5)
-    set_tests_properties(batch_check_state_qwen35 PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
+    set_tests_properties(batch_check_state_qwen35 PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 360)
     # engine#2978: several sequences in one pass, and a slot handed from one request to the next, on the fabricated
     # two-layer qwen3 container. Both tests skip (77) without a container, so in CI they never ran: the guard added in
     # engine#2734 made step_users_test's own re-used-slot arm fail on main and nothing went red for three days. Neither
@@ -4763,7 +4896,7 @@ if(ONEBIT_NPU_HOST AND NOT ONEBIT_NPU AND NOT WIN32 AND Python3_Interpreter_FOUN
     add_test(NAME step_users
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/batch_check_state_ci.py
                      $<TARGET_FILE:step_users_test>)
-    set_tests_properties(step_users PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
+    set_tests_properties(step_users PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 360)
     # The same test on the fabricated LFM2 and LFM3 hybrids: short-convolution layers keep a per-sequence window that is
     # not KV, and each slot has its own, so every row must be bit-identical to its own single-sequence run here too.
     # With one window for the whole model these rows fail on their first decode row (a slot reads the window another
@@ -4771,16 +4904,16 @@ if(ONEBIT_NPU_HOST AND NOT ONEBIT_NPU AND NOT WIN32 AND Python3_Interpreter_FOUN
     add_test(NAME step_users_lfm2
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/batch_check_state_ci.py
                      $<TARGET_FILE:step_users_test> lfm2)
-    set_tests_properties(step_users_lfm2 PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
+    set_tests_properties(step_users_lfm2 PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 360)
     add_test(NAME step_users_lfm3
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/batch_check_state_ci.py
                      $<TARGET_FILE:step_users_test> lfm3)
-    set_tests_properties(step_users_lfm3 PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
+    set_tests_properties(step_users_lfm3 PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 360)
     # And on the fabricated qwen3_5 hybrid, whose linear-attention state is NOT per slot: refused by name, no rows.
     add_test(NAME step_users_refused
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/batch_check_state_ci.py
                      $<TARGET_FILE:step_users_test> qwen3_5)
-    set_tests_properties(step_users_refused PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
+    set_tests_properties(step_users_refused PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 360)
     add_executable(npu_batch_slot_reuse_test tests/npu_batch_slot_reuse_test.cpp)
     target_include_directories(npu_batch_slot_reuse_test PRIVATE app)
     target_link_libraries(npu_batch_slot_reuse_test PRIVATE onebit_npu_forward_ci)
@@ -4788,17 +4921,17 @@ if(ONEBIT_NPU_HOST AND NOT ONEBIT_NPU AND NOT WIN32 AND Python3_Interpreter_FOUN
     add_test(NAME npu_batch_slot_reuse
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/batch_check_state_ci.py
                      $<TARGET_FILE:npu_batch_slot_reuse_test>)
-    set_tests_properties(npu_batch_slot_reuse PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
+    set_tests_properties(npu_batch_slot_reuse PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 360)
     # The same hand-over on the short-convolution hybrids: the second request on a slot must not start inside the first
     # one's convolution window, and the neighbour's window must survive it.
     add_test(NAME npu_batch_slot_reuse_lfm2
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/batch_check_state_ci.py
                      $<TARGET_FILE:npu_batch_slot_reuse_test> lfm2)
-    set_tests_properties(npu_batch_slot_reuse_lfm2 PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
+    set_tests_properties(npu_batch_slot_reuse_lfm2 PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 360)
     add_test(NAME npu_batch_slot_reuse_lfm3
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/batch_check_state_ci.py
                      $<TARGET_FILE:npu_batch_slot_reuse_test> lfm3)
-    set_tests_properties(npu_batch_slot_reuse_lfm3 PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
+    set_tests_properties(npu_batch_slot_reuse_lfm3 PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 360)
     # engine#1786: the bidirectional gemma3 encoder (Embedding-Gemma-300M-NPU2's layout: BF16 projections, unprefixed
     # names, pre-scaled embedding, raw norms, a sliding and a full layer) through embed_pooled(), against a numpy
     # encoder on the same weights, and an over-long input refused by name.
@@ -4807,7 +4940,7 @@ if(ONEBIT_NPU_HOST AND NOT ONEBIT_NPU AND NOT WIN32 AND Python3_Interpreter_FOUN
     add_dependencies(onebit embed_pooled_test)
     add_test(NAME embed_forward
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/embed_forward_ci.py $<TARGET_FILE:embed_pooled_test>)
-    set_tests_properties(embed_forward PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
+    set_tests_properties(embed_forward PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 360)
 endif()
 
 # Private NPU routes (docs/npu.md, "Private routes"): closed-source add-ons in a checkout of

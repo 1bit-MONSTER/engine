@@ -73,15 +73,18 @@ fuser)
         esac
     done
     found=0
+    # the kernel reports the physical spelling of cwd/fd targets (/tmp may be a symlink on the host): resolve the
+    # caller's path once per scan, fallback literal when it does not exist
+    phys_path=$(readlink -f "$path" 2>/dev/null) || phys_path=$path
     for p in $(cat "$ONEBIT_3361_PIDS_DIR"/* 2>/dev/null | sort -n) ; do
         [ "$p" = "$$" ] && continue
         hit=0
         c=$(readlink "/proc/$p/cwd" 2>/dev/null) || c=""
-        case "$c" in "$path"|"$path"/*) hit=1 ;; esac
+        case "$c" in "$phys_path"|"$phys_path"/*) hit=1 ;; esac
         if [ "$hit" = 0 ]; then
             for f in "/proc/$p"/fd/* ; do
                 l=$(readlink "$f" 2>/dev/null) || continue
-                case "$l" in "$path"|"$path"/*) hit=1 ; break ;; esac
+                case "$l" in "$phys_path"|"$phys_path"/*) hit=1 ; break ;; esac
             done
         fi
         [ "$hit" = 1 ] || continue
@@ -192,9 +195,10 @@ run_case() {  # <label> <rc.shutdown> <shell words> <fixed|control>
     printf '%s\n' "$console" > "$run/pids/console"
     printf '%s\n' "$stray" > "$run/pids/stray"
     i=0
+    phys_data=$(readlink -f "$run/data" 2>/dev/null) || phys_data=$run/data
     while [ "$i" -lt 50 ]; do
-        [ "$(readlink "/proc/$console/cwd" 2>/dev/null)" = "$run/data" ] &&
-            [ "$(readlink "/proc/$stray/cwd" 2>/dev/null)" = "$run/data" ] && break
+        [ "$(readlink "/proc/$console/cwd" 2>/dev/null)" = "$phys_data" ] &&
+            [ "$(readlink "/proc/$stray/cwd" 2>/dev/null)" = "$phys_data" ] && break
         i=$((i + 1))
         sleep 0.1
     done

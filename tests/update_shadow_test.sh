@@ -220,6 +220,7 @@ check $? "and the move fails, naming why"
 # the shipped list covers every code file the image takes from embed/ (machine defaults the machine may change are not code)
 miss=
 for f in $(cd "$here/os/v3/puppy/embed" && find . -type f | sed 's|^\./||' | sort); do
+    case $f in */__pycache__/*|*.pyc) continue ;; esac   # host bytecode caches are not release code
     case $f in etc/hostname|etc/keymap|etc/localtime|etc/timezone|etc/personal_settings_popup_disabled|root/*) continue ;; esac
     hit=
     set -f
@@ -447,6 +448,209 @@ mkdir -p "$UM/etc/rel"; printf 'mine\n' > "$UM/etc/rel/x"
 upper=$UM; shadow_report "$t/no-such-release" 'etc/rel/*' > "$t/report8m"
 grep -q "shadowed /etc/rel/x (file; unknown)" "$t/report8m" && [ "${nshadow:-}" = 1 ]
 check $? "shadow_report: a missing release base is 'unknown' and counted (a broken base stays loud)"
+
+# ── shadow_scan progress on stderr (a large save layer scans for minutes with no other output) ────────────────────
+# stdout stays the data lines only (callers parse it: grep -c, while read); progress goes to stderr every
+# ONEBIT_UPDATE_SCAN_PROGRESS upper entries (default 10000; 0 off; a non-number means the default).
+tP=$t/prog; UP=$tP/upper; mkdir -p "$UP/etc/prog"
+for i in 1 2 3 4 5 6 7; do printf 'x\n' > "$UP/etc/prog/f$i"; done
+shadow_scan "$UP" 'etc/prog/*' > "$t/prog.out" 2> "$t/prog.err"
+[ "$(grep -c . "$t/prog.out")" = 7 ] && [ ! -s "$t/prog.err" ]
+check $? "shadow_scan: 7 entries under the default 10000: no progress line, stdout is the 7 data rows"
+( ONEBIT_UPDATE_SCAN_PROGRESS=3 shadow_scan "$UP" 'etc/prog/*' > "$t/prog3.out" 2> "$t/prog3.err" )
+[ "$(grep -c . "$t/prog3.out")" = 7 ] &&
+    [ "$(grep -c '^1bit-update: save layer scan: ' "$t/prog3.err")" = 2 ] &&
+    grep -q '3 entries checked, 3 on release-owned paths' "$t/prog3.err" &&
+    grep -q '6 entries checked, 6 on release-owned paths' "$t/prog3.err" &&
+    ! grep -q 'save layer scan' "$t/prog3.out"
+check $? "shadow_scan: ONEBIT_UPDATE_SCAN_PROGRESS=3 logs progress every 3 entries on stderr only (at 3 and 6); stdout unchanged"
+( ONEBIT_UPDATE_SCAN_PROGRESS=0 shadow_scan "$UP" 'etc/prog/*' > "$t/prog0.out" 2> "$t/prog0.err" )
+[ "$(grep -c . "$t/prog0.out")" = 7 ] && [ ! -s "$t/prog0.err" ]
+check $? "shadow_scan: ONEBIT_UPDATE_SCAN_PROGRESS=0 turns the progress lines off"
+( ONEBIT_UPDATE_SCAN_PROGRESS=abc shadow_scan "$UP" 'etc/prog/*' > "$t/proga.out" 2> "$t/proga.err" )
+[ "$(grep -c . "$t/proga.out")" = 7 ] && [ ! -s "$t/proga.err" ]
+check $? "shadow_scan: a non-numeric ONEBIT_UPDATE_SCAN_PROGRESS falls back to the 10000 default"
+UP1=$tP/upper1k; mkdir -p "$UP1/etc/prog1k"
+seq -w 1 10001 | sed "s|^|$UP1/etc/prog1k/f|" | xargs touch
+shadow_scan "$UP1" 'etc/prog1k/*' > "$t/progk.out" 2> "$t/progk.err"
+[ "$(grep -c . "$t/progk.out")" = 10001 ] &&
+    [ "$(grep -c '^1bit-update: save layer scan: ' "$t/progk.err")" = 1 ] &&
+    grep -q '10000 entries checked, 10000 on release-owned paths' "$t/progk.err"
+check $? "shadow_scan: the default logs a progress line at 10000 entries (10001 upper entries -> one line)"
+
+# ── shadow_restore_for: which puppy_*.sfs of the undone slot decides the tag (was `ls | head -1`) ─────────────────
+# A slot can hold more than one puppy_*.sfs (an update copies the new set's names in and leaves old names behind).
+# The slot's SHA256SUMS records its set: the puppy_*.sfs it names is the one read. With more than one and no record
+# naming exactly one of them the restore is REFUSED, never picked by name order.
+tS=$t/sfs; mkdir -p "$tS/data/1bit/layer"
+US=$tS/data/1bit/layer/upper; SS=$tS/data/1bit/layer/1bit-shadowed; RS=$tS/data/ro2
+mkdir -p "$US" "$SS/v2026.49-20261201T000000Z/etc" "$SS/v2026.50-20261207T111409Z/etc" "$RS"
+printf 'old\n' > "$SS/v2026.49-20261201T000000Z/etc/old.conf"
+printf 'new\n' > "$SS/v2026.50-20261207T111409Z/etc/new.conf"
+: > "$RS/puppy_a.sfs"; : > "$RS/puppy_b.sfs"
+sfs_run() { ( set -- a b
+  ONEBIT_UPDATE_LIB=1 LOG=/dev/null savename=layer save_slot=1bit ONEBIT_UPDATE_DATA="$tS/data"
+  export ONEBIT_UPDATE_LIB LOG savename save_slot ONEBIT_UPDATE_DATA
+  . "$script"; upper="$US"
+  unsquashfs() { case "$*" in *puppy_a.sfs*) printf 'payload=lemonade-onebit-v2026.49\n';; *puppy_b.sfs*) printf 'payload=lemonade-onebit-v2026.50\n';; esac; }
+  RSLOT=ro2 shadow_restore_for ro2 ) > "$t/outS" 2>&1; echo $? > "$t/rcS"; }
+# (a) two SFS, the slot's SHA256SUMS names puppy_b.sfs -> b is read (v2026.50); ls | head -1 would take a (v2026.49)
+printf 'aa  ./puppy_b.sfs\nbb  vmlinuz\n' > "$RS/SHA256SUMS"
+sfs_run
+[ "$(cat "$t/rcS")" = 0 ] && grep -q "restoring what the v2026.50 update shadowed" "$t/outS" &&
+    [ -f "$US/etc/new.conf" ] && [ ! -e "$US/etc/old.conf" ]
+check $? "shadow_restore_for: with two puppy_*.sfs the one the slot's SHA256SUMS records wins (b, not ls head -1's a) (rc $(cat "$t/rcS"))"
+# (b) two SFS and no SHA256SUMS -> refused, nothing restored
+rm -f "$RS/SHA256SUMS" "$US/etc/new.conf" "$US/etc/old.conf"
+sfs_run
+[ "$(cat "$t/rcS")" != 0 ] && grep -q "REFUSED" "$t/outS" && [ ! -e "$US/etc/new.conf" ] && [ ! -e "$US/etc/old.conf" ]
+check $? "shadow_restore_for: two puppy_*.sfs and no SHA256SUMS -> REFUSED, nothing restored (rc $(cat "$t/rcS"))"
+# (c) two SFS, SHA256SUMS names a puppy file that is not there -> refused
+printf 'zz  ./puppy_gone.sfs\n' > "$RS/SHA256SUMS"
+sfs_run
+[ "$(cat "$t/rcS")" != 0 ] && grep -q "REFUSED" "$t/outS" && [ ! -e "$US/etc/new.conf" ]
+check $? "shadow_restore_for: two puppy_*.sfs and a SHA256SUMS naming a missing one -> REFUSED (rc $(cat "$t/rcS"))"
+# (d) one SFS and no SHA256SUMS -> used as before (a single match needs no record)
+rm -f "$RS/SHA256SUMS" "$RS/puppy_a.sfs"
+sfs_run
+[ "$(cat "$t/rcS")" = 0 ] && grep -q "restoring what the v2026.50 update shadowed" "$t/outS" && [ -f "$US/etc/new.conf" ]
+check $? "shadow_restore_for: one puppy_*.sfs needs no record and is used (rc $(cat "$t/rcS"))"
+# (e) two SFS, SHA256SUMS names puppy_a.sfs -> a (v2026.49) is read and its dirs restored
+: > "$RS/puppy_a.sfs"; rm -f "$US/etc/new.conf" "$US/etc/old.conf"
+printf 'aa  ./puppy_a.sfs\n' > "$RS/SHA256SUMS"
+sfs_run
+[ "$(cat "$t/rcS")" = 0 ] && grep -q "restoring what the v2026.49 update shadowed" "$t/outS" &&
+    [ -f "$US/etc/old.conf" ] && [ ! -e "$US/etc/new.conf" ]
+check $? "shadow_restore_for: SHA256SUMS naming puppy_a.sfs restores the v2026.49 dirs instead (rc $(cat "$t/rcS"))"
+
+# ── shadow_move ... check: the move pass's DRY RUN (a --dry-run lists its decisions; nothing is moved or written) ──
+# The move pass runs as root after the slot is written, so a dry run must be able to show its decisions without
+# touching the save layer: each line is the decision the move would make (would move / would leave in place / would
+# drop the whiteout / would make ... transparent), DEST is never created, the upper dir and the release are untouched.
+U7=$t/save7/upper B7=$t/rel7
+mk "$B7/etc/init.d/05onboard-data" "release default of v2026.99"
+mk "$B7/etc/udev/rules.d/90-1bit-npu-power.rules" "the release's NPU power rule"
+mk "$U7/etc/init.d/05onboard-data" "hand edit on the machine"
+mk "$U7/etc/udev/rules.d/90-1bit-npu-power.rules" "hand edited copy of the release rule"
+mk "$U7/etc/udev/rules.d/99-1bit-kfd-render.rules" "the machine's own rule"
+mk "$U7/etc/passwd" "machine state"
+( cd "$U7" && find . -type f | sort | xargs sha256sum ) > "$t/before7"
+D7=$t/save7/1bit-shadowed/dry
+shadow_move "$U7" "$pats" "$D7" "$B7" check > "$t/check7"; rc=$?
+check $rc "shadow_move ... check returns 0 on a tree with shipped paths and a local addition"
+grep -q "would move /etc/init.d/05onboard-data (file) out of the save layer" "$t/check7" &&
+    grep -q "would leave /etc/udev/rules.d/99-1bit-kfd-render.rules in place" "$t/check7"
+check $? "the check lists what would move and what would be left in place (the local addition)"
+! grep -q "   moved /\|   left /" "$t/check7" && ! grep -q "would move /etc/udev/rules.d/99-1bit-kfd-render.rules" "$t/check7" &&
+    ! grep -q "would move /etc/passwd" "$t/check7"
+check $? "and it does not read as a move that happened, nor name the local addition or machine state as moving"
+[ ! -e "$D7" ]; check $? "check creates no DEST directory (no manifest.tsv, no shadowed copies)"
+( cd "$U7" && find . -type f | sort | xargs sha256sum ) > "$t/after7"
+cmp -s "$t/before7" "$t/after7"; check $? "check leaves the upper dir byte-identical"
+shadow_move "$U7" "$pats" "$t/save7/1bit-shadowed/real" "$B7" > "$t/real7"; rc=$?
+[ $rc = 0 ] && grep -q "   moved /etc/init.d/05onboard-data (file) out of the save layer" "$t/real7" &&
+    grep -q "   left /etc/udev/rules.d/99-1bit-kfd-render.rules in place" "$t/real7" &&
+    [ -f "$t/save7/1bit-shadowed/real/etc/init.d/05onboard-data" ] && [ -f "$U7/etc/udev/rules.d/99-1bit-kfd-render.rules" ]
+check $? "the real move afterwards makes the same decisions the check listed"
+
+# the opaque-directory arm of the check: says it would make the dir transparent, does not call the clear, writes nothing
+U8=$t/save8/upper OPQ8=$t/opaque8
+mk "$U8/opt/1bit-package/1bit/npu/kernels/old.elf" "a kernel set someone re-copied by hand"
+mkdir -p "$U8/root/.cache/pip"
+printf '%s\n' "$U8/opt/1bit-package/1bit/npu" > "$OPQ8"
+shadow_have_attr_tools() { return 0; }
+shadow_is_opaque() { grep -qxF "$1" "$OPQ8"; }
+shadow_clear_opaque() { echo "CALLED" >> "$t/cleared8"; return 0; }
+D8=$t/save8/dry
+shadow_move "$U8" "$pats" "$D8" "" check > "$t/check8"; rc=$?
+[ $rc = 0 ] && grep -q "would make /opt/1bit-package/1bit/npu transparent again" "$t/check8" &&
+    [ ! -e "$D8" ] && [ ! -e "$t/cleared8" ] && grep -qxF "$U8/opt/1bit-package/1bit/npu" "$OPQ8" &&
+    [ -f "$U8/opt/1bit-package/1bit/npu/kernels/old.elf" ]
+check $? "check on an opaque directory: says it would make it transparent, does not clear it or create DEST (rc $rc)"
+shadow_is_opaque() { return 1; }
+shadow_clear_opaque() { return 0; }
+
+# ...and on a real .sfs base (the production shape): a stale file under a path the image ships as a symlink
+if command -v mksquashfs > /dev/null 2>&1 && command -v unsquashfs > /dev/null 2>&1; then
+    U9=$t/save9/upper
+    mk "$U9/usr/local/bin/1bit" "stale launcher: a plain file where the release has a link"
+    mk "$U9/etc/init.d/05onboard-data" "hand edit on the machine"
+    shadow_move "$U9" "$pats5" "$t/save9/dry" "$t/rel.sfs" check > "$t/check9"; rc=$?
+    [ $rc = 0 ] && grep -q "would move /usr/local/bin/1bit (file) out of the save layer" "$t/check9" &&
+        grep -q "would move /etc/init.d/05onboard-data (file) out of the save layer" "$t/check9" &&
+        [ ! -e "$t/save9/dry" ] && [ -f "$U9/usr/local/bin/1bit" ] && [ -f "$U9/etc/init.d/05onboard-data" ]
+    check $? "shadow_move ... check on a real .sfs base lists the same moves and moves/creates nothing (rc $rc)"
+
+    # shadow_move_plan: the plan block --dry-run prints, from the set's own list or the running release's fallback
+    P10=$t/set10; mk "$P10/etc/init.d/05onboard-data" "release default of v2026.99"
+    mkdir -p "$P10/etc/1bit"; printf 'etc/init.d/05onboard-data\n' > "$P10/etc/1bit/release-owned"
+    mksquashfs "$P10" "$t/set10.sfs" -noappend -no-progress -all-root > /dev/null 2>&1
+    S10=$t/sets10; mkdir -p "$S10"; cp "$t/set10.sfs" "$S10/puppy_test.sfs"
+    U10=$t/save10/upper; mk "$U10/etc/init.d/05onboard-data" "hand edit"
+    shadow_move_plan "$U10" "$S10" /nonexistent > "$t/plan10"; rc=$?
+    [ $rc = 0 ] && grep -q "^plan: save layer moves, checked against the new release's etc/1bit/release-owned" "$t/plan10" &&
+        grep -q "^plan: would move /etc/init.d/05onboard-data (file) out of the save layer" "$t/plan10" &&
+        [ -f "$U10/etc/init.d/05onboard-data" ]
+    check $? "shadow_move_plan: reads the set's own release-owned list, prints the plan block, moves nothing (rc $rc)"
+    P10b=$t/set10b; mk "$P10b/etc/init.d/05onboard-data" "release default of v2026.99"
+    mksquashfs "$P10b" "$t/set10b.sfs" -noappend -no-progress -all-root > /dev/null 2>&1
+    S10b=$t/sets10b; mkdir -p "$S10b"; cp "$t/set10b.sfs" "$S10b/puppy_old.sfs"
+    printf 'etc/init.d/*\n' > "$t/run10.owned"
+    shadow_move_plan "$U10" "$S10b" "$t/run10.owned" > "$t/plan10b"; rc=$?
+    [ $rc = 0 ] && grep -q "^plan: save layer moves, checked against the RUNNING release's list" "$t/plan10b" &&
+        grep -q "^plan: would move /etc/init.d/05onboard-data (file) out of the save layer" "$t/plan10b" &&
+        [ -f "$U10/etc/init.d/05onboard-data" ]
+    check $? "shadow_move_plan: a set without the list falls back to the running release's list (rc $rc)"
+    S10c=$t/sets10c; mkdir -p "$S10c"
+    shadow_move_plan "$U10" "$S10c" "" > "$t/plan10c"; rc=$?
+    [ $rc = 0 ] && grep -q "^plan: WARNING: the set carries no puppy_\*\.sfs" "$t/plan10c"
+    check $? "shadow_move_plan: a set dir with no puppy_*.sfs warns that nothing was checked (rc $rc)"
+    shadow_move_plan "$U10" "$S10b" /nonexistent > "$t/plan10d"; rc=$?
+    [ $rc = 0 ] && grep -q "^plan: WARNING: no release-owned list in either release" "$t/plan10d"
+    check $? "shadow_move_plan: no list in either release warns too (rc $rc)"
+fi
+
+# ── the other puppy_*.sfs readers (set_tag, installed_pub, shadow_move_plan) use the same SHA256SUMS record ───────
+# A slot or set directory holding two puppy_*.sfs: the one its SHA256SUMS names is read; with no record naming one
+# the reader gets nothing (and the REFUSED line on stderr) instead of `ls | head -1`'s name order.
+tT=$t/sfs2; mkdir -p "$tT/dir"
+: > "$tT/dir/puppy_a.sfs"; : > "$tT/dir/puppy_b.sfs"
+sf2() {  # fn args...: runs fn in a library subshell with a stub unsquashfs answering for puppy_a / puppy_b
+    ( ONEBIT_UPDATE_LIB=1 LOG=/dev/null; export ONEBIT_UPDATE_LIB LOG; . "$script"
+      unsquashfs() { case "$*" in
+          *-ll*) printf 'drwxr-xr-x squashfs-root\n-rw-r--r-- squashfs-root/etc/init.d/05onboard-data\n' ;;
+          *puppy_a.sfs*release-identity*) printf 'payload=lemonade-onebit-v2026.49\n' ;;
+          *puppy_b.sfs*release-identity*) printf 'payload=lemonade-onebit-v2026.50\n' ;;
+          *puppy_a.sfs*release-pub*) printf '%064d\n' 1 ;;
+          *puppy_b.sfs*release-pub*) printf '%064d\n' 2 ;;
+          *puppy_b.sfs*release-owned*) printf 'etc/init.d/05onboard-data\n' ;;
+      esac; }
+      "$@" ) ; }
+printf 'aa  ./puppy_b.sfs\n' > "$tT/dir/SHA256SUMS"
+[ "$(sf2 set_tag "$tT/dir" 2> "$tT/e1")" = v2026.50 ] && [ ! -s "$tT/e1" ]
+check $? "set_tag: two puppy_*.sfs, SHA256SUMS names puppy_b.sfs -> b's identity (v2026.50), not ls head -1's a"
+[ "$(sf2 installed_pub "$tT/dir" 2> "$tT/e2")" = "$(printf '%064d' 2)" ] && [ ! -s "$tT/e2" ]
+check $? "installed_pub: the same record picks puppy_b.sfs's release key"
+mkdir -p "$tT/one"; : > "$tT/one/puppy_a.sfs"
+[ "$(sf2 set_tag "$tT/one" 2> "$tT/e3")" = v2026.49 ] && [ ! -s "$tT/e3" ]
+check $? "set_tag: one puppy_*.sfs needs no record and is used (as before)"
+rm -f "$tT/dir/SHA256SUMS"
+[ -z "$(sf2 set_tag "$tT/dir" 2> "$tT/e4")" ] && grep -q "REFUSED:" "$tT/e4"
+check $? "set_tag: two puppy_*.sfs and no SHA256SUMS -> no tag, REFUSED on stderr"
+[ -z "$(sf2 installed_pub "$tT/dir" 2> "$tT/e5")" ] && grep -q "REFUSED:" "$tT/e5"
+check $? "installed_pub: two puppy_*.sfs and no SHA256SUMS -> no key, REFUSED on stderr"
+U=$tT/upper; mkdir -p "$U/etc/init.d"; printf 'hand edit\n' > "$U/etc/init.d/05onboard-data"
+printf 'aa  ./puppy_b.sfs\n' > "$tT/dir/SHA256SUMS"
+sf2 shadow_move_plan "$U" "$tT/dir" /nonexistent > "$tT/p1" 2> "$tT/p1.err"; rc=$?
+[ $rc = 0 ] && grep -q "^plan: save layer moves, checked against the new release's etc/1bit/release-owned" "$tT/p1" &&
+    grep -q "^plan: would move /etc/init.d/05onboard-data (file) out of the save layer" "$tT/p1" &&
+    [ -f "$U/etc/init.d/05onboard-data" ]
+check $? "shadow_move_plan: two puppy_*.sfs + SHA256SUMS naming b -> b's list is read, plan printed, nothing moved"
+rm -f "$tT/dir/SHA256SUMS"
+sf2 shadow_move_plan "$U" "$tT/dir" /nonexistent > "$tT/p2" 2> "$tT/p2.err"; rc=$?
+[ $rc = 0 ] && grep -q "^plan: WARNING: the set's puppy_\*\.sfs cannot be told from its SHA256SUMS" "$tT/p2" &&
+    grep -q "REFUSED:" "$tT/p2.err" && [ -f "$U/etc/init.d/05onboard-data" ]
+check $? "shadow_move_plan: two puppy_*.sfs and no SHA256SUMS -> plan WARNING, nothing checked or moved"
 
 echo "update_shadow_test: $([ $bad = 0 ] && echo ok || echo FAIL)"
 [ $bad = 0 ]

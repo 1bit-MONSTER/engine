@@ -74,11 +74,13 @@ child_of() {
 # second. Reading /proc/<pid>/cmdline takes the target's mmap lock, so a process stuck in exit would block a plain read
 # - and with it this watcher, which is how the 23 Nov stall went silent for 233 s (engine#3287).
 cmd_of() {
-    cmd='?'; IFS= read -r cmd < "$P/$1/comm" 2> /dev/null || cmd='?'
+    cmd='?'
+    { IFS= read -r cmd < "$P/$1/comm"; } 2> /dev/null || return 1
     if [ -n "$tmo" ]; then
-        _a=$(timeout 1 tr '\0' ' ' < "$P/$1/cmdline" 2> /dev/null); _a=${_a% }
+        _a=$( { timeout 1 tr '\0' ' ' < "$P/$1/cmdline"; } 2> /dev/null ); _a=${_a% }
         [ -n "$_a" ] && cmd=$_a
     fi
+    return 0
 }
 # tick: wait a second with a shell builtin where the shell has one (busybox ash: `read -t` on a pipe nobody writes),
 # so a stalled exec cannot stop the watcher too; else (dash, the test) `sleep 1`.
@@ -106,8 +108,16 @@ while [ -d "$P/$root" ]; do
     leaf=$root
     while :; do child_of "$leaf"; [ -n "$kid" ] || break; leaf=$kid; done
     if [ "$leaf" != "$last" ]; then
-        cmd_of "$leaf"; say "step $leaf $cmd"
-        last=$leaf since=0 next=$first
+        if cmd_of "$leaf"; then
+            say "step $leaf $cmd"
+            last=$leaf since=0 next=$first
+        else
+            # the step exited between the /proc walk and the comm read (a very short step): do not log a
+            # ghost "<pid> ?" line and do not lose the next step; look again on the next tick
+            cmd='?'
+            tick
+            continue
+        fi
     else
         since=$((since + 1))
         if [ "$since" -ge "$next" ]; then

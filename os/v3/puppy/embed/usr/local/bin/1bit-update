@@ -32,7 +32,9 @@
 #                                           the retired npu-v2 key and needs this once to take a v2026.50 set); it is
 #                                           an operator's explicit override and never automatic.
 #                                           --dry-run: every check, the target mounted read-only, the plan printed,
-#                                           nothing written (exit 0 = it would update)
+#                                           nothing written (exit 0 = it would update). The plan includes the
+#                                           save-layer move pass's decisions: which copies of release files would
+#                                           move out of the save layer and which would be left in place
 # 1bit-update --status                      which slot is active, what each slot holds, which one GRUB boots
 # 1bit-update --shadowed                    the release files the save layer holds a copy of (exit 1 when any)
 # 1bit-update --check [--channel stable|test]   is a newer release published? (GitHub releases of 1bit-MONSTER/engine;
@@ -186,8 +188,14 @@ shadow_dir_owned() {
 # or unchecked (no getfattr/setfattr, so opacity could not be read: reported, never taken as "transparent")
 shadow_scan() {
     [ -d "$1" ] || return 0
+    # Progress on STDERR every $ONEBIT_UPDATE_SCAN_PROGRESS upper entries (default 10000): on a large save layer
+    # (1.3M files on a full install) this loop runs for minutes and the update printed nothing meanwhile. stdout stays
+    # the data lines only - callers parse it (grep -c, while read). 0 turns the lines off; a non-number means the default.
+    _sp_every=${ONEBIT_UPDATE_SCAN_PROGRESS:-10000}
+    case $_sp_every in ''|*[!0-9]*) _sp_every=10000 ;; esac
     ( cd "$1" && find . -xdev \( -type f -o -type l -o -type c \) -print 2> /dev/null ) | sed 's|^\./||' | sort |
     while IFS= read -r p; do
+        _sp_n=$(( ${_sp_n:-0} + 1 ))
         hit=
         set -f
         for pat in $2; do
@@ -195,11 +203,16 @@ shadow_scan() {
             case $p in $pat) hit=1; break ;; esac
         done
         set +f
-        [ -n "$hit" ] || continue
-        if [ -L "$1/$p" ]; then echo "link	$p"
-        elif [ -c "$1/$p" ]; then
-            [ "$(stat -c %t:%T "$1/$p" 2> /dev/null)" = 0:0 ] && echo "whiteout	$p"
-        else echo "file	$p"; fi
+        if [ -n "$hit" ]; then
+            _sp_hit=$(( ${_sp_hit:-0} + 1 ))
+            if [ -L "$1/$p" ]; then echo "link	$p"
+            elif [ -c "$1/$p" ]; then
+                [ "$(stat -c %t:%T "$1/$p" 2> /dev/null)" = 0:0 ] && echo "whiteout	$p"
+            else echo "file	$p"; fi
+        fi
+        if [ "$_sp_every" != 0 ] && [ $(( _sp_n % _sp_every )) = 0 ]; then
+            printf '1bit-update: save layer scan: %d entries checked, %d on release-owned paths\n' "$_sp_n" "${_sp_hit:-0}" >&2
+        fi
     done
     if ! shadow_have_attr_tools; then
         # one line, only when a directory the release owns is in the upper layer at all
@@ -294,30 +307,73 @@ shadow_kind() {
 # DEST/manifest.tsv is the record a --rollback needs: one line per moved entry, `kind<TAB>path<TAB>digest`, digest
 # the sha256 of a moved file or the target of a moved link. Without it the move cannot be undone by name, which is
 # what engine#3925 was: the files were kept but nothing said what they were.
+# shadow_move UPPER PATTERNS DEST [RELEASE] [check]: with "check" (a --dry-run's move pass) every decision is made and
+# printed - what would move out of the save layer, what would be left in place, which whiteout would be dropped, which
+# opaque directory would be made transparent - and NOTHING is moved, removed, created or written: DEST (a directory,
+# its manifest) does not come into being and the upper dir is untouched. Returns 0 (1 when opacity could not be checked)
+# exactly as the move does.
 shadow_move() {
     rc=0 list=$(mktemp) || return 1
     rel=${4:-}
+    chk=${5:-}
     shadow_scan "$1" "$2" > "$list"
+    # shadow move batching: the per-entry cost was one shadow_kind call per scanned entry - a subshell each with its
+    # own release_list read, awk, mktemp and, for an .sfs base, unsquashfs -cat + cmp (~3 forks per path; the wait on
+    # a big save layer). The move asks shadow_kind ONE question - is the path "not in the release" - so it is answered
+    # here for every scanned line in batch: the release listing is read ONCE (release_list already returns the path of
+    # its cache file) and ONE awk pass marks each scanned line "1" (the release ships the path) or "-" (it does not);
+    # the loop reads the marks in lockstep with the scan list. The decisions are shadow_kind's: a base that does not
+    # exist, or whose listing cannot be made, is "unknown" - which is NOT "not in the release", so the entry is moved;
+    # an existing base with an EMPTY listing ships nothing, so every candidate is a local addition. Same lockstep
+    # shape as shadow_report above; the scan line is <kind> + the rest of the line as the path, so a TAB in a path
+    # name keeps its full path (as the scan's own read does).
+    _sm_ok=0 _sm_j=
+    if [ -n "$rel" ]; then
+        _sm_rl=
+        if [ -e "$rel" ] && _sm_rl=$(release_list "$rel" 2> /dev/null) && [ -f "$_sm_rl" ]; then _sm_ok=1; fi
+        _sm_j=$(mktemp) || { rm -f "$list"; return 1; }
+        if [ "$_sm_ok" = 1 ] && [ -s "$_sm_rl" ]; then
+            # the path is taken the way the loop's `IFS='<TAB>' read -r kind p` takes it (tested in dash and bash:
+            # no TAB in the line -> empty; the separator run after the kind is skipped; trailing TABs are stripped;
+            # TABs inside the path are kept verbatim), so a name with a leading or trailing TAB is looked up exactly
+            # as the per-entry shadow_kind call saw it
+            awk -F'	' 'NR == FNR { seen[$1] = 1; next }
+                { i = index($0, "	"); p = i ? substr($0, i + 1) : ""
+                  sub(/^	+/, "", p); sub(/	+$/, "", p)
+                  print (p in seen ? "1" : "-") }' "$_sm_rl" "$list" > "$_sm_j"
+        elif [ "$_sm_ok" = 1 ]; then
+            awk '{ print "-" }' "$list" > "$_sm_j"
+        else
+            awk '{ print "1" }' "$list" > "$_sm_j"
+        fi
+        exec 9< "$_sm_j"
+    fi
     while IFS='	' read -r kind p; do
+        mk=
+        [ -n "$rel" ] && { IFS= read -r mk <&9 || :; }
         if [ "$kind" = unchecked ]; then
             echo "   could NOT check for opaque directories (no getfattr/setfattr): one under /$p would hide the release's files"
             rc=1
         elif [ "$kind" = opaque ]; then
+            [ -n "$chk" ] && { echo "   would make /$p transparent again (an opaque directory hid the release's)"; continue; }
             mkdir -p "$3" && echo "$p" >> "$3/opaque" &&
                 printf 'opaque%s%s%s-\n' '	' "$p" '	' >> "$3/manifest.tsv" &&
                 shadow_clear_opaque "$1/$p" &&
                 echo "   made /$p transparent again (an opaque directory hid the release's)" ||
                 { echo "   FAILED to clear the opaque directory /$p: the release's /$p stays hidden"; rc=1; }
         elif [ "$kind" = whiteout ]; then
+            [ -n "$chk" ] && { echo "   would drop the whiteout that hid /$p"; continue; }
             mkdir -p "$3" && echo "$p" >> "$3/whiteouts" &&
                 printf 'whiteout%s%s%s-\n' '	' "$p" '	' >> "$3/manifest.tsv" &&
                 rm -f "$1/$p" && echo "   dropped the whiteout that hid /$p" ||
                 { echo "   FAILED to drop the whiteout on /$p"; rc=1; }
         else
-            if [ -n "$rel" ] && [ "$(shadow_kind "$rel" "$p" "$1")" = "not in the release" ]; then
+            if [ -n "$rel" ] && [ "$mk" = "-" ]; then
+                [ -n "$chk" ] && { echo "   would leave /$p in place: the new release does not ship that path, so this is a local addition, not release code"; continue; }
                 echo "   left /$p in place: the new release does not ship that path, so this is a local addition, not release code"
                 continue
             fi
+            [ -n "$chk" ] && { echo "   would move /$p ($kind) out of the save layer"; continue; }
             mkdir -p "$3/$(dirname "$p")" && mv "$1/$p" "$3/$p" || { echo "   FAILED to move /$p"; rc=1; continue; }
             if [ "$kind" = link ]; then
                 printf 'link%s%s%s%s\n' '	' "$p" '	' "$(readlink "$3/$p")" >> "$3/manifest.tsv"
@@ -327,8 +383,42 @@ shadow_move() {
             echo "   moved /$p ($kind) out of the save layer"
         fi
     done < "$list"
+    [ -n "$rel" ] && { exec 9<&-; rm -f "$_sm_j"; }
     rm -f "$list"
     return $rc
+}
+# shadow_move_plan UPPER SETDIR [FALLBACK-OWNED]: the save-layer move pass's decisions for the set in SETDIR, printed
+# and nothing moved (a --dry-run's plan; shadow_move ... check). The release-owned list is the new set's own; a set
+# without one (an older image) falls back to FALLBACK-OWNED (the running release's list), as the install does. A set
+# with no puppy_*.sfs or no list in either release prints a WARNING saying nothing could be checked. Always returns 0.
+shadow_move_plan() {
+    _mp_sfs=$(slot_puppy_sfs "$2") || {
+        echo "plan: WARNING: the set's puppy_*.sfs cannot be told from its SHA256SUMS (above): save-layer copies of release files were NOT checked"
+        return 0; }
+    if [ -z "$_mp_sfs" ]; then
+        echo "plan: WARNING: the set carries no puppy_*.sfs: save-layer copies of release files were NOT checked"
+        return 0
+    fi
+    _mp_pf=$(mktemp) || return 0
+    if unsquashfs -q -cat "$_mp_sfs" etc/1bit/release-owned > "$_mp_pf" 2> /dev/null && [ -s "$_mp_pf" ]; then
+        _mp_own="the new release's etc/1bit/release-owned"
+    else
+        cp "${3:-}" "$_mp_pf" 2> /dev/null
+        _mp_own="the RUNNING release's list (the new one carries none)"
+    fi
+    _mp_pats=$(owned_pats "$_mp_pf"); rm -f "$_mp_pf"
+    if [ -z "$_mp_pats" ]; then
+        echo "plan: WARNING: no release-owned list in either release: save-layer copies of release files were NOT checked"
+        return 0
+    fi
+    echo "plan: save layer moves, checked against $_mp_own (a dry run: nothing is moved)"
+    # each decision line is a "plan:" line too (1bit-stick-update forwards plan: lines to its --plan output)
+    _mp_out=$(mktemp) || return 0
+    _mp_rc=0
+    shadow_move "$1" "$_mp_pats" "" "$_mp_sfs" check > "$_mp_out" || _mp_rc=$?
+    sed 's/^   /plan: /' "$_mp_out"; rm -f "$_mp_out"
+    [ "$_mp_rc" = 0 ] || echo "plan: WARNING: the move pass would report a failure (above)"
+    return 0
 }
 
 # shadow_restore SHADOWDIR UPPER: puts back into the save layer's upper dir every entry the update that wrote
@@ -462,13 +552,44 @@ shadow_restore() {
 # holds now: the pick is named in the log, and NOTHING overwrites an upper path holding different content - the walk
 # keeps it (the KEPT line in shadow_restore_walk) and so does the manifest path (shadow_restore), so a wrong pick can
 # add nothing silent, whatever it holds, and the choice is named in the log before it runs.
+# slot_puppy_sfs DIR: prints the puppy SFS of a slot's directory or of a set's directory (both carry SHA256SUMS).
+# Every reader that picks "the" puppy_*.sfs goes through here. One match is it. More than one match (a slot can hold
+# the old set's SFS beside the new one: an update copies the new set's names in and does not delete the old names) is
+# decided by the directory's own SHA256SUMS - the record of the set it holds/installed names its files, one of them a
+# puppy_*.sfs; that one wins. With more than one match and no record naming exactly one of them the set cannot be
+# told, so the call is REFUSED (rc 1, reason on stderr) instead of taking `ls | head -1`. No puppy_*.sfs at all:
+# prints nothing, rc 0 (the caller's no-identity path).
+slot_puppy_sfs() {
+    _sp_sfs=$(ls "$1"/puppy_*.sfs 2> /dev/null)
+    case $(printf '%s\n' "$_sp_sfs" | grep -c .) in
+        0) return 0 ;;
+        1) printf '%s\n' "$_sp_sfs"; return 0 ;;
+    esac
+    _sp_rec_n=0 _sp_rec=
+    if [ -f "$1/SHA256SUMS" ]; then
+        while read -r _sp_h _sp_f; do
+            [ -n "${_sp_f:-}" ] || continue
+            _sp_b=${_sp_f#./}
+            case $_sp_b in puppy_*.sfs) _sp_rec_n=$((_sp_rec_n + 1)); _sp_rec=$_sp_b ;; esac
+        done < "$1/SHA256SUMS"
+    fi
+    if [ "$_sp_rec_n" = 1 ]; then
+        for _sp_c in $_sp_sfs; do
+            [ "${_sp_c##*/}" = "$_sp_rec" ] && { printf '%s\n' "$_sp_c"; return 0; }
+        done
+    fi
+    printf '   REFUSED: %s holds more than one puppy_*.sfs (%s) and its SHA256SUMS does not name exactly one of them: cannot tell which set this slot installed\n' \
+        "$1" "$(printf '%s\n' "$_sp_sfs" | tr '\n' ' ')" >&2
+    return 1
+}
 shadow_restore_for() {
     [ -n "$savename" ] && [ -d "$DATA/$save_slot/$savename/1bit-shadowed" ] || {
         echo "   no 1bit-shadowed directory in this machine's save layer: this update shadowed nothing"
         return 0; }
     sd="$DATA/$save_slot/$savename/1bit-shadowed"
     rslot=${RSLOT:-$1}   # which slot's release is being undone (tests drive both)
-    tsf=$(ls "$DATA/$rslot"/puppy_*.sfs 2> /dev/null | head -1)
+    tsf=
+    tsf=$(slot_puppy_sfs "$DATA/$rslot") || return 1   # >1 puppy_*.sfs and no record naming one: refused
     ttag=
     [ -n "$tsf" ] && ttag=$(unsquashfs -q -cat "$tsf" etc/1bit/release-identity 2> /dev/null | sed -n 's/^payload=lemonade-onebit-//p' | head -1)
     if [ -n "$ttag" ]; then
@@ -940,7 +1061,7 @@ target_default_slot() {
 }
 # set_tag SETDIR: the release tag a frugal set carries (etc/1bit/release-identity in its puppy SFS), or empty
 set_tag() {
-    _f=$(ls "$1"/puppy_*.sfs 2> /dev/null | head -1)
+    _f=$(slot_puppy_sfs "$1") || return 0   # >1 puppy_*.sfs and no SHA256SUMS naming one: no tag (the REFUSED line is on stderr)
     [ -n "$_f" ] || return 0
     unsquashfs -q -cat "$_f" etc/1bit/release-identity 2> /dev/null | sed -n 's/^payload=lemonade-onebit-//p' | head -1
 }
@@ -963,7 +1084,7 @@ target_version_check() {
 # engine#3914: the key an INSTALLED system trusts, read from its running slot's puppy SFS the way set_tag reads its
 # identity. Empty on an install that predates the release key, which the caller says out loud.
 installed_pub() {   # SLOTDIR -> the hex public key, or empty
-    _f=$(ls "$1"/puppy_*.sfs 2> /dev/null | head -1)
+    _f=$(slot_puppy_sfs "$1") || return 0   # >1 puppy_*.sfs and no SHA256SUMS naming one: no key (REFUSED on stderr)
     [ -n "$_f" ] || return 0
     unsquashfs -q -cat "$_f" etc/1bit/release-pub 2> /dev/null | tr -d '[:space:]' | sed -n 's/^\([0-9a-f]\{64\}\)$/\1/p' | head -1
 }
@@ -1242,7 +1363,8 @@ find_save_layer "$DATA" "$active"
 # there, not from /etc, where a save-layer copy of that list would itself win
 run_base=/initrd/pup_ro2
 [ -n "$tdev" ] && run_base=/nonexistent   # engine#3909: /initrd/pup_ro2 is the STICK's release, not the install's
-[ -d "$run_base/etc" ] || run_base=$(ls "$DATA/$active"/puppy_*.sfs 2> /dev/null | head -1)
+[ -d "$run_base/etc" ] || run_base=$(slot_puppy_sfs "$DATA/$active") ||
+    die "the running slot /$active holds more than one puppy_*.sfs and its SHA256SUMS does not name exactly one of them: cannot tell which release is running"
 run_owned=$run_base/etc/1bit/release-owned
 # when the lower is not mounted, run_base is the slot's .sfs FILE: read the list out of it, not from a path under a file
 # (that path cannot exist, so the check fell through to /etc - where a save-layer copy of the list would win - and
@@ -1512,7 +1634,7 @@ if [ -n "$tdev" ]; then
 fi
 # --latest: the image must be the release that was asked for, newer than this one (rollback protection)
 if [ -n "${expect_tag:-}" ]; then
-    isfs=$(ls "$src"/puppy_*.sfs 2> /dev/null | head -1)
+    isfs=$(slot_puppy_sfs "$src") || die "the set holds more than one puppy_*.sfs and its SHA256SUMS does not name exactly one of them: cannot check the release identity it carries"
     itag=
     [ -n "$isfs" ] && itag=$(unsquashfs -q -cat "$isfs" etc/1bit/release-identity 2> /dev/null | sed -n 's/^payload=lemonade-onebit-//p' | head -1)
     why=$(update_identity_check "$itag" "$expect_tag" "$expect_run" "$expect_ch") || die "$why"
@@ -1541,6 +1663,13 @@ if [ -n "$dryrun" ]; then
     why=$(prepare_target_layer "$DATA" "$target" check) || die "$why"
     say "plan: write the stick's set into /$target of the install on $bootdisk; /$active stays as the rollback"
     say "plan: save layer $DATA/$save_slot/$savename is kept (your data, home and settings) and reached from /$target"
+    # the move pass runs after the slot is written (further down this install); in a dry run its decisions are listed
+    # here, read-only: which copies of release files would move out of the save layer and which would stay in place
+    if [ -n "$upper" ] && [ -d "$upper" ]; then
+        shadow_move_plan "$upper" "$src" "$run_owned"
+    else
+        say "plan: no save layer upper dir, nothing would be moved out of it"
+    fi
     say "DRY RUN: every check passed, nothing was written"
     exit 0
 fi
@@ -1661,34 +1790,40 @@ got=$(awk -v want="$idx" -v slot="$target" '
 # This edits the overlay's upper dir while it is mounted: the kernel calls that undefined (never a crash or a
 # deadlock); the moved files are renamed, not deleted, so open ones stay readable, and the next boot - the reboot
 # into the new slot - mounts the layer afresh. Machine state is not on the list and is never touched.
-nsfs=$(ls "$DATA/$target"/puppy_*.sfs 2> /dev/null | head -1)
-pf=$(mktemp)
-if [ -n "$nsfs" ] && unsquashfs -q -cat "$nsfs" etc/1bit/release-owned > "$pf" 2> /dev/null && [ -s "$pf" ]; then
-    owned_from="the new release's etc/1bit/release-owned"
-else
-    cp "$run_owned" "$pf" 2> /dev/null; owned_from="the RUNNING release's list (the new one carries none)"
-fi
-pats=$(owned_pats "$pf"); rm -f "$pf"
-if [ -z "$upper" ] || [ ! -d "$upper" ]; then
+nsfs=
+nsfs_rc=0
+nsfs=$(slot_puppy_sfs "$DATA/$target") || nsfs_rc=$?   # the slot's SHA256SUMS names the new set's SFS (old names may still sit beside it)
+if [ "$nsfs_rc" != 0 ]; then
+    say "   WARNING: /$target holds more than one puppy_*.sfs and its SHA256SUMS does not name exactly one of them: the save layer's copies of release files were NOT checked or moved, and the account files were NOT merged (engine#3342)"
+elif [ -z "$upper" ] || [ ! -d "$upper" ]; then
     say "   save layer: no upper dir, nothing shadows the new release"
-elif [ -z "$pats" ]; then
-    say "   WARNING: no release-owned list in either release: save-layer copies of release files were NOT checked (engine#3342)"
 else
-    shadow_report "$nsfs" "$pats" | tee -a "$LOG"
-    n=$(shadow_scan "$upper" "$pats" | grep -c .)
-    if [ "$n" = 0 ]; then
-        say "   save layer: no copy of a release file (checked against $owned_from)"
+    pf=$(mktemp)
+    if [ -n "$nsfs" ] && unsquashfs -q -cat "$nsfs" etc/1bit/release-owned > "$pf" 2> /dev/null && [ -s "$pf" ]; then
+        owned_from="the new release's etc/1bit/release-owned"
     else
-        ntag=$(unsquashfs -q -cat "$nsfs" etc/1bit/release-identity 2> /dev/null | sed -n 's/^payload=lemonade-onebit-//p' | head -1)
-        dest=$DATA/$save_slot/$savename/1bit-shadowed/${ntag:-new}-$(date -u +%Y%m%dT%H%M%SZ)
-        say "   save layer: $n copy(ies) of release files would keep the OLD code over the new release; moving them to $dest"
-        mv_out=$(mktemp)
-        shadow_move "$upper" "$pats" "$dest" "$nsfs" > "$mv_out" 2>&1; mv_rc=$?
-        tee -a "$LOG" < "$mv_out"; rm -f "$mv_out"
-        if [ "$mv_rc" != 0 ]; then
-            say "   WARNING: not every copy moved (above): the new release runs the old bytes of those paths until they are moved by hand"
+        cp "$run_owned" "$pf" 2> /dev/null; owned_from="the RUNNING release's list (the new one carries none)"
+    fi
+    pats=$(owned_pats "$pf"); rm -f "$pf"
+    if [ -z "$pats" ]; then
+        say "   WARNING: no release-owned list in either release: save-layer copies of release files were NOT checked (engine#3342)"
+    else
+        shadow_report "$nsfs" "$pats" | tee -a "$LOG"
+        n=$(shadow_scan "$upper" "$pats" | grep -c .)
+        if [ "$n" = 0 ]; then
+            say "   save layer: no copy of a release file (checked against $owned_from)"
+        else
+            ntag=$(unsquashfs -q -cat "$nsfs" etc/1bit/release-identity 2> /dev/null | sed -n 's/^payload=lemonade-onebit-//p' | head -1)
+            dest=$DATA/$save_slot/$savename/1bit-shadowed/${ntag:-new}-$(date -u +%Y%m%dT%H%M%SZ)
+            say "   save layer: $n copy(ies) of release files would keep the OLD code over the new release; moving them to $dest"
+            mv_out=$(mktemp)
+            shadow_move "$upper" "$pats" "$dest" "$nsfs" > "$mv_out" 2>&1; mv_rc=$?
+            tee -a "$LOG" < "$mv_out"; rm -f "$mv_out"
+            if [ "$mv_rc" != 0 ]; then
+                say "   WARNING: not every copy moved (above): the new release runs the old bytes of those paths until they are moved by hand"
+            fi
+            say "   (a hand edit among them is kept there: compare it with the new file and re-apply it if it is still wanted)"
         fi
-        say "   (a hand edit among them is kept there: compare it with the new file and re-apply it if it is still wanted)"
     fi
 fi
 

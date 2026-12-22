@@ -27,6 +27,7 @@ Bars from cl-strixguide's PR0 review (comment 7890620462):
 
 usage: tests/embed_server_test.py path/to/1bit path/to/llama-server
 """
+import concurrent.futures
 import contextlib
 import json
 import os
@@ -254,8 +255,16 @@ def main(argv):
     mc_emb = subprocess.run(mc_cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=30)
     mc_child = subprocess.run(mc_cmd + ["--llama-child"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                               text=True, timeout=30)
-    check(mc_emb.returncode == 0 and mc_emb.stdout == mc_child.stdout,
-          "--mem-check --parallel 8 embedded prices the same as the child", mc_emb.stdout[-300:])
+    def mem_price(out):
+        # The line ends with ", free <X> GiB (MemAvailable <Y> GiB)"; that reading moves between the two
+        # processes with box memory, so compare only the price itself ("need ... at ..."), not the whole
+        # stdout (comparing full output made this row order/timing-sensitive; pin bump #4717 exposed it).
+        return [line.split(", free ", 1)[0] for line in out.splitlines()
+                if ": fits:" in line or ": does not fit:" in line]
+    price_emb, price_child = mem_price(mc_emb.stdout), mem_price(mc_child.stdout)
+    check(mc_emb.returncode == 0 and mc_child.returncode == 0 and bool(price_emb) and price_emb == price_child,
+          "--mem-check --parallel 8 embedded prices the same as the child",
+          f"embedded={price_emb!r} child={price_child!r} emb_rc={mc_emb.returncode} child_rc={mc_child.returncode}")
     emb = Serve(binary, model, [], os.path.join(scratch, "embed.log"))
     ref = Serve(binary, model, ["--llama-child", "--llama-server", child], os.path.join(scratch, "child.log"))
     try:
@@ -307,6 +316,22 @@ def main(argv):
         # engine#3848 RAG single-role row: --embedding and --reranking serve the model itself in the embedded server
         emb_role_model = os.path.join(scratch, "tiny-embedding-role.gguf")
         write_model(emb_role_model, pooling=1)
+        # engine#3848 multi-instance RAG row: --embed + --rerank run beside chat in this process
+        # (three embedded servers); the admission estimate prices all three from their real argv.
+        rag_mc = [binary, "serve", "-m", model, "--device", "cpu", "--no-loom",
+                  "--embed", emb_role_model, "--rerank", model, "--mem-check"]
+        rag_mc_emb = subprocess.run(rag_mc, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=30)
+        rag_mc_child = subprocess.run(rag_mc + ["--llama-child", "--llama-server", child],
+                                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=30)
+        rag_price_emb, rag_price_child = mem_price(rag_mc_emb.stdout), mem_price(rag_mc_child.stdout)
+        check(rag_mc_emb.returncode == 0 and rag_mc_child.returncode == 0 and bool(rag_price_emb)
+              and rag_price_emb == rag_price_child,
+              "--mem-check --embed + --rerank embedded prices the same as the child",
+              f"embedded={rag_price_emb!r} child={rag_price_child!r} emb_rc={rag_mc_emb.returncode} "
+              f"child_rc={rag_mc_child.returncode}")
+        check(rag_price_emb and rag_price_emb[0].count(": weights ") == 3,
+              "--mem-check --embed + --rerank prices all three servers (chat, embed, rerank)",
+              rag_price_emb)
         role_cases = [
             ("embedding", emb_role_model, "/v1/embeddings", {"input": "hello world"}),
             ("reranking", model, "/v1/rerank", {"query": "hello", "documents": ["hello world", "the cat"]}),
@@ -335,6 +360,56 @@ def main(argv):
                     emb_r.stop()
                 with contextlib.suppress(Exception):
                     ref_r.stop()
+        # engine#3848 multi-instance RAG row: chat + --embed + --rerank in ONE process, no child.
+        rag_emb = Serve(binary, model, ["--embed", emb_role_model, "--rerank", model],
+                        os.path.join(scratch, "embed-rag.log"))
+        rag_ref = Serve(binary, model, ["--llama-child", "--llama-server", child,
+                                        "--embed", emb_role_model, "--rerank", model],
+                        os.path.join(scratch, "child-rag.log"))
+        try:
+            check(rag_emb.ready and rag_ref.ready, "multi-instance RAG embedded + same-build child become ready",
+                  f"{rag_emb.ready}/{rag_ref.ready}")
+            if rag_emb.ready and rag_ref.ready:
+                # One request on each of the three embedded servers at the same time: all are in one process.
+                with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+                    f_chat = pool.submit(chat, rag_emb.port, "hello world", False)
+                    f_emb = pool.submit(post, rag_emb.port, "/v1/embeddings", {"input": "hello world"})
+                    f_rr = pool.submit(post, rag_emb.port, "/v1/rerank",
+                                       {"query": "hello", "documents": ["hello world", "the cat"]})
+                    rc_e = f_chat.result()
+                    se, _, be = f_emb.result()
+                    ke, _, re_ = f_rr.result()
+                rc_r = chat(rag_ref.port, "hello world", False)
+                check(rc_e[:4] == rc_r[:4], "multi-instance RAG: chat embedded equals same-build child",
+                      f"embedded={rc_e!r} child={rc_r!r}")
+                sr, _, br = post(rag_ref.port, "/v1/embeddings", {"input": "hello world"})
+                check(se == 200 and sr == 200 and json.loads(be) == json.loads(br),
+                      "multi-instance RAG: /v1/embeddings embedded equals same-build child",
+                      f"status {se}/{sr} body={be[:160]!r}/{br[:160]!r}")
+                kr, _, rrk = post(rag_ref.port, "/v1/rerank",
+                                  {"query": "hello", "documents": ["hello world", "the cat"]})
+                check(ke == 200 and kr == 200 and json.loads(re_) == json.loads(rrk),
+                      "multi-instance RAG: /v1/rerank embedded equals same-build child",
+                      f"status {ke}/{kr} body={re_[:160]!r}/{rrk[:160]!r}")
+                rlog = rag_emb.log_text()
+                check(rlog.count("embedded in this process") >= 3,
+                      "multi-instance RAG: chat, --embed and --rerank all run embedded",
+                      " | ".join(l for l in rlog.splitlines() if "1bit serve:" in l)[:500])
+                check("on the llama-server child" not in rlog,
+                      "multi-instance RAG: no server fell back to a llama-server child", rlog[:400])
+            rag_emb.stop()
+            rag_final = rag_emb.log_text()
+            check(rag_final.count("embedded llama-server stopped") >= 3,
+                  "multi-instance RAG: all three embedded servers stop and join",
+                  " | ".join(l for l in rag_final.splitlines() if "embedded llama-server stopped" in l))
+            check(rag_final.count("gone=1") >= 3,
+                  "multi-instance RAG: every embedded server thread is gone after stop/join",
+                  " | ".join(l for l in rag_final.splitlines() if "embedded llama-server stopped" in l))
+        finally:
+            with contextlib.suppress(Exception):
+                rag_emb.stop()
+            with contextlib.suppress(Exception):
+                rag_ref.stop()
         lora = os.path.join(scratch, "tiny-lora.gguf")
         write_lora(lora, n_vocab=259)
         emb_lora = Serve(binary, model, ["--lora", lora], os.path.join(scratch, "embed-lora.log"))

@@ -231,9 +231,11 @@ int main() {
            u_default.total == u_kvu4.total);
     expect("-np 2 without -kvu prices two pools, not one", u_split.total > u_split_unified.total);
     admit::add_llama_server(drafted, {"llama-server", "-m", qwen3, "-c", "4096", "-np", "1", "-md", zaya, "--mmproj", qwen3});
-    expect("-md and --mmproj count", drafted.parts.size() == 3 &&
+    expect("-md and --mmproj count (each context pays its own 512 MiB compute base)", drafted.parts.size() == 3 &&
+                                     drafted.contexts == 2 &&
                                      drafted.total == (484ull << 20) + 448 * admit::kMiB + 512 * admit::kMiB +
-                                                      admit::file_bytes(zaya) + 160 * admit::kMiB + (484ull << 20));
+                                                      admit::file_bytes(zaya) + 160 * admit::kMiB + 512 * admit::kMiB +
+                                                      (484ull << 20));
 
     // the box: a fake /proc and /sys
     const std::string root = d + "/root";
@@ -552,8 +554,9 @@ int main() {
             expect("in-process arm, FA model: unchanged (not capped)",
                    admit::default_ctx({"llama-server", "-m", longfa, "-ngl", "999"}, sh, admit::kDefaultCtxFloor, true).ctx == 0);
             // Qwen4-35B-A3B-Q4_K_M (ggml-org, strixhalo /data/dev/qwen4-rc, 36007915136 B; the header keys model_need reads)
-            // with the recipe's -ub 2048: main gave it 916,736 of its 1,048,576 (measured with the main package's 1bit
-            // --print-backend, 6 Dec); the cap must not take that to 65,536
+            // with the recipe's -ub 2048. BACKLOG line 508: HRX's flash-attention key ceiling is 262144; above it the graph is
+            // non-FA and each context materialises a host score buffer, so the host-aware default is bounded there-ish,
+            // not the old ~917k (which failed the real load) and not the no-FA 65536 cap.
             const std::string q4 = Gguf{}.s("general.architecture", "qwen4exp").u32("qwen4exp.block_count", 40)
                 .u32("qwen4exp.context_length", 1048576).u32("qwen4exp.embedding_length", 2048)
                 .u32("qwen4exp.attention.head_count", 16).u32("qwen4exp.attention.head_count_kv", 2)
@@ -566,13 +569,151 @@ int main() {
                                                            "-ub", "2048"}, sh6);
             std::printf("     Qwen4-35B-A3B, no --ctx-size, 120 GiB box: model ctx %lld (%.2f GiB) -> ctx %lld (%.2f GiB) capped %d\n",
                         q.model_ctx, gib(q.need_model), q.ctx, gib(q.need_ctx), q.capped ? 1 : 0);
-            // (the exact step moves with the box's free bytes: 916,736 on the box, 916,992 at these rounded figures)
-            expect("Qwen4-35B-A3B keeps main's ~917k default context, not the 65536 cap",
-                   q.ctx > 900000 && q.ctx < 1048576 && !q.capped && q.roomy);
+            // BACKLOG line 508: HRX's flash-attention key ceiling is 262144; above it the graph is non-FA and each context
+            // materialises n_head*ctx*ubatch*4 bytes of host scores. The default therefore lands above the cap but below
+            // the old ~917k (which would have failed the host score-buffer allocation); not the 65536 no-FA cap.
+            expect("Qwen4-35B-A3B default: host score buffers above the 262144 FA ceiling bound the ctx (not capped at 65536)",
+                   q.ctx > admit::kDefaultCtxHuge && q.ctx < 500000 && !q.capped && q.roomy);
             const admit::CtxChoice qip = admit::default_ctx({"llama-server", "-m", q4, "-ngl", "999", "--jinja", "-ub", "2048"}, sh6,
                                                            admit::kDefaultCtxFloor, true);
-            expect("in-process arm, Qwen4-35B-A3B FA model keeps main's ~917k default, not the 65536 cap",
-                   qip.ctx > 900000 && qip.ctx < 1048576 && !qip.capped && qip.roomy);
+            expect("in-process arm, Qwen4-35B-A3B: the device_is_hrx pricing includes the host score buffer too",
+                   qip.ctx == q.ctx && qip.roomy && !qip.capped);
+            // BACKLOG line 508: with its own MTP head (two contexts), above 262144 each context pays the host score buffer,
+            // so the default stops at the 262144 FA ceiling (host 0 there); the recipe ubatch stays 2048.
+            const admit::CtxChoice qm = admit::default_ctx({"llama-server", "-m", q4, "--device", "HRX0", "-ngl", "99",
+                                                            "--jinja", "-ub", "2048", "--spec-type", "draft-mtp"}, sh6);
+            expect("Qwen4 own-MTP, no --ctx-size: default ctx stops at the 262144 FA ceiling (two host score buffers)",
+                   qm.ctx == admit::kHrxFlashAttnMaxKv && qm.roomy && !qm.capped);
+            // host score buffers: per context 1.11 x n_head x n_ctx x n_ubatch x 4; two contexts for own MTP.
+            const admit::ModelNeed qm_need = admit::model_need(q4, 270336, 4);
+            const uint64_t host1 = admit::host_score_need_bytes(qm_need, 2048);
+            const uint64_t host_exact = (uint64_t(16) * 2048ull * 270336ull * 4ull * 111ull + 99ull) / 100ull;
+            expect("host score estimate: 1.11 x 16 heads x 270336 ctx x 2048 ubatch x 4 B", host1 == host_exact);
+            std::vector<std::string> mtp_argv = {"llama-server", "-m", q4, "--device", "HRX0", "-ngl", "99",
+                                                 "-c", "270336", "-ub", "2048", "--spec-type", "draft-mtp"};
+            admit::Need mtp_need;
+            admit::add_llama_server(mtp_need, mtp_argv);
+            expect("own MTP: contexts=2 and host_scores is twice one context's score buffer",
+                   mtp_need.contexts == 2 && mtp_need.host_scores == 2 * host1 && mtp_need.host_scores > 0);
+            std::vector<std::string> one_ctx_argv = {"llama-server", "-m", q4, "--device", "HRX0", "-ngl", "99",
+                                                     "-c", "270336", "-ub", "2048"};
+            admit::Need one_ctx_need;
+            admit::add_llama_server(one_ctx_need, one_ctx_argv);
+            expect("one context pays one host score buffer; own MTP adds one more context's compute+host buffer",
+                   one_ctx_need.contexts == 1 && one_ctx_need.host_scores == host1 &&
+                   mtp_need.total > one_ctx_need.total + host1);
+            // BACKLOG line 508 preflight on the #3824 failure shape: ctx270336, recipe -ub2048, own MTP, free 103.5 GiB.
+            // The final launch (2 contexts x 36.8 GiB host+base) does not fit; preflight lowers -ub to 512 and fits.
+            sysinfo::Memory m270 = sh6;
+            m270.gtt_used = 0;
+            m270.mem_available = uint64_t(103.5 * double(1ull << 30));
+            std::vector<std::string> pre = mtp_argv;
+            expect("ctx270336 -ub2048 own MTP does not fit the 103.5 GiB box as priced", !admit::judge(mtp_need, m270).fits);
+            const admit::PreflightChoice pc = admit::preflight_reprice(pre, m270);
+            admit::Need after;
+            admit::add_llama_server(after, pre);
+            std::printf("     preflight ubatch: need_before %.2f GiB need_after %.2f GiB line: %s", gib(pc.need_before), gib(pc.need_after), pc.line.c_str());
+            expect("preflight lowers -ub 2048 -> 512 when the host buffers do not fit (2 contexts kept)",
+                   pc.changed && pc.action == admit::PreflightAction::ubatch && pc.new_ubatch == 512 &&
+                   pc.old_ubatch == 2048 && pc.old_contexts == 2 && pc.new_contexts == 2 &&
+                   admit::server_ubatch(pre) == 512 && admit::judge(after, m270).fits);
+            expect("preflight prints ONE named line naming the final launch, host buffers and the override",
+                   pc.line.find("preflight:") != std::string::npos && pc.line.find("lowered -ub 2048 -> 512") != std::string::npos &&
+                   pc.line.find("host score buffers") != std::string::npos && pc.line.find("set LLAMA_ARG_UBATCH=2048 to keep it") != std::string::npos &&
+                   pc.line.find("ONEBIT_NO_PREFLIGHT_REPRICE=1") != std::string::npos);
+            // override keeps the original launch untouched
+            std::vector<std::string> ov = mtp_argv;
+            ::setenv("ONEBIT_NO_PREFLIGHT_REPRICE", "1", 1);
+            const admit::PreflightChoice none = admit::preflight_reprice(ov, m270);
+            ::unsetenv("ONEBIT_NO_PREFLIGHT_REPRICE");
+            expect("ONEBIT_NO_PREFLIGHT_REPRICE=1 keeps the original launch and emits nothing",
+                   !none.changed && none.line.empty() && ov == mtp_argv);
+            // drafter drop: ub already 512, two contexts no longer fit a 70 GiB box; one context does
+            std::vector<std::string> draf = {"llama-server", "-m", q4, "--device", "HRX0", "-ngl", "99",
+                                             "-c", "270336", "-ub", "512", "--spec-type", "draft-mtp"};
+            sysinfo::Memory m70 = m270;
+            m70.mem_available = 70ull << 30;
+            const admit::PreflightChoice pcd = admit::preflight_reprice(draf, m70);
+            admit::Need draf_after;
+            admit::add_llama_server(draf_after, draf);
+            std::printf("     drafter drop: changed %d action %d contexts %d->%d fits_after %d line %s",
+                        pcd.changed ? 1 : 0, int(pcd.action), pcd.old_contexts, pcd.new_contexts,
+                        admit::judge(draf_after, m70).fits ? 1 : 0, pcd.line.c_str());
+            expect("preflight drops the drafter context when lowering ubatch was not available and 1 context fits",
+                   pcd.changed && pcd.action == admit::PreflightAction::drafter && pcd.old_contexts == 2 &&
+                   pcd.new_contexts == 1 && admit::server_context_count(draf) == 1 &&
+                   pcd.line.find("dropped the drafter context") != std::string::npos &&
+                   pcd.line.find("pass --mtp/--dflash to keep it") != std::string::npos &&
+                   admit::judge(draf_after, m70).fits);
+            // explicit draft model flags are removed too (-md and its path)
+            std::vector<std::string> dmd = {"llama-server", "-m", q4, "--device", "HRX0", "-ngl", "99",
+                                            "-c", "270336", "-ub", "512", "--spec-type", "draft-mtp", "-md", zaya, "-ngld", "99"};
+            const admit::PreflightChoice pcmd = admit::preflight_reprice(dmd, m70);
+            bool has_md = false;
+            for (const auto& a : dmd) if (a == "-md" || a == zaya || a == "--spec-type" || a == "-ngld") has_md = true;
+            expect("preflight drafter drop removes --spec-type, -md <path> and -ngld", pcmd.changed &&
+                   pcmd.action == admit::PreflightAction::drafter && !has_md);
+            // ctx one 256 step: 1 context, ub 512, memory 1 KiB short at 270336 -> lowered to 270080 fits
+            std::vector<std::string> cstep = {"llama-server", "-m", q4, "--device", "HRX0", "-ngl", "99",
+                                              "-c", "270336", "-ub", "512"};
+            admit::Need cn;
+            admit::add_llama_server(cn, cstep);
+            sysinfo::Memory mshort = m270;
+            mshort.mem_available = cn.total + 5 * admit::kGiB - 1;   // fits but misses the 4 GiB cache room by 1 B
+            const admit::PreflightChoice pcc = admit::preflight_reprice(cstep, mshort);
+            expect("preflight lowers ctx one 256-token step when ubatch is already 512 and no drafter exists",
+                   pcc.changed && pcc.action == admit::PreflightAction::ctx && pcc.old_ctx == 270336 &&
+                   pcc.new_ctx == 270080 && pcc.line.find("lowered ctx 270336 -> 270080") != std::string::npos &&
+                   pcc.line.find("pass --ctx-size to keep it") != std::string::npos &&
+                   pcc.line.find("graph-program cache") != std::string::npos);
+            std::vector<std::string> cstep2 = {"llama-server", "-m", q4, "--device", "HRX0", "-ngl", "99",
+                                               "-c", "270336", "-ub", "512"};
+            const std::vector<std::string> cstep_ref = cstep2;
+            const admit::PreflightChoice pce = admit::preflight_reprice(cstep2, mshort, admit::kDefaultCtxFloor, false);
+            expect("preflight does not change an explicit --ctx-size (the user's context is judged as given)",
+                   !pce.changed && cstep2 == cstep_ref);
+            // engine#4756 review (1): two plain launches in one Need must not charge a phantom MTP context.
+            admit::Need two_plain;
+            admit::add_llama_server(two_plain, one_ctx_argv);
+            admit::add_llama_server(two_plain, one_ctx_argv);
+            bool phantom = false;
+            for (const auto& part : two_plain.parts) if (part.find("MTP context") != std::string::npos) phantom = true;
+            expect("two plain launches in one Need: no phantom MTP context, total = 2 x one launch",
+                   !phantom && two_plain.parts.size() == 2 && two_plain.contexts == 2 &&
+                   two_plain.total == 2 * one_ctx_need.total && two_plain.host_scores == 2 * host1);
+            // engine#4756 review (2): a vision launch's functional -b4096 -ub4096 and pooled role -b2048 -ub2048
+            // are not recipe throughput levers and must not be lowered by preflight.
+            std::vector<std::string> vision = {"llama-server", "-m", q4, "--device", "HRX0", "-ngl", "99",
+                                               "-c", "270336", "--mmproj", zaya, "-b", "4096", "-ub", "4096"};
+            const std::vector<std::string> vision_ref = vision;
+            const admit::PreflightChoice pcv = admit::preflight_reprice(vision, m270, admit::kDefaultCtxFloor, false);
+            expect("preflight keeps a vision launch's one-image -ub 4096 (mmproj functional ubatch)",
+                   !pcv.changed && vision == vision_ref && admit::server_ubatch(vision) == 4096);
+            std::vector<std::string> pooled = {"llama-server", "-m", q4, "--device", "HRX0", "-ngl", "99",
+                                               "-c", "270336", "-b", "2048", "-ub", "2048", "--embedding"};
+            const std::vector<std::string> pooled_ref = pooled;
+            sysinfo::Memory m90 = m270;
+            m90.mem_available = 90ull << 30;   // 2 contexts at ub 2048 do not fit; lowering would look tempting
+            const admit::PreflightChoice pcp = admit::preflight_reprice(pooled, m90, admit::kDefaultCtxFloor, false);
+            expect("preflight keeps a pooled-role launch's one-pass -ub 2048 (embedding functional ubatch)",
+                   !pcp.changed && pooled == pooled_ref && admit::server_ubatch(pooled) == 2048);
+            // explicit ubatch (not from a recipe, ubatch_from_recipe=false) is kept too
+            std::vector<std::string> userub = {"llama-server", "-m", q4, "--device", "HRX0", "-ngl", "99",
+                                               "-c", "270336", "-ub", "2048"};
+            const std::vector<std::string> userub_ref = userub;
+            const admit::PreflightChoice pcu = admit::preflight_reprice(userub, m270, admit::kDefaultCtxFloor, false, false);
+            expect("preflight only lowers a recipe-set -ub (explicit user -ub kept when ubatch_from_recipe=false)",
+                   !pcu.changed && userub == userub_ref && admit::server_ubatch(userub) == 2048);
+            // a ubatch set through llama-server's LLAMA_ARG_UBATCH environment is priced as the child will use it
+            ::setenv("LLAMA_ARG_UBATCH", "2048", 1);
+            std::vector<std::string> envy = {"llama-server", "-m", q4, "--device", "HRX0", "-ngl", "99", "-c", "270336"};
+            admit::Need env_need;
+            admit::add_llama_server(env_need, envy);
+            const long long env_ub = admit::server_ubatch(envy);
+            ::unsetenv("LLAMA_ARG_UBATCH");
+            expect("LLAMA_ARG_UBATCH=2048 is priced when argv carries no -ub",
+                   env_ub == 2048 && env_need.host_scores == host1 &&
+                   env_need.total == one_ctx_need.total);
         }
         // engine#4644: Nemotron-Labs-Cascade-3-30B-A3B (arch nemotron_h_moe, own ctx 1,048,576, HRX has no FA
         // support for it: llama.cpp resolves -fa auto to off). The graph materialises the scores: HRX0_HOST compute

@@ -240,8 +240,8 @@ only after it passed the gate. `match` says how close the card is:
   stands: a gate row is valid only on the bytes we ship (engine#3158), so the card is first rebuilt or
   pointed at our pinned checkpoint, and the gate row is run on that card;
 - `none`: no card; `arch`, `nearest` and `gap` say what a port needs (engine#3156) — and, for an
-  architecture the public port starter cannot express (deepseek2/MLA today), that the port path is the private
-  Loom kernel kit ([KNOWN-ISSUES.md](../KNOWN-ISSUES.md), engine#3221);
+  architecture the public port starter cannot express (deepseek2/MLA today), that the port path is the
+  Loom kernel kit ([1bit-MONSTER/loom-kernels](https://github.com/1bit-MONSTER/loom-kernels); [KNOWN-ISSUES.md](../KNOWN-ISSUES.md), engine#3221);
 - `npu`: NPU entries, which never take the GPU route.
 
 Each entry keeps the card's licence (the Loom programs) and the weights' licence apart; the weights
@@ -346,8 +346,8 @@ new version.
 ## Card sources
 
 **Open (owner, 2026-11-27): the "cards are public" line recorded here on 2026-11-24 was not an owner decision and is
-withdrawn.** The standing rule holds: Loom kernels and programs we write ourselves stay in the private kit and are not
-published as cards. Where a card's source comes from stays an open question for the owner; the options and costs below
+withdrawn.** The standing rule holds for cards: Loom kernels and programs we write ourselves are public since 2026-11-29 in
+[1bit-MONSTER/loom-kernels](https://github.com/1bit-MONSTER/loom-kernels) (Apache-2.0) and are not published as cards. Where a card's source comes from stays an open question for the owner; the options and costs below
 are the record of what is being weighed.
 
 A route entry names a card by **name**; the entry says nothing about where the card came from, and no route entry,

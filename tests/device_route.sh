@@ -29,7 +29,8 @@
 #   - an architecture our llama.cpp does not build (not in registry/architectures.json's
 #     gguf_architectures.hrx: a made-up one) is refused with a pointer to Lemonade's
 #     llamacpp backend, under auto and when asked for by name,
-#   - --moe-slots is refused as not in this build (it moves to HRX with Flash-Next),
+#   - --moe-slots is refused as not in this build on builds without the HRX streamer; an HRX source
+#     build (ONEBIT_MOE_STREAMING_HRX) routes it to HRX0 with the streamer env/flags, and refuses --device cpu,
 #   - --parallel 4 on a gated delta-net model: in a build with HRX, auto serves it on HRX0 with one
 #     slot and says why; --device cpu keeps -np 4,
 #   - an H32 file (onebit.hadamard_q4_0, a dropped format) is refused by name,
@@ -64,7 +65,9 @@ import json, os, sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
 argv = sys.argv[1:]
 port = int(argv[argv.index("--port") + 1])
-open(os.environ["RECORD"], "w").write(json.dumps({"argv": argv}))
+env = {k: os.environ.get(k) for k in ("ONEBIT_MOE_FILE", "ONEBIT_MOE_SLOTS", "ONEBIT_MOE_PREFETCH",
+                                         "ONEBIT_MOE_PREDICT", "ONEBIT_MOE_SUBST")}
+open(os.environ["RECORD"], "w").write(json.dumps({"argv": argv, "env": env}))
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a): pass
     def do_GET(self):
@@ -108,6 +111,7 @@ if [ $hrx = 1 ]; then expected=HRX0 where=HRX0; fi
 
 run "$scratch/auto.json" plain
 check "--device auto runs a plain .gguf on $where (this build)" '[ "$(after "$scratch/auto.json" --device)" = "$expected" ]'
+check "  default route is opt-in: no ONEBIT_MOE_* env without --moe-slots" 'field "$scratch/auto.json" '"'"'r["env"]["ONEBIT_MOE_SLOTS"] is None and r["env"]["ONEBIT_MOE_FILE"] is None'"'"' | grep -q True'
 run "$scratch/mtp.json" plain --mtp "$scratch/head.gguf"
 check "--device auto runs --mtp on $where" '[ "$(after "$scratch/mtp.json" --device)" = "$expected" ] && [ "$(after "$scratch/mtp.json" -md)" = "$scratch/head.gguf" ]'
 run "$scratch/mmproj.json" plain --mmproj "$scratch/head.gguf"
@@ -122,17 +126,12 @@ check "Zyphra Zamba2 (mapped since the 817d0815b pin bump) routes like a plain f
 run "$scratch/domyn.json" domynedge
 check "Domyn Edge (domynedge, backported in llama.cpp 83d469e2) routes like a plain file: $where" '[ "$(after "$scratch/domyn.json" --device)" = "$expected" ]'
 check "  and is not answered as a near-miss of another architecture" '[ -s "$scratch/domyn.json.log" ] && ! grep -q "did you mean" "$scratch/domyn.json.log"'
-# engine#3847 (#3866 row): nemochonk loads at pin 1c5a61d1, but HRX0 gave an intermittent wrong result (NMSE vs. CPU 6.34e-01 FAIL run 50671227759, OK 6.18e-07 rerun 50677050639);
-# serve must not place it on HRX. Auto goes to the CPU route even in an HRX build, the load line carries the label,
-# and an explicit HRX/hybrid launch is refused naming the CPU route.
+# engine#3847 (#3866 row): nemochonk's HRX0 small-activation fault is fixed by fork #758 (dense/routed F32 WMMA
+# dynamic activation prescale). With that fix in the pin, serve routes nemochonk like any other mapped architecture:
+# HRX on an HRX build under --device auto, with no CPU-route label.
 run "$scratch/nemochonk.json" nemochonk --device auto
-check "nemochonk under --device auto is placed on the CPU route, not HRX" '[ "$(after "$scratch/nemochonk.json" --device)" = None ] && [ "$(after "$scratch/nemochonk.json" -ngl)" = 0 ]'
-check "  and its load line is labelled CPU route / not placed on HRX" 'grep -q "1bit serve:.* on cpu .*CPU route: nemochonk is not placed on HRX" "$scratch/nemochonk.json.log"'
-check "  naming the measured fault and issue" 'grep -q "NMSE vs. CPU 6.34e-01" "$scratch/nemochonk.json.log" && grep -q "engine#3847/#3866" "$scratch/nemochonk.json.log"'
-run "$scratch/nemochonkcpu.json" nemochonk --device cpu
-check "nemochonk --device cpu is allowed and labelled" '[ "$(after "$scratch/nemochonkcpu.json" --device)" = None ] && grep -q "CPU route: nemochonk is not placed on HRX" "$scratch/nemochonkcpu.json.log"'
-check "nemochonk --device hrx is refused with the CPU route and measured fault" 'refused "not placed on HRX" nemochonk --device hrx && refused "NMSE vs. CPU 6.34e-01" nemochonk --device hrx && refused "use --device cpu" nemochonk --device hrx'
-check "nemochonk --device hybrid is refused too" 'refused "not placed on HRX" nemochonk --device hybrid'
+check "NemoChonk (nemochonk) routes like a plain file: $where" '[ "$(after "$scratch/nemochonk.json" --device)" = "$expected" ]'
+check "  and its load line carries no CPU-route guard label" '! grep -q "CPU route: nemochonk is not placed on HRX" "$scratch/nemochonk.json.log"'
 check "  and any architecture the registry does not list" 'refused "architecture \"not-an-arch\" is not one the pinned llama.cpp builds" madeup'
 # The accepted count is not a constant of this test: CMakeLists.txt compiles kHrxGgufArchs (and so
 # serve's hrx_arch_count()) from registry/architectures.json's gguf_architectures.hrx. Derive it from that
@@ -149,8 +148,21 @@ check "  and points at the drift guard and the coverage page" 'refused "tools/ci
 check "  a renamed family is answered with the accepted spelling" 'refused "did you mean \"metis16\"?" renamed'
 check "an H32 file is refused by name" 'refused "H32 file" h32'
 check "  on --device hrx too" 'refused "dropped that format" h32 --device hrx'
-check "--moe-slots is refused as not in this build" 'refused "--moe-slots is not available in this build" plain --moe-slots 64'
-check "  under auto too, saying where it goes" 'refused "moves to HRX" plain --moe-slots auto --device auto'
+hrx_moe=0
+if [ $hrx = 1 ] && ! grep -q '^ONEBIT_BINARY_DROP_HRX_BIN:[^=]*=.' "$(dirname "$bin")/CMakeCache.txt" 2>/dev/null; then
+    hrx_moe=1
+fi
+if [ $hrx_moe = 1 ]; then
+    run "$scratch/moe.json" plain --moe-slots 64
+    check "--moe-slots on an HRX source build routes to HRX0" '[ "$(after "$scratch/moe.json" --device)" = HRX0 ]'
+    check "  and passes the streamer placement flags" '[ "$(after "$scratch/moe.json" -ot)" = "exps=CPU,per_layer_token_embd=CPU" ] && [ "$(after "$scratch/moe.json" --load-mode)" = mmap ]'
+    check "  and --no-host --no-repack" 'field "$scratch/moe.json" '"'"'"--no-host" in r["argv"] and "--no-repack" in r["argv"]'"'"' | grep -q True'
+    check "  and exports ONEBIT_MOE_FILE/SLOTS/PREFETCH" 'field "$scratch/moe.json" '"'"'r["env"]["ONEBIT_MOE_FILE"].endswith("/plain.gguf") and r["env"]["ONEBIT_MOE_SLOTS"] == "64" and r["env"]["ONEBIT_MOE_PREFETCH"] == "0"'"'"' | grep -q True'
+    check "--moe-slots with --device cpu is refused by name" 'refused "--moe-slots works with --device hrx" plain --moe-slots 64 --device cpu'
+else
+    check "--moe-slots is refused as not in this build" 'refused "--moe-slots is not available in this build" plain --moe-slots 64'
+    check "  under auto too, naming HRX source builds" 'refused "HRX source builds" plain --moe-slots auto --device auto'
+fi
 if [ $hrx = 1 ]; then
     run "$scratch/delta.json" delta --parallel 4
     check "--parallel 4 on a gated delta-net model under auto: HRX0 with one slot" '[ "$(after "$scratch/delta.json" --device)" = HRX0 ] && [ "$(after "$scratch/delta.json" -np)" = 1 ]'

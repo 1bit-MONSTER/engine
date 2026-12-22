@@ -24,10 +24,10 @@ names, one HTTP hop ([below](#one-hop-from-lemonade---print-backend)).
 > model is loaded here and `/v1/chat/completions`, `/v1/completions` and `/completion` are answered by
 > the same handlers `1bit llama-serve` registers, so the two entry points cannot answer differently.
 > `--llama-child` restores the llama-server child for one release, and the features only the child
-> implements select it on their own, printing why: `--mtp`,
-> a GGUF's own MTP head (it drafts by default on `hrx`), `--systemone`,
-> MoE streaming (`--moe-slots`/`--moe-prefetch`/`--moe-predict`), RAG beside a chat model (`--embed`/`--rerank`),
-> a DFlash drafter. PLE (`--ple`/`--ple-sidecar`) runs in the embedded
+> implements select it on their own, printing why:
+> a GGUF's own MTP head (opt-in with `ONEBIT_DEFAULT_DRAFT=1`; off by default until the GPU verify batch is batch-invariant), `--systemone`,
+> MoE streaming (`--moe-slots`/`--moe-prefetch`/`--moe-predict`).
+> PLE (`--ple`/`--ple-sidecar`) runs in the embedded
 > server: its extra GGUF shards and the CIRUPLE1 sidecar directory reach the server on the same argv
 > the child gets. LoRA adapters (`--lora`/`--lora-scaled`) also run in the embedded server: serve validates
 > each adapter GGUF against the base model before launch (`check_lora_adapters`) and passes the same
@@ -35,12 +35,21 @@ names, one HTTP hop ([below](#one-hop-from-lemonade---print-backend)).
 > Linux), the older in-process route has no adapter support and keeps sending `--lora`/`--lora-scaled` to the
 > child. The single-model RAG roles (`--embedding`/`--reranking`) run in the embedded server too: the role
 > flag reaches the server on the same argv the child gets; RAG beside a chat model (`--embed`/`--rerank`)
-> needs up to three servers in one process and stays the child's until multi-instance support.
+> runs up to three servers in one process on `ONEBIT_LLAMA_EMBED` builds (the fork reference-counts the
+> backend and stream-session manager, llama.cpp #757): the chat server, the embedding server and the
+> reranking server each get the same argv the child gets and stop/join independently. The RAG
+> server follows the chat device, so `--device cpu` keeps all three on the CPU in this process.
 > `--parallel N` above 1 also runs in the embedded server: the fork's llama-server allocates the N slots
 > in this one process (`-np N`); the older in-process route on a build without `ONEBIT_LLAMA_EMBED`
 > carries one slot and keeps sending `--parallel` to the child. A vision/audio projector (`--mmproj`)
 > runs in the embedded server too: the projected model gets the same `--mmproj FILE -b 4096 -ub 4096`
 > argv the child gets; the non-embed in-process route carries no projector and keeps the child fallback.
+> An explicit MTP drafter (`--mtp HEAD.gguf`) runs in the embedded server on `ONEBIT_LLAMA_EMBED` builds
+> with the same `--spec-type draft-mtp -md HEAD.gguf -ngld 99` argv the child gets; a GGUF carrying its own
+> MTP head with `ONEBIT_DEFAULT_DRAFT=1` keeps the child fallback above, and the non-embed in-process route carries no drafter and keeps
+> sending `--mtp` to the child. A DFlash drafter (`--dflash DRAFT.gguf`) runs in the embedded server on
+> `ONEBIT_LLAMA_EMBED` builds with the same `--spec-type draft-dflash -md DRAFT.gguf -ngld 99` argv the
+> child gets; the non-embed in-process route carries no drafter and keeps sending `--dflash` to the child.
 > The measured basis: on
 > Qwen3-0.6B both routes answer the **same 135 characters of reasoning and the same content, field for
 > field**, with the child's only edge being its prompt-prefix cache (warm 0.094 s vs 0.107 s).
@@ -50,17 +59,16 @@ names, one HTTP hop ([below](#one-hop-from-lemonade---print-backend)).
 > **Since 12-20 (engine#3848 PR 0) the Linux default in-process route embeds the fork's own
 > `llama-server` in `1bit`** (`llama_server_run_with_handle`, reached over loopback from serve, so
 > the answering code is the child's code and a `--llama-child` request reaches the child process).
-> One embedded instance runs per process at a time; its stream-session manager is process-global.
+> Several embedded instances can run per process (chat plus `--embed` and `--rerank`); the fork
+> reference-counts the process-global backend and stream-session manager so stopping one server keeps
+> the others serving.
 > If the embedded instance dies, **serve exits non-zero** and Lemonade or systemd restarts it (the
 > child route's mid-run restart does not apply in-process); `--llama-child` still selects the child
 > process for one release. The embedded server uses the fork's vendored cpp-httplib 0.69 while 1bit's
 > own HTTP layer uses 0.47; nothing crosses the boundary (loopback HTTP only), and moving 1bit to 0.69
 > is a follow-up.
 On HRX the whole graph runs on the GPU or the model does not load: 43 of 43 configurations in the
-2026-10-20 census had 0 nodes off HRX. An architecture that loads at the pin but is numerically wrong on HRX is kept off it until
-the kernel fault is fixed: `nemochonk` (fork #749, engine#3847/#3866) resolves to the CPU route under
-`--device auto`, its load line is labelled `CPU route: nemochonk is not placed on HRX`, and an explicit
-`--device hrx`/`hybrid` is refused naming the CPU route. `1bit serve` exposes nothing but an OpenAI-compatible API,
+2026-10-20 census had 0 nodes off HRX. `1bit serve` exposes nothing but an OpenAI-compatible API,
 so it also works on its own with any OpenAI client.
 
 > **GPU direction (2026-11-21).** The GPU route is moving to Loom: AMD's Loom model programs on
@@ -259,13 +267,15 @@ so it also works on its own with any OpenAI client.
 > GGUF, it is not a model. Only Qwen4-35B-A3B-Strata ships one; the other three publishers ship no `.gguf` at all.
 > Only the first part of a split pack carries the header; that is what the magic check reads.
 >
-> **A libosmos pack (a folder holding `osmos.json`) is refused by structure** (engine#3855). libosmos is MIT, and
-> a pack's `model` -- the path `osmos.json` names -- is a stock GGUF that this engine does load. What makes it a
-> pack is the rest of the folder: `picks`, a `drafter`, `lsa`, an `overlay` the installer merged in, an external
-> Engram table, an `npu` kernel set. Those are read by libosmos' own runtime and not by this one, so serving the
-> folder would be the base model and not the pack. Serve the GGUF that `osmos.json` names on `--device hrx` or
-> `cpu`, and pass the pack's Engram table with `--ple`. A pack has no magic of its own and its GGUF member is an
-> ordinary GGUF, so the manifest is the only thing that names it.
+> **A libosmos pack (a folder holding `osmos.json`, or its `osmos.json` path) loads natively** (engine#3855).
+> serve reads the manifest, resolves `model`/`shards` (split shards by name), maps the external Engram/`table`
+> to `--ple`, and hands the GGUF to the ordinary `--device hrx`/`cpu` route. A `delta`/`patch` pack is assembled
+> once into the model cache under the pack content hash (bit-exact tensor bytes, metadata merge and layout rules
+> from libosmos' public MIT tools) and reused on the next start. A GGUF drafter maps to `--mtp`/`--dflash`;
+> libosmos-only sidecars (`picks`, `lsa`, an `npu` kernel set, a DSpark/dfly drafter) are validated and named
+> rather than silently ignored. An abliteration `overlay` is applied only with the explicit opt-in
+> `ONEBIT_OSMOS_OVERLAY=1` (otherwise serve names it and serves the base weights). `--device npu` refuses the
+> pack by name because its model is a GGUF and runs on the llama.cpp devices.
 >
 > **A vendor-compiled image pack is refused by structure** (engine#3864). AMD publishes 26 Hugging Face repos
 > ending in `-amdnpu` (`amd/sd-turbo-amdnpu`, `stabilityai/sdxl-base-amdnpu`, `amd/FLUX.2-klein-4B-amdnpu`, five
@@ -371,8 +381,12 @@ The estimate (`app/mem_admit.h`) reads only the GGUF header, the way `tools/mem-
   `sliding_window_pattern` array in the GGUF (integers or bools) wins over that list; flint
   always carries one (35 windowed and 14 full layers of 49).
 - **state:** the gated delta-net recurrent state, per sequence;
-- **compute:** 512 MiB (HRX measured 20-505 MiB);
-- **extras:** a draft or MTP head (`-md`, with its KV), `--mmproj`.
+- **compute:** 512 MiB per `llama_context`, plus the non-flash-attention score buffer when the graph has no FA
+  node (`-fa off` or an architecture such as Inkling-2); on HRX above 262,144 tokens the flash-attention matcher
+  declines (`is_supported_key_value_token_count <= 262144`) even for `-fa auto`, so a context above that ceiling
+  also pays 1.11 x heads x ubatch x ctx x 4 B of host scores. An own-MTP head (`--spec-type draft-mtp` with no
+  `-md`) is a second context and pays a second 512 MiB + host-score buffer;
+- **extras:** a draft or MTP head (`-md`, with its KV and its own context's compute/host scores), `--mmproj`.
 
 The context is `--ctx-size` (or a recipe's `-c`). Without one, llama-server takes the model's own,
 and serve judges that — on HRX0 because HRX reports its whole pool free so `--fit` shrinks nothing,
@@ -409,12 +423,50 @@ for Inkling-2, whose bias and relative attention keep a third copy; 3.13x measur
 its own 1,048,576 tokens was judged at 33.27 GiB with a 0.50 GiB compute term, and llama.cpp then asked for a
 150.1 GiB buffer. And a model whose own context is above 262,144 tokens and whose graph has no flash attention is
 served at **65,536 by default** (or the largest roomy context below it), said in one line. A model with flash attention
-keeps the rule above: Qwen4-35B-A3B (1,048,576) on a 120 GiB box still gets 916,736.
+keeps the rule above, with the host score buffers priced above the HRX FA ceiling: the `mem_admit` fixture's
+Qwen4-35B-A3B on a 120 GiB box picks 330,240 with no drafter, and stops at the 262,144 FA ceiling when its own MTP
+head needs a second context.
 
 ```
 1bit serve: memory: no --ctx-size: the model's own ctx 1048576 (189.27 GiB) is above 262144 with no flash attention,
   so serving ctx 65536 (28.02 GiB) by default - pass --ctx-size to choose
 ```
+
+**Nemotron-H on HRX.** A `nemotron_h` / `nemotron_h_moe` model served on an HRX vehicle (`--device hrx`,
+`--device hybrid`, or the in-process HRX route) defaults `-fa` to `off` — its FLASH_ATTN node is not
+supported there and llama.cpp disables it — so the rule above applies to it: its own 1,048,576-token
+context is priced with the non-flash-attention score term (measured 68.6 GiB of compute buffer at
+1,048,576, 0.0654 MiB/token) and it is served at **65,536 by default**, printed in one line
+(`no --ctx-size: the model's own ctx 1048576 (…) is above 262144 with no flash attention, so serving ctx
+65536 (…) by default - pass --ctx-size to choose`). `--ctx-size` overrides as usual; on the CPU the
+architecture keeps llama-server's own `-fa auto` and its own context.
+
+**Pre-flight reprice of the final launch (BACKLOG line 508).** The default context is chosen before recipes rewrite
+argv (`-ub 2048` for `qwen4exp-hrx-ub2048`), and before the MTP/DFlash drafter context is known. After recipes and
+drafter flags are composed, serve re-prices the launch it will actually run — ctx x ubatch x number of contexts
+(`llama-server` creates a second context for an own MTP head with drafting enabled — `ONEBIT_DEFAULT_DRAFT=1` or explicit `--mtp` — or `-md`) — and if it no longer fits with room,
+demotes ONE notch in this order:
+
+1. lower a recipe-set `-ub` above 512 back to 512 (the recipe's measured prefill gain gives way to a launch that
+   fits). A functional one-pass ubatch is never lowered: `--mmproj` (`-b 4096 -ub 4096`, an image is one ubatch),
+   pooled roles (`--embedding`/`--reranking`/`--systemone`, batch = ubatch), and an explicit user `-ub` keep
+   their value. `1bit serve` has no `--ubatch-size` flag; a ubatch set in the environment
+   (`LLAMA_ARG_UBATCH`) is priced too, and keeps the value;
+2. drop the drafter context (`--spec-type draft-*` / `-md`; the main model is served without drafting);
+3. lower ctx one 256-token step below a context chosen by `default_ctx` (an explicit `--ctx-size` is never
+   changed here; it is judged, and refused, as given).
+
+One line names the final launch, the numbers and the action; `ONEBIT_NO_PREFLIGHT_REPRICE=1` keeps the original
+launch for an operator who measured their own box:
+
+```
+1bit serve: memory: preflight: priced for the final launch (ctx 270336, -ub 2048, 2 context(s), host score buffers 73.26 GiB): needs 128.42 GiB > 103.50 GiB free; lowered -ub 2048 -> 512 - set LLAMA_ARG_UBATCH=2048 to keep it, or set ONEBIT_NO_PREFLIGHT_REPRICE=1
+```
+
+That is the #3824 failure shape on strixhalo (Qwen4-35B-A3B UD-Q4_K_XL at `--ctx-size 270336`, recipe `-ub 2048`,
+own MTP head with drafting enabled (`ONEBIT_DEFAULT_DRAFT=1`), 103.5 GiB free): the second `HRX0_HOST` reserve had failed at 38,855,878,400 B. With `-ub 512` the
+two contexts need 73.47 GiB and fit. The re-price runs in the admission path (`--mem-check` included) before any
+backend starts; `--no-mem-check` / `ONEBIT_MEM_CHECK=0` still skips admission entirely.
 
 **No blanket default cap.** A default cap for every model was considered and rejected: the
 engine#2986 and engine#3905 rules above are the whole policy. Admission prices the launch and
@@ -649,7 +701,7 @@ What serve did on the request path is the backend's own on this route:
 - **Warm-up.** serve sends a backend two synthetic requests once it is ready (HRX only): a chat
   request (a 360-token prompt, 8 tokens, temperature 0, `cache_prompt` off), so the first client
   request does not pay HRX's one-time per-shape program build (#492), and a 16-token `/completion`
-  prompt (`" a"` x 16, `n_predict` 0), below. A backend that speculates (`--mtp`, a model's own MTP head,
+  prompt (`" a"` x 16, `n_predict` 0), below. A backend that speculates (`--mtp`, a model's own MTP head with `ONEBIT_DEFAULT_DRAFT=1`,
   `--dflash`) gets a third: the same 16-token prompt with `n_predict` 2 (**Why the 2-token request**, below). On this route the plan carries them as
   `"warmups": [{"path", "body"}, ...]` (and `"warmup"`, the first one, for an older lemond), on `hrx`
   chat plans only; Lemonade's onebit recipe sends them in order after `/health` answers and before it
@@ -664,7 +716,7 @@ What serve did on the request path is the backend's own on this route:
   **Why the 2-token request.** A speculating llama-server decodes the last token of a request without a
   draft (`get_n_draft_max()` is `n_remaining - 1` = 0 there), so that one step runs the plain one-token
   decode program. The first time that program runs, ggml-hrx builds the host layout it reads for any
-  weight the verify pass reads in another layout. On Qwen3.8-27B Q4_K_M with its own MTP head that is the
+  weight the verify pass reads in another layout. On Qwen3.8-27B Q4_K_M with its own MTP head and `ONEBIT_DEFAULT_DRAFT=1` (or explicit `--mtp`) that is the
   mixed layers' Q6_K ffn weights: 76 `HRX weight residency` lines, ~5.6 GB, **10.4 s**. Without this
   request the cost lands in whichever client request first ends on such a step, and whether a request
   does depends on its acceptance pattern. With `n_predict` 2 the second token is that step, so the
@@ -689,10 +741,12 @@ What serve did on the request path is the backend's own on this route:
 
   | model | chat-short before -> after | code-short before -> after |
   |---|---|---|
-  | Qwen3.8-27B UD-Q4_K_XL (MTP on) | 2,643 -> **796** | 824 -> 818 |
+  | Qwen3.8-27B UD-Q4_K_XL (own MTP on, `ONEBIT_DEFAULT_DRAFT=1`) | 2,643 -> **796** | 824 -> 818 |
   | Qwen3.5-4B UD-Q4_K_XL | 263 -> **138** | 268 -> 142 |
 
   Decode is unchanged (27B 25.6 / 29.3 -> 26.2 / 29.6 tok/s, 4B 61.3 / 61.0 -> 61.5 / 60.9).
+  The 27B row and decode figures used own-MTP drafting on (`ONEBIT_DEFAULT_DRAFT=1`); under the v2026.52
+  default (trunk only) the 27B without drafting decodes at 12.15 tok/s (docs/hrx.md).
   The host build runs one thread per hardware thread, limited by the cores the backend may run on;
   these numbers are with 4 (not measured unpinned).
 - **Residency.** Keeping the model loaded, and so its HRX graph-program cache warm, is Lemonade's:
@@ -752,7 +806,7 @@ fell back to Vulkan (engine #271); with no Vulkan or ROCm build left:
 | Case | `auto` |
 |---|---|
 | an architecture our llama.cpp does not build: anything outside `gguf_architectures.hrx` in registry/architectures.json, which `tools/registry_build.py` reads from the pinned fork and the build compiles in (among them Zyphra Zamba, Zamba2, BlackMamba; Spark2.5, BailingMoeV3, HRM text, MuseGlimmer, Kimi K3, Maple, GraniteSwitch, Granite SWA, HY v4, MiniMax, Dots3 Note, PocketTTS, Qwen3-TTS) | refused on hrx and cpu, pointing at Lemonade's llamacpp backend; Zyphra is to be ported to HRX (Flash-Next's `qwen4exp` was, at pin `e57beb97`) |
-| `--moe-slots` | refused: not in this build ([below](#moe-models-larger-than-memory-not-in-this-build)) |
+| `--moe-slots` | HRX source builds: opt-in HRX0 streaming of routed experts (loses fused `o_proj`/`routed_ffn`; [below](#moe-models-larger-than-memory-expert-streaming-on-hrx)); other builds refuse it as not in this build |
 | `--parallel N` > 1 on a gated delta-net model (Qwen3.5, Qwen3.8, Qwen3-Next) | HRX0 with one slot, and a warning on stderr: HRX runs one such sequence at a time (no multi-sequence delta-net yet). `--device cpu` keeps `--parallel N` |
 | `--mmproj` | HRX0. **Unverified:** vision on HRX is an open RFC #213 gate, to be checked on ZAYA1-VL; if it fails there, `auto` goes back to the CPU for `--mmproj` |
 | `--mtp` | HRX0: Qwen3.8-27B decodes at 36.0 / 26.8 / 29.9 tok/s on code / prose / short with the default draft length (#487; [below](#multi-token-prediction---mtp)) |
@@ -886,6 +940,28 @@ backends apply the model's own chat template. The NPU route emits what Qwen3's
 template does: an empty think block after the assistant prefix. For Qwen3.6-35B-A3B it
 also opens `<think>\n` when thinking is on, as that model's template does.
 
+**Thinking budget (`reasoning_budget_tokens`).** A request field that closes the think block after N
+tokens (`0` = close at once, `N` > 0 = after N tokens, `-1`, `null` or absent = unrestricted; alias
+`thinking_budget_tokens`; optional `reasoning_budget_message`) is honoured on the llama.cpp/HRX route (the
+embedded llama-server), the NPU routes on `/v1/chat/completions`, and the in-process `1bit llama-serve`
+chat route: the closing tag is forced into the context and never returned as text. On the routes with no
+reasoning-budget sampler — Loom, `--pm`, raw `/v1/completions` and the private NPU route — a request that
+asks for a budget is refused with HTTP 400 naming the field and the route instead of being silently
+ignored; `-1`, `null` and an absent field are accepted everywhere. To switch thinking off instead, send
+`chat_template_kwargs.enable_thinking: false`. Measured detail: `clients.md` section 8.
+
+The default for chat requests that carry no field is `1bit serve --reasoning-budget N` (or
+`1bit llama-serve --reasoning-budget N` on the in-process route; `-1` = no default/unrestricted, `0` = close
+at once, `N > 0` tokens). On the llama.cpp routes it is passed to llama-server as `--reasoning-budget N`
+(environment variable `LLAMA_ARG_THINK_BUDGET` still works there too); the NPU unified and `1bit
+forward-serve` routes take the same option. A request field `0`/`N` overrides the default; a request `-1`
+means "use the server default" (the vendored llama-server's rule), so it is unlimited only when no CLI default
+is set — a request `-1` cannot cancel a CLI default. Routes that cannot honour a default refuse the flag at
+startup by name (`--through llamacpp`, the Loom route, a RAG role, the private NPU route). A budget on a raw
+`/v1/completions` or `/completion` request (field or CLI default) is refused with 400 on every route using
+one sentence: `<key> is only supported on /v1/chat/completions on this route (a raw completion has no chat
+template or think block to budget)`.
+
 On the fused NPU route that empty block is only sent when the pack's own `chat_template` has the
 switch (engine#2135). The route reads the template at load and says what it decided:
 a template that opens `<think>` itself and has no switch (FastFlowLM's
@@ -988,19 +1064,25 @@ device, and the model checks them in one batch. `--mtp-max N` caps the draft len
 It works on the llama.cpp devices (`hrx`, `cpu`), and `--device auto` keeps it on HRX0.
 A drafted token is kept only when the model agrees, so the output is the model's own.
 
-**A GGUF's own MTP head is on by default on `hrx`.** When the `-m` file carries its MTP layer
-(`<architecture>.nextn_predict_layers` > 0, e.g. Unsloth's Qwen3.8-27B UD-Q4_K_XL, `blk.64.nextn.*`)
-and no other drafter is asked for, serve adds `--spec-type draft-mtp` with no `-md`: llama-server
-loads the head from the model file. That is what Lemonade's own llamacpp recipe does for a model
-with the `mtp` label, which Lemonade sets from the same key; both `1bit serve` and the
-[one-hop plan](#one-hop-from-lemonade---print-backend) do it. `--mtp-max` and `--mtp-p-min` apply.
+**A GGUF's own MTP head is opt-in on `hrx` (`ONEBIT_DEFAULT_DRAFT=1`).** When the `-m` file carries its
+MTP layer (`<architecture>.nextn_predict_layers` > 0, e.g. Unsloth's Qwen3.8-27B UD-Q4_K_XL,
+`blk.64.nextn.*`), no other drafter is asked for, and `ONEBIT_DEFAULT_DRAFT=1` is set, serve adds
+`--spec-type draft-mtp` with no `-md`: llama-server loads the head from the model file. That is what
+Lemonade's own llamacpp recipe does for a model with the `mtp` label, which Lemonade sets from the
+same key; both `1bit serve` and the [one-hop plan](#one-hop-from-lemonade---print-backend) do it.
+`--mtp-max` and `--mtp-p-min` apply. **Release switch (v2026.52): without `ONEBIT_DEFAULT_DRAFT=1` the
+trunk is served alone.** Own-head drafting changed greedy output on the GPU route (the HRX verify
+batch is not batch-invariant yet: single-token vs multi-token target logits differ, and pre-registered
+prompts diverge with drafting on), so the speed feature returns as the default when the route is
+batch-invariant; `ONEBIT_DEFAULT_DRAFT=1` restores the old default now. `ONEBIT_DEFAULT_DRAFT=0` (or
+any value other than `1`) keeps it off.
 Not on `cpu`, not with `--parallel` > 1, not for `--embedding` / `--reranking`, and `--no-mtp` (or
 `ONEBIT_NO_MTP=1`; Lemonade: `onebit.args=--no-mtp`) turns it off. A file without the key is
-unchanged. The in-process default route does not draft, so a model with its own MTP head is handed
-to the llama-server child and the fallback line says why (`a model with its own MTP head is the
-child's`); it is never served in-process with the head silently unused. Where the head is present
-but this route does not draft (on `cpu`, `--device hybrid`, or `--parallel` > 1 on `hrx`), serve
-prints why it is serving without drafting instead of ignoring the head silently.
+unchanged. With the switch on, the in-process default route does not draft, so a model with its own
+MTP head is handed to the llama-server child and the fallback line says why (`a model with its own
+MTP head is the child's`); it is never served in-process with the head silently unused. Where the
+head is present but this route does not draft (on `cpu`, `--device hybrid`, or `--parallel` > 1 on
+`hrx`), serve prints why it is serving without drafting instead of ignoring the head silently.
 
 The key is a claim and the tensors are the evidence: serve drafts only when the file also carries
 the block the MTP graph reads (`nextn.eh_proj`, `nextn.enorm`, `nextn.hnorm`). A checkpoint can
@@ -1023,19 +1105,24 @@ route, Qwen3.8-27B UD-Q4_K_XL, Strix Halo, 2026-10-21 (decode tok/s, chat-short 
 | | tok/s | TTFT ms |
 |---|---|---|
 | no drafter (before) | 11.1 / 11.9 | 2298 / 724 |
-| own MTP head (now) | **24.9 / 29.1** | 2424 / 807 |
-| own MTP head + one-hop warm-up | **26.2 / 29.5** | 2446 / 824 |
+| own MTP head (now, `ONEBIT_DEFAULT_DRAFT=1`) | **24.9 / 29.1** | 2424 / 807 |
+| own MTP head + one-hop warm-up (`ONEBIT_DEFAULT_DRAFT=1`) | **26.2 / 29.5** | 2446 / 824 |
+
+The own-MTP rows were measured when own-head drafting was the default; in v2026.52 the unset default is
+the trunk-only first row (11.1 / 11.9 tok/s), and the two own-MTP rows need `ONEBIT_DEFAULT_DRAFT=1`
+(or an explicit `--mtp`).
 | Lemonade's llamacpp Vulkan, same file, `--spec-type draft-mtp` (README of the 2026-10-21 run) | 24.2 / 28.0 | 1882 / 1882 |
 
 Greedy outputs with and without the head (three 128-token chats): two identical, one diverges at a
 near-tie (" Earth" -0.684 against " the" -0.705 without MTP), where the verify batch's numerics
 pick the other token; a drafted token is still only kept when the model's verify pass agrees.
 
-On HRX, Qwen3.8-27B UD-Q4_K_XL with its MTP head (default draft length 3, greedy 256-token chats,
+On HRX, Qwen3.8-27B UD-Q4_K_XL with its MTP head and `ONEBIT_DEFAULT_DRAFT=1` (or explicit `--mtp`; default draft length 3, greedy 256-token chats,
 medians of 3 fresh servers) decodes at **36.0 / 26.8 / 29.9 tok/s** on code / prose / short, up
 from 25.9 / 20.5 / 21.9, since our HIP kernels check 2 to 8 drafted tokens in one pass: the 4-token
 verify step went from 121.5 to 88.0 ms ([#487](https://github.com/1bit-MONSTER/engine/pull/487)).
-Without MTP it decodes at 12.15 tok/s (tg128, [hrx.md](hrx.md#not-yet)).
+Without MTP it decodes at 12.15 tok/s (tg128, [hrx.md](hrx.md#not-yet)); in v2026.52 that is the unset
+default, and the drafted figure requires `ONEBIT_DEFAULT_DRAFT=1` (or explicit `--mtp`).
 
 **On a 27B we ship as NVFP4** (`qwen38-27b-nvfp4-plain.gguf`, 15,715,867,168 B, arch `qwen35`,
 `block_count` 65 / `nextn_predict_layers` 1, so `blk.64` is the head — 8 NVFP4 linears and 7 F32
@@ -1091,8 +1178,9 @@ Use the default for chat and `--mtp-max 6 --mtp-p-min 0.5` for code (3.4x): code
 predictable enough to keep long drafts, prose is not. Draft length 8 collapses on every
 prompt. Adding n-gram drafting to MTP gains nothing.
 
-**Cap the draft on HRX**: `config/recipes.json` pins `--mtp-max 3` for `qwen35` on `hrx`, which is
-also llama-server's default — 32.6 / 26.9 / 28.0 tok/s on the 27B on 2026-10-24. Do not raise it
+**Cap the draft on HRX** (with own-MTP drafting enabled: `ONEBIT_DEFAULT_DRAFT=1` or explicit `--mtp`):
+`config/recipes.json` pins `--mtp-max 3` for `qwen35` on `hrx`, which is also llama-server's default —
+32.6 / 26.9 / 28.0 tok/s on the 27B on 2026-10-24 (12.1 / 12.1 / 12.5 without drafting). Do not raise it
 past 7: from 8 drafts on, acceptance falls to 0.17-0.60 and the longer verify batch costs more than
 the drafts return (`--mtp-max 7 --mtp-p-min 0`: 37.9 / 22.4 / 22.4; `--mtp-max 15`: 33.6 / 14.9 /
 13.5, even with 16-token verify kernels). Code is the one case where a longer draft still pays, and
@@ -1100,7 +1188,7 @@ only up to 7. Small-active MoE models are the
 opposite case: on Qwen3-Coder-30B-A3B (3B active, 88 tok/s then) every draft model
 tried (Qwen3 0.6B / 1.7B / 4B) was slower than no drafting, even at 82-87% acceptance.
 
-### Ternary-Bonsai-2-27B: the Qwen3.8 head, and two drafts by default
+### Ternary-Bonsai-2-27B: the Qwen3.8 head, and two drafts when drafting is enabled
 
 PrismML's Ternary-Bonsai-2-27B is a `qwen35` model with ternary weights, and its three published files
 (PTQ1_0, PQ2_0, the packed Q4_0) hold **the same weights**: the 4096 blocks we compared decode
@@ -1110,18 +1198,19 @@ against 237/19.0 and 176/16.1).
 
 Because the geometry is Qwen3.8's, **Qwen3.8-27B's own MTP head attaches** to it: `--mtp
 MTP/mtp-Qwen3.8-27B-Q4_0.gguf` drafts and the ternary model verifies. That head is the recommendation —
-PQ2_0 with MTP decodes at **43 / 37 / 27 tok/s** on code / prose / short (39/40 on GSM8K, against 20-21
+PQ2_0 with explicit `--mtp` decodes at **43 / 37 / 27 tok/s** on code / prose / short (39/40 on GSM8K, against 20-21
 tok/s without drafting), and a DFlash2 drafter works on it too since llama.cpp fork #143 but trails the
 MTP head (0.37 against 0.67 acceptance), so it is not the pick here.
 
 The ternary files accept 0.76 of **two**-token drafts against 0.67 at three, so the draft length is 2 for
 prose, short answers and translation and 4 when the traffic is code (40.4 / 38.3 / 30.4 / 34.7 tok/s at
-two drafts over code / prose / short / translation, 43.7 / 36.0 / 24.6 / 30.1 at four).
+two drafts over code / prose / short / translation, 43.7 / 36.0 / 24.6 / 30.1 at four; measured with
+`--mtp MTP/mtp-Qwen3.8-27B-Q4_0.gguf`).
 `config/recipes.json` pins the 2-draft default for these files only: the recipe matches on the
 quantisation their weights are in (`general.file_type`, PrismML's ternary types 142 and 143), so it cannot
 catch a plain Qwen3.8-27B, which has the same architecture. It is not the `prism.hadamard.*` metadata key:
 `tools/hadamard_fold.py` stamps that on any rotated file, so matching it also caught our rotated NVFP4
-27B arm and held it at 2 drafts (n2 9.25 against n3 10.67 tok/s). Raising the draft length is `--mtp-max 4`.
+27B arm and held it at 2 drafts (n2 9.25 against n3 10.67 tok/s with own-MTP drafting on). Raising the draft length is `--mtp-max 4`.
 
 Both the PQ2_0 dense prefill kernels and the ternary verify kernels come with the next private-add-on
 pin; on the current one, PQ2_0 prefill runs at 188 tok/s instead of 553.
@@ -1211,8 +1300,10 @@ graph split:
 | `--dflash` (DFlash2 Q4_K, whole blocks) | **58.8** | — | — |
 
 DFlash2 is the pick for code (+73% over MTP, 4.7x without drafting) and about level on prose, but a
-short answer stops before a block is worth filling, so it loses a third there. **The default stays
-MTP for chat; `--dflash` is for code-heavy serving.** Acceptance on the three prompts is 0.88 / 0.42
+short answer stops before a block is worth filling, so it loses a third there. **With drafting enabled
+(`ONEBIT_DEFAULT_DRAFT=1` or explicit `--mtp`), MTP stays the choice for chat; `--dflash` is for
+code-heavy serving.** Under the v2026.52 default (trunk only unless the switch is set) the table's `none`
+row is what an unset serve gives. Acceptance on the three prompts is 0.88 / 0.42
 / 0.23, and a drafted token is kept only when the model's verify pass agrees, so the output is the
 model's own. The Q8_0 drafter is what the numbers above use; a Q8_0 file is also what the drafter's
 own README recommends over BF16.
@@ -1229,9 +1320,11 @@ one-server route on the lean ROCm build is gone, above.)
 ## Recipes (`--recipes`, `--no-recipes`)
 
 Tuned llama-server settings that depend on the model and route go in `config/recipes.json` as
-recipes, each with the measurement behind it. The built-in set has two entries today, both for
-Qwen3.8-27B on `hrx`: `--spec-draft-p-min 0` with a DFlash2 drafter and `--mtp-max 3` with the file's
-own MTP head ([recipes.md](recipes.md#the-built-in-recipes)). Serve prints each recipe it applies. Anything serve sets
+recipes, each with the measurement behind it. The built-in set has five entries today on `hrx`: three for Qwen3.8-27B
+(`--spec-draft-p-min 0` with a DFlash2 drafter, `--spec-draft-n-max 2` for PrismML's ternary types, and
+`--mtp-max 3` with the file's own MTP head) and two for Qwen4-Exp
+(`GGML_HRX_GRAPH_PROGRAM_CACHE=128` and `-ub 2048`; [recipes.md](recipes.md#the-built-in-recipes)).
+Serve prints each recipe it applies. Anything serve sets
 itself wins over a recipe. `--recipes FILE` replaces the built-in set and `--no-recipes` turns
 recipes off ([recipes.md](recipes.md)). To measure a setting before making it a recipe, use
 [`tools/bench.py`](bench.md).
@@ -1296,6 +1389,37 @@ sha256 and where it came from, `SHA256SUMS` covers it, and the pull path checks 
 served ([template-publishing.md](template-publishing.md)). `tests/template_pin.sh` covers all of the
 above without a GPU.
 
+## Served through Lemonade (`--native-only`, `--through`)
+
+Owner decision 12-20 (engine#3849): a format `1bit serve` cannot yet load natively is handed to Lemonade's own
+backend for that recipe instead of being refused. The full bar applies to native loads. A served-through model is
+**never counted as native**: it says so on its load line, in `/health` and in the `--print-backend` plan.
+
+| recipe | what serves it | when | status |
+|---|---|---|---|
+| `llamacpp` | Lemonade's installed Vulkan `llama-server` (`<lemond cache>/bin/llamacpp/vulkan/`, its `version.txt`), started as serve's child | a GGUF whose `general.architecture` the pinned llama.cpp does not build (the refusal "is not one the pinned llama.cpp builds a model for") | covered |
+| `gufo`, `ds4`, `rocmfpx`, `halogen`, `llamacpp` · `nathanw` / `halobox` | Lemonade runs these in a container (podman/docker) | — | not covered: the appliance ships no container runtime (`os/mini/release-check.sh`, owner 5 Dec); #3849 design comment |
+| `strata`, `flm`, `ryzenai-llm` | Python backend / NPU binary / Windows only | — | not covered yet |
+
+- **Native stays the default.** The fallback runs only after the native route refuses a file by architecture.
+- **The label**:
+  - The load line reads `1bit serve: <model> served through Lemonade llamacpp (vulkan <version>, <binary>): not native (<reason>)`.
+  - `/health` answers `{"status": "ok", "served_through": {"recipe", "backend", "version", "binary", "native": false, "reason"}}`.
+    `tools/kat.py --out` and `tools/bench.py --json` record that object (`null` for a native load), so a
+    fallback row cannot be read as a native measurement.
+  - The `--print-backend` JSON carries the same `served_through` object. Lemonade's one hop then starts Lemonade's own binary, without serve's HRX warm-up.
+- **The operator's choice wins**:
+  - `--native-only` keeps the refusal and looks for nothing.
+  - `--through llamacpp` serves through Lemonade even where native works, for an A/B. It applies to one plain GGUF chat model on `--device auto`, `hrx` or `cpu`. Anywhere else it is refused by name, never ignored: a model directory, another device, `--pm`, `--laya`, `--laya-models`, a RAG role or `--embed/--rerank`. It also skips the Loom route. `--through` with `--native-only` is refused: the two contradict.
+  - What the fallback passes to Lemonade's `llama-server`: `-c`, `--alias`, `--parallel`, `-fa`, `-ctk`/`-ctv`, `--mmproj` and `--lora`/`--lora-scaled` (adapters are checked against the base first, as on the native route). It refuses by name what that binary cannot honour, never drops it: `--mtp`, `--dflash`, `--ple`/`--ple-sidecar`, `--moe-*`, `--prefix-*`, `--llama-server`, `--hrx-libhsa`, `--precise`.
+  - Every reply of a served-through serve carries `X-1bit-Served-Through: llamacpp/vulkan/<version>`, streamed replies included. `/metrics` carries `onebit_up{device=...,served_through="llamacpp/vulkan/<version>"}` and `onebit_served_through_info{recipe,backend,version} 1`.
+  - The child is Lemonade's Vulkan binary, not an HRX process. On `--device hrx` or `auto`, serve starts no `hrx-keepalive` for it, applies no HRX context cap, and prices it in memory admission as a plain `llama-server` (MemAvailable, not the GTT pool).
+  - `--lemonade-cache DIR` names lemond's cache directory.
+- **Where it looks**: `--lemonade-cache`, `$LEMONADE_CACHE_DIR`, `$CACHE_DIRECTORY`, `$XDG_CACHE_HOME/lemonade`, `~/.cache/lemonade`, `/var/cache/lemonade` (lemond's own order). With nothing installed, the refusal names every path it tried and `lemonade backends install llamacpp:vulkan`.
+- **Not through lemond's HTTP API.** Under lemond's `onebit` recipe, asking the same lemond to load a second LLM would evict this serve (one LLM at a time). So serve starts the binary lemond installed and pinned.
+
+`tests/serve_through.sh` (ctest `serve_through`) covers each of these rules without a GPU.
+
 ## ROCmFP4 tensors (ggml types 100/101): loaded, and said to be worse
 
 ROCmFPX's ROCmFP4 format — Lemonade's three `rocmfpx` rows and the PaoAI / jcbtc repos built the
@@ -1334,12 +1458,48 @@ Three things follow, and none of them is a guess:
 `--lean` (Lemonade's ROCmFPX rows) is a separate thing: it names the format in Lemonade's own
 recipe table, not a lever `serve` pulls.
 
-## MoE models larger than memory: not in this build
+## EXL3 checkpoints (`--exl3`, off by default)
+
+An EXL3 checkpoint directory (`config.json` with `quantization_config.quant_method == "exl3"`, safetensors
+shards, `tokenizer.json`/`tokenizer_config.json`) is a Loom-native format: the weights are 16×16 trellis tiles
+(`.trellis`) plus fp16 side scales (`.suh`/`.svh`) and an optional codebook marker (`.mcg`/`.mul1`); `hf2gguf`
+must never convert it. The S4 loader slice is behind the default-off `--exl3` flag (or `ONEBIT_EXL3=1`):
+
+- `1bit serve -m <dir> --exl3 --print-backend` parses `config.json`, the safetensors index/headers and every
+  linear's EXL3 inventory (K from the trellis width, codebook from the marker, scales, biases, 128 alignment),
+  maps every tensor to graph slots through `config/exl3-graphs.json` (compiled in; `Qwen2ForCausalLM` -> `qwen2`,
+  `Qwen3_5ForConditionalGeneration` -> `qwen35` today), and prints the plan JSON (`schema` `exl3-loader-plan/1`).
+  Nothing is decoded and no device is opened; the plan records `vision`/`mtp` tensors as unsupported features.
+- Without the flag the directory is refused by name (`EXL3 loading is off by default`) and is never handed to
+  `hf_pack`/`hf2gguf`. With the flag but before native EXL3 Loom kernels are wired in this build, a plain serve
+  maps the inventory and stops with a named refusal (`native EXL3 Loom kernels are not wired`), never converting.
+- `--device cpu`/`vulkan`/`cuda`/`npu`/`--no-loom`/`--through` are refused by name: EXL3 requires the Loom route
+  and there is no CPU/llama.cpp decoder.
+- Tests: `tests/exl3_loader_test.cpp` (synthetic safetensors fixtures + named refusals) and
+  `tests/exl3_loader_oracle_test.py` (a real checkpoint from `ONEBIT_EXL3_TEST_MODEL`: independently re-reads
+  every mapped header offset and decodes two mapped tensors with `tools/exl3_oracle.py`; skips 77 when unset).
+
+## MoE models larger than memory: expert streaming on HRX
 
 `--moe-slots` is kept (the option, `--moe-subst`, `--moe-prefetch` and
-serve's code for them), but the expert streamer lives in the removed Vulkan llama.cpp pin. Until it
-moves to HRX together with Qwen3.8-Flash-Next, `serve` refuses `--moe-slots` with "not available in
-this build". What follows describes it as it ran on Vulkan0 (docs/moe-streaming.md).
+serve's code for them). The expert streamer now lives in the HRX llama.cpp fork (fork #764, merged
+into the engine pin; the DL build fix #767): HRX source builds define `ONEBIT_MOE_STREAMING_HRX`
+and run the streamer both in the embedded server and as the `--llama-child`; binary-drop and non-HRX
+builds refuse `--moe-slots` with "not available in this build". `--moe-slots` works only with
+`--device hrx` and is **opt-in** for v2026.52: nothing sets it by default, no recipe or `auto` route
+enables it, and only an explicit `--moe-slots` activates streaming. What follows describes the
+Vulkan0 measurements (docs/moe-streaming.md); the HRX streamer keeps the same `ONEBIT_MOE_*`
+contract.
+
+**HRX cost of the streamed path (measured):** the streamed graph loses two HRX fused kernels
+(`o_proj` and `routed_ffn`), so on a model that fits in memory it is slower than not streaming.
+`llama-bench -p1 -n128 -r3` on HRX0: default **80.28 ± 0.31 tok/s** vs both fused kernels off
+**60.51 ± 0.69 tok/s** (**-24.6 %**, non-overlapping samples; `o_proj` alone ~-1.2 %, samples
+overlap). Under 512-slot NVMe streaming (~2.4 tok/s, disk-bound) the loss is hidden; it matters at
+large slots or on fast storage. Keeping the fused kernels on the streamed path is a follow-up row.
+The streamer also runs its expert pin/prefetch control ops on the CPU (`GGML_OP_CUSTOM` per layer),
+so an explicit `--moe-slots` runs with HRX strict placement off by default (and prints that notice);
+`--strict-device` / `ONEBIT_STRICT_DEVICE=1` still asks for strict and will refuse those CPU nodes.
 
 `--moe-slots N` keeps a MoE model's routed experts in the file and
 holds N of them, across all layers, in GPU memory. Decode reads the missing ones from the drive
@@ -1379,8 +1539,8 @@ for means `--moe-prefetch 1`) chooses what the prefetch predicts the next layer'
 on the current residual, which is what makes the prediction fit Flash-Next's hyper-connections;
 `router` keeps the cheap residual-only form. The predictor changes only which experts are read
 early, never the output (`docs/moe-streaming.md`, "The next layer's own block"). **Untested on
-device**: the predictor and its hit-rate table are built and unit-tested host-side, and it needs
-the HRX streamer to consume it.
+device**: the predictor and its hit-rate table are built and unit-tested host-side; the HRX
+streamer consumes `ONEBIT_MOE_PREDICT` (fork #764), default off.
 
 ## Many requests at once (`--parallel`)
 
@@ -1450,8 +1610,10 @@ which.
 
 `--embed MODEL.gguf` serves `/v1/embeddings` and `--rerank MODEL.gguf` serves `/v1/rerank`,
 each from its own llama-server beside the chat model (`--embedding`, `--reranking`, the whole input
-in one batch). In a build with HRX that server runs on `HRX0` with one slot and inputs of up to 2048
-tokens (HRX runs one sequence per batch); a build without HRX runs it on the CPU, 4 slots and 8192 tokens. `/v1/models` lists them with their
+in one batch). On Linux builds with the embedded server (`ONEBIT_LLAMA_EMBED`) all three servers run
+inside `1bit serve` (one process, no child). The RAG server follows `--device`: on an HRX build
+`hrx`/`auto` runs it on `HRX0` with one slot and inputs of up to 2048 tokens (HRX runs one sequence
+per batch), while `--device cpu` (and a build without HRX) runs it on the CPU, 4 slots and 8192 tokens. `/v1/models` lists them with their
 role. A RAG client embeds its documents, retrieves by cosine similarity, reranks the best
 few and asks the chat model with them as context, all against the one server:
 
@@ -1461,6 +1623,12 @@ They run on `hrx` or `cpu` (`auto`: HRX where the build has it). On Strix Halo (
 repeats each): Qwen3-Embedding-0.6B Q8_0 embeddings repeat bit for bit on HRX; bge-reranker-v2-m3
 Q8_0 scores repeat exactly (8.609 / -6.756 / -0.401 / -11.020). jina-reranker-v1-tiny still
 fails on HRX: its JIT can't link the fp32 matmul-with-bias kernel it needs.
+
+**One role per process.** A serve process fills one role: `--embedding`, `--reranking` or `--systemone`.
+Passing a second role flag is refused instead of quietly keeping the last one: serve exits with
+`--<flag>: only one role per process (already --<role>)`, naming the flag just given and the role already
+set. `--embed`/`--rerank` beside a chat model are the RAG servers of that one process (above), not a role
+flag.
 
 ```sh
 1bit serve -m Qwen3.8-27B-UD-Q4_K_XL.gguf --mtp mtp-Qwen3.8-27B-Q4_0.gguf \

@@ -40,7 +40,7 @@ Two NPU trees are live and the option takes either, because they do not share a 
 runtime:
 
 ```sh
-# the private runtime tree (what the shipped engine builds against on strixhalo)
+# the closed-source runtime tree (what the shipped engine builds against on strixhalo)
 cmake -S onnx -B build -DONEBIT_EP_NPU=ON \
   -DONEBIT_NPU_ENGINE_INCS="$W/npu/forward/engine-src;$W/npu" \
   -DONEBIT_NPU_RT_DIR=/path/to/npu_rt      # holds npu_rt.cpp + npu_rt_api.cpp

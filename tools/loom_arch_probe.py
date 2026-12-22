@@ -27,7 +27,7 @@ only), no device, no weaver.
 Exit: 0 supported, 1 not supported by the starter, 2 cannot tell (unreadable or missing architecture key).
 
 engine#3221 (decided 2026-11-24): for an architecture whose port path is decided, the verdict also says where
-that path lives — the private Loom kernel kit, not this starter — because the starter's gap is not on a delivery
+that path lives — the Loom kernel kit (1bit-MONSTER/loom-kernels, Apache-2.0), not this starter — because the starter's gap is not on a delivery
 schedule. KNOWN-ISSUES.md is the record; this probe stays the check of the public starter.
 """
 import argparse
@@ -49,7 +49,7 @@ NEEDS = {
 # Architectures whose port path is decided rather than pending: printed so "not in the starter" is not read as
 # "wait for the starter". engine#3221's record is KNOWN-ISSUES.md.
 DECIDED = {
-    "deepseek2": "the port path recorded for this architecture is the private Loom kernel kit, not this starter "
+    "deepseek2": "the port path recorded for this architecture is the Loom kernel kit (1bit-MONSTER/loom-kernels), not this starter "
                  "(KNOWN-ISSUES.md, engine#3221)",
 }
 
@@ -186,7 +186,7 @@ def self_test():
         _gguf_bytes([("general.architecture", "deepseek2"), ("deepseek2.attention.q_lora_rank", 768)]), 1,
         "q_lora_rank")
     arm("a decided architecture says where its port path lives",
-        _gguf_bytes([("general.architecture", "deepseek2")]), 1, "private Loom kernel kit")
+        _gguf_bytes([("general.architecture", "deepseek2")]), 1, "Loom kernel kit")
     arm("a file that is not a GGUF is cannot-tell, not a pass", b"NOPE" + b"\0" * 32, 2)
     arm("a GGUF with no architecture key is cannot-tell",
         _gguf_bytes([("general.name", "x")]), 2)

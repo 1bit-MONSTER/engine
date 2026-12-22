@@ -34,6 +34,7 @@ fail=0
 check() { [ "$2" = "$3" ] || { echo "FAIL $1: got '$2', want '$3'"; fail=$((fail + 1)); }; }
 note() { echo "  $*"; }
 
+
 echo "mapping"
 check "release tag"     "$(pack_version v2026.45)"               2026.45
 check "release version" "$(pack_version 2026.45)"                2026.45
@@ -66,14 +67,22 @@ else
 fi
 
 echo "ordering (pacman, when vercmp is here)"
-if command -v vercmp >/dev/null; then
+# only pacman's own vercmp speaks for pacman's ordering (a bare /bin/vercmp on another host may be an
+# Alpine/busybox applet with `version1 lt|gt|... version2` syntax); otherwise skip the rows with a note
+is_pacman_vercmp=false
+if command -v vercmp >/dev/null 2>&1; then
+    if [[ "$(readlink -f "$(command -v vercmp)")" == */pacman/* ]] || pacman -Q pacman >/dev/null 2>&1; then
+        is_pacman_vercmp=true
+    fi
+fi
+if $is_pacman_vercmp; then
     archc=$(pack_version rc-2026-11-07-c32 arch)
     for pair in "2026.44 $archc" "$archc 2026.45" "2026.45c1 2026.45c32"; do
         set -- $pair
         if [ "$(vercmp "$1" "$2")" = -1 ]; then note "$1 < $2"; else echo "FAIL vercmp: $1 !< $2"; fail=$((fail + 1)); fi
     done
 else
-    note "vercmp not on this box: skipped (pacman's row is measured in a container, see the PR)"
+    note "vercmp not on this box (or not pacman's): skipped (pacman's row is measured in a container, see the PR)"
 fi
 
 echo "ordering (rpm, when python3-rpm is here)"

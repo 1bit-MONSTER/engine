@@ -18,7 +18,7 @@ limitations under the License.
 
 HRX runs every graph node of every model and mode we test on the Strix Halo GPU: 43 of 43
 configurations, with 0 nodes on the CPU. That is the 2026-10-20 census (#476, #480, #481). HRX is
-AMD's ggml-hrx with its Loom kernels, plus our HIP kernels. Qwen3.8-27B with MTP decodes at 36.0 / 26.8 / 29.9 tok/s on code / prose /
+AMD's ggml-hrx with its Loom kernels, plus our HIP kernels. Qwen3.8-27B with MTP (`ONEBIT_DEFAULT_DRAFT=1` or explicit `--mtp`) decodes at 36.0 / 26.8 / 29.9 tok/s on code / prose /
 short chats (#487), and ZAYA1-8B at about 90 tok/s. HRX is the engine's one GPU runtime. The
 GPU route on it is moving from this llama.cpp build to Loom model programs, one model at a time
 (see [Direction: Loom on the GPU](#direction-loom-on-the-gpu)); until a model moves, this page's
@@ -67,8 +67,8 @@ How a model moves:
   loom-fun card are measured first. Models without one get Loom programs written for them with
   [loom-skills](https://github.com/loom-fun/loom-skills) and
   [weaver](https://github.com/loom-fun/weaver) — when the public starter can express the architecture. A new
-  architecture it cannot (deepseek2/MLA is the measured case) is ported from the private Loom kernel kit
-  instead; the decision and the starter gap are recorded in [KNOWN-ISSUES.md](../KNOWN-ISSUES.md)
+  architecture it cannot (deepseek2/MLA is the measured case) is ported from the Loom kernel kit
+  ([1bit-MONSTER/loom-kernels](https://github.com/1bit-MONSTER/loom-kernels), Apache-2.0, public since 2026-11-29) instead; the decision and the starter gap are recorded in [KNOWN-ISSUES.md](../KNOWN-ISSUES.md)
   (engine#3221), and `tools/loom_arch_probe.py` answers the same question from a GGUF header before a port is
   attempted.
 - **Hybrid** ([#3157](https://github.com/1bit-MONSTER/engine/issues/3157)). The NPU-prefill route
@@ -1696,7 +1696,7 @@ in [hrx.md at 0baf286](https://github.com/1bit-MONSTER/engine/blob/0baf286/docs/
   PQ2_0 decode perplexity 1,225,624 -> 20.65 (CPU 20.70); the 27B files took another kernel and were unaffected.
   **PQ2_0 on the dense prefill kernels and ternary weights on the 2..16-token verify kernels** (private
   add-on, 2026-10-25): Ternary-Bonsai-2-27B PQ2_0 pp512 188 -> 553 tok/s, and its ternary verify batch
-  decodes at 43.3 / 37.3 / 27.1 tok/s on code / prose / short with the Qwen3.8-27B MTP head (39/40 GSM8K).
+  decodes at 43.3 / 37.3 / 27.1 tok/s on code / prose / short with the Qwen3.8-27B MTP head (`--mtp MTP/mtp-Qwen3.8-27B-Q4_0.gguf`; 39/40 GSM8K).
 - **NVFP4 (ggml type 40) and Q2_0 (type 42)**: prompt and decode on HRX through our HIP kernels
   (private add-on, 2026-10-24), no extra flag or environment: a Qwen3.8-27B file of either type loads
   and runs with **one graph split**. Measured on the 27B, performance mode: NVFP4 pp512 613 / tg128
@@ -2039,8 +2039,8 @@ evictions: Qwen3-Coder-30B (2113-token prompt, partial alignment 256) went from 
   34.6 / 24.3 / 24.5) with the same draft acceptance. A 4-token step still cost ~1.7x a 1-token
   step (f32 multiply-adds per token). Since #487 our HIP kernels run 2 to 8 drafted tokens on q8_1
   activations, reading each weight block once for every token: the 4-token verify step went from
-  121.5 to 88.0 ms, and the 27B decodes at 36.0 / 26.8 / 29.9 tok/s on code / prose / short
-  (from 25.9 / 20.5 / 21.9).
+  121.5 to 88.0 ms, and the 27B with own-MTP drafting on (`ONEBIT_DEFAULT_DRAFT=1` or explicit `--mtp`)
+  decodes at 36.0 / 26.8 / 29.9 tok/s on code / prose / short (from 25.9 / 20.5 / 21.9; 12.15 without drafting).
 - **NaN after an MTP rollback on Qwen3.5/3.8
   ([llama.cpp #52](https://github.com/1bit-MONSTER/llama.cpp/pull/52)).** With `--mtp`, the gated
   delta-net kernel publishes one recurrent-state snapshot per verify token so a rejected draft can

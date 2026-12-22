@@ -33,6 +33,7 @@ install itself onto a disk: `1bit-install` copies the system you booted, so an i
 | | |
 |---|---|
 | stick | **16 GB or more**: the image is 9,128,902,656 bytes (8.5 GiB) and the data partition takes the rest of the stick |
+| checksums | every asset on the [releases page](https://github.com/1bit-MONSTER/engine/releases) has `SHA256SUMS` and a signed `SHA256SUMS.sig` — [Verify your download](#verify-your-download) |
 | image | `1bit-os-puppy.img.xz` + `SHA256SUMS` from [Hugging Face](https://huggingface.co/1bit-MONSTER/1bit-OS), **private until v2026.44 is published**; the [releases page](https://github.com/1bit-MONSTER/engine/releases) carries the `lemonade-onebit` package and the release notes |
 | machine | an AMD Ryzen AI MAX+ 395 (Strix Halo) box, the machine this release is built and tested on |
 | firmware | UEFI, Secure Boot **on** (see [6](#6-secure-boot-and-our-mok)) |
@@ -279,6 +280,61 @@ plug test has not yet been run on a 1bit OS boot, where the rule comes from the 
 per-port results, the controller states and a read-only check (`tools/xhci_keepawake_check.sh`) are in
 [axb35-usb-ports.md](axb35-usb-ports.md). The same fix for another Linux install on this board is in
 [Bosgame M5 USB-C not working on Linux: the fix](https://1bit.gg/blog-bosgame-m5-usb-c-linux-fix.html).
+
+## Verify your download
+
+Every release publishes `SHA256SUMS` and `SHA256SUMS.sig` beside its assets. `SHA256SUMS` lists the sha256
+of each asset; `SHA256SUMS.sig` signs the bytes of `SHA256SUMS` with the release key `release-v3`. The
+public key is the one line below — this fingerprint **is** where the key is published:
+
+    47258f67b0b850cf6efe331957a6cdbac32a1212f04e290c95dfbaba69fb582b
+
+Do it in this order: check the signature of `SHA256SUMS`, then check the download against `SHA256SUMS`.
+`tools/release_sign.py` is the verifier (Python standard library only); it imports `tools/seal_manifest.py`,
+so fetch both from the engine repository at the release's tag (or, on a 1bit OS box, use the baked copy at
+`/usr/lib/1bit/release_sign.py` and the key at `/etc/1bit/release-pub`, as `1bit-update` does —
+[update-trust.md](update-trust.md)). Releases named `v2026.51` carry assets named `2026.51` (no `v`) — take
+the exact names from the release page.
+
+```sh
+tag=v2026.51                        # the release tag on github.com/1bit-MONSTER/engine/releases
+base=https://github.com/1bit-MONSTER/engine/releases/download/$tag
+raw=https://raw.githubusercontent.com/1bit-MONSTER/engine/$tag/tools
+
+# 1. the signed checksum list, its signature, and the asset you want
+curl -sSLO $base/SHA256SUMS -O $base/SHA256SUMS.sig
+curl -sSLO $base/1bit-engine-2026.51-linux-x86_64.tar.zst
+
+# 2. verify the signature of SHA256SUMS with the key above
+#    (--pub takes a file with the 64 hex chars, or the 32 raw bytes)
+curl -sSLO $raw/release_sign.py -O $raw/seal_manifest.py
+printf '%s\n' 47258f67b0b850cf6efe331957a6cdbac32a1212f04e290c95dfbaba69fb582b > release-v3.pub
+python3 release_sign.py verify SHA256SUMS SHA256SUMS.sig --pub release-v3.pub
+
+# 3. verify the files you downloaded (only those)
+sha256sum -c SHA256SUMS --ignore-missing
+```
+
+Step 2 passing prints `release_sign: OK signed by key release-v3`; step 3 prints `…: OK` for each asset.
+Step 2 refuses, and says which:
+
+- a different key — `release_sign: REFUSED SHA256SUMS.sig was signed by key release-v3
+  (47258f67b0b850cf...), not by this release key (…)`: you passed the wrong key file.
+- an edited `SHA256SUMS` — `release_sign: REFUSED the signature in SHA256SUMS.sig does not match
+  SHA256SUMS: the file was changed, or signed by another key`: re-download `SHA256SUMS` and
+  `SHA256SUMS.sig`.
+- a missing `--pub` — `release_sign: usage: verify <SHA256SUMS> <SHA256SUMS.sig> --pub <pub>
+  [--domain release|stick-set|models]`: the key is required; `release` is the default domain for a
+  release.
+
+Step 3 prints `<file>: FAILED` and `WARNING: 1 computed checksum did NOT match` for a truncated or
+corrupt download: re-download that file; do not skip the check. (Without `--ignore-missing`, `sha256sum`
+also prints `FAILED open or read` for every asset you did not download.)
+
+The engine tarball extracts with `usr/bin/1bit-engine` as an absolute symlink into `/opt/1bit/engine`, so
+run the binary from its installed path ([install-any-distro.md](install-any-distro.md)); from the extract
+directory that symlink is dangling. `1bit --version` from the installed package prints the engine commit
+and the llama.cpp pin it was built with.
 
 ## What was verified for this page
 

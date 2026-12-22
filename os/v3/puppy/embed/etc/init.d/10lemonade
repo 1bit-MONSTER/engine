@@ -24,7 +24,9 @@
 # What it starts is the release package's own launcher, which resolves lemond/the engine BESIDE ITSELF
 # (LEMONADE_ONEBIT_BIN defaults to $here/1bit/1bit), so the whole package lives in one directory and
 # nothing has to be on PATH. The two pieces of configuration:
-#   /etc/1bit/lemond.conf   LEMONADE_API_KEY=... (mode 600) - only when a person turned one on (cycle 20)
+#   /etc/1bit/lemond.conf   LEMONADE_API_KEY=... (mode 600) - only when a person turned one on (cycle 20);
+#                           optional ONEBIT_LEMOND_MEMORY_MAX_MB=<1..1048576> turns on the opt-in cgroup v2
+#                           memory cap for lemond's process tree (default unset/0 = no cgroup, no change)
 #   /etc/1bit/libhsa.env    optional; what the release build pins for HRX (v2's lemond unit used the same
 #                           file as its EnvironmentFile, so an image built for v2 stays valid)
 # engine#3642 follow-up: never hand a daemon box-hold's lock descriptors. Run inside a box-hold ticket (a restart while
@@ -37,9 +39,33 @@ ENVFILE=/etc/1bit/libhsa.env
 LOG=/var/log/lemond-onebit.log
 PORT=13305
 PIDFILE=/run/lemond-onebit.pid
+# the crash supervisor (1bit-supervise: restarts a daemon that exits, gives up after 5 restarts in 2 minutes and
+# logs the crash loop, stops cleanly on SIGTERM). This image's busybox has no runsv and PID 1 is busybox init, so
+# without it a crashed lemond stayed down (measured: kill -TERM lemond -> 152 s no new pid, 502 from the chat page
+# until a manual init restart). The supervisor's pid goes in *-supervisor.pid; PIDFILE stays the current child's pid.
+SUPERVISE=${ONEBIT_SUPERVISE:-/usr/local/bin/1bit-supervise}
+# opt-in memory cap wrapper (see ONEBIT_LEMOND_MEMORY_MAX_MB below): passed as the supervisor's child
+# command so the supervisor stays OUTSIDE the capped cgroup and survives memory.oom.group=1 to restart it
+MEMCAP=${ONEBIT_MEMCAP:-/usr/local/bin/1bit-memcap}
+CAPMARK=/run/lemond-onebit.memcap
+SUPPID=/run/lemond-onebit-supervisor.pid
+COMPANIONS=/usr/local/bin/1bit-loom-companions
+COMPANIONS_LOG=/var/log/1bit-loom-companions.log
+COMPANIONS_SUPPID=/run/1bit-loom-companions-supervisor.pid
+COMPANIONS_PIDFILE=/run/1bit-loom-companions.pid
 
 start() {
     [ -x "$LEMONADE_ONEBIT" ] || { echo "10lemonade: $LEMONADE_ONEBIT is missing, nothing to start" >&2; return 0; }
+    # already running (a repeated start, or lemond started by an older script without a supervisor): do not start a
+    # second one, two on the same port would only crash-loop against each other
+    _run=$(cat "$SUPPID" 2> /dev/null)
+    if [ -n "$_run" ] && kill -0 "$_run" 2> /dev/null; then
+        echo "10lemonade: already running (supervisor pid $_run)"; return 0
+    fi
+    _run=$(cat "$PIDFILE" 2> /dev/null)
+    if [ -n "$_run" ] && kill -0 "$_run" 2> /dev/null; then
+        echo "10lemonade: already running (pid $_run, no supervisor)"; return 0
+    fi
     # the NPU driver wants unlimited locked pages and there is no systemd LimitMEMLOCK= here
     ulimit -l unlimited 2>/dev/null
     # shellcheck disable=SC1090  # the release build pins what HRX needs; the file may not exist
@@ -63,6 +89,36 @@ start() {
     else
         unset LEMONADE_API_KEY
         echo "10lemonade: no API key (blank mode): anyone on this network can use Lemonade - menu item 1 requires one"
+    fi
+    # opt-in cgroup v2 memory cap for lemond's process tree (BACKLOG: no per-service memory cap).
+    # Default OFF: unset/empty/0 leaves the launch exactly as before and touches no cgroup. When set:
+    # 1..1048576 MiB; 1bit-memcap sets memory.high + memory.max to this value, memory.oom.group=1 and
+    # memory.swap.max=0 (without the swap cap the image's zram swap lets a tree swap past memory.max).
+    # It counts cgroup-charged CPU memory (lemond + its child model server, anon/KV/heap/page cache),
+    # NOT GPU GTT/VRAM/NPU memory on this UMA box.
+    cap_mb=
+    cap_raw=${ONEBIT_LEMOND_MEMORY_MAX_MB:-}
+    if [ -n "$cap_raw" ]; then
+        case $cap_raw in
+            *[!0-9]*)
+                echo "10lemonade: ONEBIT_LEMOND_MEMORY_MAX_MB='$cap_raw' is not a whole number of MiB; refusing to start lemond uncapped" >&2
+                return 1 ;;
+        esac
+        cap_mb=$(printf '%s' "$cap_raw" | sed 's/^0*//')
+        if [ -n "$cap_mb" ] && { [ "${#cap_mb}" -gt 7 ] || [ "$cap_mb" -gt 1048576 ]; }; then
+            echo "10lemonade: ONEBIT_LEMOND_MEMORY_MAX_MB=$cap_raw is outside 1..1048576 MiB; refusing to start lemond uncapped" >&2
+            return 1
+        fi
+    fi
+    if [ -n "$cap_mb" ]; then
+        if [ ! -x "$MEMCAP" ]; then
+            echo "10lemonade: ONEBIT_LEMOND_MEMORY_MAX_MB=$cap_mb is set but $MEMCAP is missing or not executable; refusing to start lemond uncapped" >&2
+            return 1
+        fi
+        echo "10lemonade: lemond memory cap ${cap_mb} MiB (cgroup 1bit-lemond: memory.high=memory.max=${cap_mb} MiB, memory.oom.group=1, memory.swap.max=0; CPU/cgroup memory only, not GPU GTT/VRAM/NPU)"
+        # marker: stop cleans the cgroup only after a capped start (default OFF never touches sysfs or /run)
+        printf '%s\n' "$cap_mb" > "$CAPMARK" 2>/dev/null ||
+            echo "10lemonade: warning: could not write $CAPMARK; stop will not clean up the 1bit-lemond cgroup" >&2
     fi
     # Where Lemonade keeps its state is os/mini's data contract: /data/lemonade/{cache,config}, so the
     # catalogue, downloaded backends and the HRX JIT cache survive a reboot. Without a data partition it
@@ -179,34 +235,92 @@ PY
     # experts) are not in Lemonade's catalogue pull: 1bit-loom-companions fetches them, pinned and sha256-checked, for a
     # card whose model has been pulled - looking every 5 minutes, so a pull from Lemonade's page is completed soon after.
     # One watcher: a restart of this script finds the running one in /proc and leaves it.
-    if [ -x /usr/local/bin/1bit-loom-companions ]; then
+    if [ -x "$COMPANIONS" ]; then
         _lcw=
         for _p in /proc/[0-9]*; do
-            case "$(tr '\0' ' ' < "$_p/cmdline" 2> /dev/null)" in *"/usr/local/bin/1bit-loom-companions --watch "*) _lcw=1; break ;; esac
+            case "$(tr '\0' ' ' < "$_p/cmdline" 2> /dev/null)" in *"$COMPANIONS --watch "*) _lcw=1; break ;; esac
         done
-        [ -n "$_lcw" ] || HF_HOME="$HF_HOME" setsid nice -n 10 /usr/local/bin/1bit-loom-companions --watch 300 \
-            /opt/1bit-package/loom-cards "$HF_HOME" >> /var/log/1bit-loom-companions.log 2>&1 < /dev/null &
+        if [ -z "$_lcw" ]; then
+            if [ -x "$SUPERVISE" ]; then
+                HF_HOME="$HF_HOME" setsid nice -n 10 "$SUPERVISE" --name companions --log "$COMPANIONS_LOG" \
+                    --pidfile "$COMPANIONS_SUPPID" --child-pidfile "$COMPANIONS_PIDFILE" -- \
+                    "$COMPANIONS" --watch 300 /opt/1bit-package/loom-cards "$HF_HOME" \
+                    >> "$COMPANIONS_LOG" 2>&1 < /dev/null &
+            else
+                HF_HOME="$HF_HOME" setsid nice -n 10 "$COMPANIONS" --watch 300 \
+                    /opt/1bit-package/loom-cards "$HF_HOME" >> "$COMPANIONS_LOG" 2>&1 < /dev/null &
+            fi
+        fi
     fi
     [ -x /opt/1bit-package/loom/loom-serve ] && export ONEBIT_LOOM_SERVE="${ONEBIT_LOOM_SERVE:-/opt/1bit-package/loom/loom-serve}"
     export ONEBIT_LOOM_CARDS="${ONEBIT_LOOM_CARDS:-/data/loom-cards}"
     export LEMONADE_LAYA_MODEL="${LEMONADE_LAYA_MODEL:-/data/laya}"
     export ONEBIT_LAYA_FETCH="${ONEBIT_LAYA_FETCH:-/usr/local/bin/1bit-laya}"
-    "$LEMONADE_ONEBIT" "$LEM/cache" "$LEM/config" --port "$PORT" --host "$host" >> "$LOG" 2>&1 &
-    echo $! > "$PIDFILE"
-    echo "10lemonade: started (pid $(cat "$PIDFILE"), :$PORT, log $LOG)"
+    if [ -x "$SUPERVISE" ]; then
+        if [ -n "$cap_mb" ]; then
+            setsid "$SUPERVISE" --name lemond --log "$LOG" --pidfile "$SUPPID" --child-pidfile "$PIDFILE" -- \
+                "$MEMCAP" --max-mib "$cap_mb" -- \
+                "$LEMONADE_ONEBIT" "$LEM/cache" "$LEM/config" --port "$PORT" --host "$host" >> "$LOG" 2>&1 < /dev/null &
+        else
+            setsid "$SUPERVISE" --name lemond --log "$LOG" --pidfile "$SUPPID" --child-pidfile "$PIDFILE" -- \
+                "$LEMONADE_ONEBIT" "$LEM/cache" "$LEM/config" --port "$PORT" --host "$host" >> "$LOG" 2>&1 < /dev/null &
+        fi
+        # the supervisor writes its pidfile before it starts lemond: wait for it so a status/stop right after sees it
+        _i=0
+        while [ "$_i" -lt 50 ] && [ ! -s "$SUPPID" ]; do sleep 0.1 2> /dev/null || sleep 1; _i=$((_i + 1)); done
+        if [ -n "$cap_mb" ]; then
+            echo "10lemonade: started under 1bit-supervise (supervisor pid $(cat "$SUPPID" 2> /dev/null), :$PORT, log $LOG; memory cap ${cap_mb} MiB via 1bit-memcap; restarts on crash, 5 in 2 min then stopped and logged)"
+        else
+            echo "10lemonade: started under 1bit-supervise (supervisor pid $(cat "$SUPPID" 2> /dev/null), :$PORT, log $LOG; restarts on crash, 5 in 2 min then stopped and logged)"
+        fi
+    else
+        if [ -n "$cap_mb" ]; then
+            "$MEMCAP" --max-mib "$cap_mb" -- "$LEMONADE_ONEBIT" "$LEM/cache" "$LEM/config" --port "$PORT" --host "$host" >> "$LOG" 2>&1 < /dev/null &
+            echo $! > "$PIDFILE"
+            echo "10lemonade: started under 1bit-memcap (pid $(cat "$PIDFILE"), cap ${cap_mb} MiB, :$PORT, log $LOG)"
+        else
+            "$LEMONADE_ONEBIT" "$LEM/cache" "$LEM/config" --port "$PORT" --host "$host" >> "$LOG" 2>&1 &
+            echo $! > "$PIDFILE"
+            echo "10lemonade: started (pid $(cat "$PIDFILE"), :$PORT, log $LOG)"
+        fi
+    fi
     # the router collection (user.Laya-First) is registered once lemond answers; a registered one is left as it is
     [ -x /usr/local/bin/1bit-laya ] && LEMONADE_PORT=$PORT /usr/local/bin/1bit-laya register >> "$LOG" 2>&1 &
 }
 
 stop() {
-    [ -f "$PIDFILE" ] && kill "$(cat "$PIDFILE")" 2>/dev/null
-    rm -f "$PIDFILE"
+    # the supervisors first: SIGTERM makes each stop its child and exit without restarting (1bit-supervise --stop
+    # waits for it); then anything an older script started without a supervisor, by its pidfile. rc.shutdown and
+    # 1bit-update's restarts go through here, so nothing may come back after this returns.
+    [ -x "$SUPERVISE" ] && "$SUPERVISE" --stop "$SUPPID" "$COMPANIONS_SUPPID"
+    for _pf in "$PIDFILE" "$SUPPID" "$COMPANIONS_PIDFILE" "$COMPANIONS_SUPPID"; do
+        _p=$(cat "$_pf" 2> /dev/null)
+        [ -n "$_p" ] && kill "$_p" 2> /dev/null
+        rm -f "$_pf"
+    done
+    # Default OFF leaves no marker, so no cgroup is touched at all. After a capped start the marker
+    # makes stop kill anything still in 1bit-lemond (model-server descendants) and remove the cgroup.
+    if [ -f "$CAPMARK" ]; then
+        if [ -x "$MEMCAP" ]; then
+            "$MEMCAP" --cleanup > /dev/null 2>&1 ||
+                echo "10lemonade: warning: could not clean up the 1bit-memcap cgroup" >&2
+        else
+            echo "10lemonade: warning: $CAPMARK exists but $MEMCAP is missing; 1bit-lemond cgroup may remain" >&2
+        fi
+        rm -f "$CAPMARK"
+    fi
 }
 
 case ${1:-start} in
 start) start ;;
 stop) stop ;;
 restart) stop; sleep 1; start ;;
-status) [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null && echo running || echo stopped ;;
+status)
+    if { [ -f "$SUPPID" ] && kill -0 "$(cat "$SUPPID" 2> /dev/null)" 2> /dev/null; } ||
+       { [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE" 2> /dev/null)" 2> /dev/null; }; then
+        echo running
+    else
+        echo stopped
+    fi ;;
 *) echo "usage: $0 {start|stop|restart|status}" >&2; exit 2 ;;
 esac

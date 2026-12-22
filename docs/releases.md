@@ -40,6 +40,28 @@ Releases are tagged `v<ISO year>.<ISO week>` (`v2026.40`), like Lemonade's `2026
 release in the same week gets `.1`. A test build is a GitHub **pre-release** tagged `v<year>.<week>-rc<N>` (`v2026.49-rc1`); it is never
 marked latest, and `1bit-update --check --channel test` finds it.
 
+## v2026.52 (unreleased)
+
+- **Own-MTP drafting is opt-in (`ONEBIT_DEFAULT_DRAFT=1`).** `1bit serve` no longer adds
+  `--spec-type draft-mtp` for a GGUF's own MTP head on `hrx` unless the switch (or the build
+  constant `ONEBIT_DEFAULT_DRAFT_ON=1`) is set. Drafting changed greedy output on the GPU route:
+  the HRX verify batch is not batch-invariant yet (single-token vs multi-token target logits
+  differ, maxabs 0.65 at k=3, and 3 of 6 pre-registered prompts diverged with drafting on). Speed
+  drafting returns as the default when the route is batch-invariant; `--mtp` and `--dflash`
+  explicit drafters are unchanged. See [serve.md](serve.md#multi-token-prediction---mtp).
+- **CPU batch-invariance fix (fork #769, open; pin to follow if merged).** Fork #769 gates
+  batches below 64 tokens onto the batch-invariant vec_dot / one-chunk paths (`llamafile` tinyBLAS,
+  CPU FLASH_ATTN_EXT split-KV, and K-quant tiled MUL_MAT/MUL_MAT_ID are off for small batches).
+  This release note is true only if the fork pin lands before the cut; the measured cost on
+  Qwen4-35B-A3B CPU is pp56 small-batch prefill **67.9 → 43.0 tok/s (−36.7%)**, decode unchanged
+  within noise, accepted for greedy-identical CPU verification. Prompt-processing batches >=64
+  keep the fast paths.
+
+## v2026.51 (21 Dec 2026) — cut from main
+
+**Published 21 Dec 2026**, tag `v2026.51` on `79315fb64965`, 610 commits since v2026.50. What changed, the NPU
+section, the hardware test, the known limits and the release assets: [release-v2026.51.md](release-v2026.51.md).
+
 ## v2026.50 (6 Dec 2026) — cut from main, not from `release/v2026.50`
 
 **Published 7 Dec 2026**, tag `v2026.50` on `a4d4c5bba940`. What it loads, what changed, the security table, the known
@@ -100,7 +122,8 @@ Lemonade `aa6c7520` with the hold endpoint for `1bit-heavy`, and the NPU kernel 
 
 Its assets carry the first **signed** checksums: `SHA256SUMS.sig` signs `SHA256SUMS` with the release key
 (`tools/release_sign.py`, [#3442](https://github.com/1bit-MONSTER/engine/pull/3442)), which the in-system updater checks
-before it installs an image. Known limit: Inkling runs undrafted on this card, about half the speed of the full card.
+before it installs an image. The verification steps for a download, with the key and the command line, are in
+[install.md](install.md#verify-your-download). Known limit: Inkling runs undrafted on this card, about half the speed of the full card.
 
 ## v2026.48 (23 Nov 2026)
 
@@ -361,7 +384,7 @@ power state they were taken in. **lemonade bench standard** = Lemonade's own CI 
 before every run); **ours** = our sampler/batched standard (see the table legend in
 the auto-opt database).
 
-**HRX speed (ours).** Qwen3.8-27B UD-Q4_K_XL with MTP, greedy 256-token chats: **36.0 / 26.8 / 29.9
+**HRX speed (ours; historical — own-MTP drafting was the default then, but is opt-in with `ONEBIT_DEFAULT_DRAFT=1` since v2026.52).** Qwen3.8-27B UD-Q4_K_XL with MTP, greedy 256-token chats: **36.0 / 26.8 / 29.9
 tok/s** on code / prose / short, from 25.9 / 20.5 / 21.9 before the speculative verify pass was
 reworked — the step it took is 121 ms to 88 ms per step (`#487`). Decode without MTP stays 12.2 tok/s.
 

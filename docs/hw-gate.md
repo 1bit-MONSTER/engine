@@ -177,6 +177,10 @@ ABI does not match manifest", HTTP 500) and an f16 V read that covered dims 0..3
 run kat, the needle and placement but not kld, since a KLD base is stored per model file and
 recorded with the default f16 cache.
 
+The per-model JSON the gate writes (`kat.py --out`) records the server's `/health` `served_through` object when the
+route answered through Lemonade's fallback (engine#3849 / #4695), or `null` for a native route, so a fallback row
+cannot be read as a native one. `tools/bench.py --json` records the same field per configuration.
+
 kat repeats every case and fails on any of:
 - a missing expected answer;
 - an empty reply or a NaN logprob;
@@ -374,7 +378,7 @@ the box could not run the gate (lock timeout, a model or base file missing, memo
 
 ## The NPU serve check (`tools/npu_serve_smoke.py`)
 
-The `npu` phase above checks the NPU engine through a private checker. It does not start `1bit serve`,
+The `npu` phase above checks the NPU engine through a closed-source checker. It does not start `1bit serve`,
 so it cannot see what engine#2102 and #2106 are about: a shipped binary whose serve quietly takes the
 slow per-op route. That serve still answers, correctly, at about 2 tok/s where the fast route gives 80
 to 100, so a check that asks "did it answer" passes on the wrong route.

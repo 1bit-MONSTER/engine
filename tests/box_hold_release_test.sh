@@ -48,19 +48,27 @@ L() { BOX_HOLD_WHO="$1" sh "$BH" gpu sh -c "$(job "$2" "${3:-0.2}")" 2>> "$T/err
 REL() { BOX_HOLD_PRIORITY=release BOX_HOLD_WHO="$1" sh "$BH" gpu sh -c "$(job "$2" "${3:-0.2}")" 2>> "$T/err"; }
 reset() { : > "$T/order"; : > "$T/err"; rm -f "$T/overlap"; mkdir -p "$T/locks"; for f in box-focus box-running box-focus-done box-last; do : > "$T/locks/$f"; done; rm -rf "${T:?}/locks/box-ages" 2> /dev/null; }
 order() { tr '\n' ' ' < "$T/order"; }
-klass() { ls "$T/locks/queue" | awk -v p="$1" 'index($0, p) == 1' | wc -l; }   # queued tickets with a name prefix
+klass() { ls "$T/locks/queue" 2> /dev/null | awk -v p="$1" 'index($0, p) == 1' | wc -l; }   # queued tickets with a name prefix
 # CI tickets are `0-<number>` -- box-hold's own classifier is `0-r-` release, `0-b-` board, `1-` lane, everything else
 # under `0-` CI. A `klass 0-c-` poll therefore matches nothing and is a 10 s sleep with extra steps, which is what the
 # first version of this fix was (caught in review).
 ci_queued() { ls "$T/locks/queue" 2>/dev/null | awk '/^0-[0-9]/' | wc -l; }
+# until_true reports whether the predicate arrived, not just that the loop stopped: leaving the `while` with
+# status 1 on timeout is what makes the `|| bad "(poll timed out)"` guards below actually fire.
+until_true() { _i=0; while ! eval "$1" && [ "$_i" -lt 100 ]; do sleep 0.1; _i=$((_i + 1)); done; eval "$1"; }   # at most 10 s
+queued() { grep -l "^$1" "$T"/locks/queue/* > /dev/null 2>&1; }
+gate_job() { printf 'if [ -e %q/busy ]; then echo overlap >> %q/overlap; fi; touch %q/busy; echo %s >> %q/order; i=0; while [ ! -e %q ] && [ $i -lt 2400 ]; do sleep 0.05; i=$((i + 1)); done; rm -f %q/busy\n' "$T" "$T" "$T" "$1" "$T" "$2" "$T"; }
+hold() { BOX_HOLD_WHO="$1" sh "$BH" gpu sh -c "$(gate_job "$2" "$3")" 2>> "$T/err"; }
 
 # 1 + 2. order
-reset
-L cl-a A1 1.2 & sleep 0.3                                  # cl-a has the focus; A1 runs
-L cl-a A2 & sleep 0.15; L cl-b B1 & sleep 0.15             # its next ticket and another lane wait
-REL "cl-hrxtest #3580 phi2" R1 & sleep 0.15; REL "cl-release-rel-check" R2 & sleep 0.15
-ci gpu sh -c "$(job C 0.2)" & sleep 0.15
-wait
+reset; rm -f "$T/go1"
+hold cl-a A1 "$T/go1" & until_true 'grep -qx A1 "$T/order"' || bad "SETUP: holder A1 did not start"
+L cl-a A2 & until_true '[ "$(klass 1-)" -ge 1 ]' || bad "SETUP: A2 did not queue"
+L cl-b B1 & until_true '[ "$(klass 1-)" -ge 2 ]' || bad "SETUP: B1 did not queue"
+REL "cl-hrxtest #3580 phi2" R1 & until_true '[ "$(klass 0-r-)" -ge 1 ]' || bad "SETUP: R1 did not queue"
+REL "cl-release-rel-check" R2 & until_true '[ "$(klass 0-r-)" -ge 2 ]' || bad "SETUP: R2 did not queue"
+ci gpu sh -c "$(job C 0.2)" & until_true '[ "$(ci_queued)" -ge 1 ]' || bad "SETUP: C did not queue"
+touch "$T/go1"; wait
 [ "$(order)" = "A1 C R1 R2 A2 B1 " ] && ok "release after CI and before every lane ticket, the focus lane's too: $(order)" || bad "order: $(order)"
 [ ! -e "$T/overlap" ] && ok "  ... the running lane ticket was not cut (never two jobs at once)" || bad "overlap"
 
@@ -71,22 +79,25 @@ for who in "cl-release-rel-rc2" "cl-hrxtest #3554 openelm" "cl-hrxtest-phi2 #358
 grep -q "ignored" "$T/err" && bad "an allowed label was refused: $(cat "$T/err")" || ok "honoured: cl-release-rel*, a listed lane with its issue (also lane-suffix labels)"
 
 # 4. refused
-reset
-L cl-h H 2 & sleep 0.3                                     # a holder, so the refused tickets queue
-for who in "cl-hrxtest phi2-no-issue" "cl-hrxtest #3521 not-mine" "cl-other #3580" "cl-inkling-npu #3539 not-its-lane"; do REL "$who" X 0.1 & sleep 0.2; done
-sleep 0.3; r=$(klass 0-r-); l=$(klass 1-)
+reset; rm -f "$T/go4"
+hold cl-h H "$T/go4" & until_true 'grep -qx H "$T/order"' || bad "SETUP: holder H did not start"   # a holder, so the refused tickets queue
+for who in "cl-hrxtest phi2-no-issue" "cl-hrxtest #3521 not-mine" "cl-other #3580" "cl-inkling-npu #3539 not-its-lane"; do REL "$who" X 0.1 & done
+until_true '[ "$(klass 1-)" -ge 3 ]'; r=$(klass 0-r-); l=$(klass 1-)
+_i=0; while [ "$_i" -lt 200 ] && [ "$(grep -c "BOX_HOLD_PRIORITY=release ignored" "$T/err" 2> /dev/null)" -lt 4 ]; do sleep 0.05; _i=$((_i + 1)); done
 [ "$r" = 0 ] && [ "$l" -ge 3 ] && ok "refused: no issue, another lane's issue, an unlisted lane, cl-inkling-npu with cl-inkling's issue -> lanes ($l), none in the release class" || bad "refused: $r release, $l lane queued"
 [ "$(grep -c "BOX_HOLD_PRIORITY=release ignored" "$T/err")" -ge 4 ] && grep -q "release class: only labels" "$T/locks/box-hold.log" && ok "  ... each reported on stderr and in box-hold.log" || bad "not reported: $(cat "$T/err")"
-wait
+touch "$T/go4"; wait
 ( unset BOX_HOLD_WHO; BOX_HOLD_PRIORITY=release sh "$BH" gpu true 2> "$T/e5" ); grep -q "ignored" "$T/e5" && ok "no label: refused" || bad "no label: $(cat "$T/e5")"
 
 # 5. no expiry + focus
-reset
-L cl-h H 3 & sleep 0.3
-s=$(date +%s); REL "cl-hrxtest #3580 wait" W 0.1 & pw=$!; sleep 0.5
+reset; rm -f "$T/go5"
+hold cl-h H "$T/go5" & until_true 'grep -qx H "$T/order"' || bad "SETUP: holder H did not start"
+REL "cl-hrxtest #3580 wait" W 0.1 & pw=$!
+until_true '[ "$(klass 0-r-)" -ge 1 ]' || bad "SETUP: release ticket W did not queue"
 out=$(sh "$BH" focus); echo "$out" | grep -q "^release tickets waiting: 1 " && ok "box-hold focus counts the waiting release ticket" || bad "focus: $out"
-wait "$pw"; rc=$?; d=$(( $(date +%s) - s ))
-[ "$rc" = 0 ] && [ "$d" -ge 2 ] && ok "a release ticket with no BOX_HOLD_WAIT waited it out (rc 0 after ${d}s)" || bad "expiry: rc $rc ${d}s"
+touch "$T/go5"
+wait "$pw"; rc=$?
+[ "$rc" = 0 ] && ok "a release ticket with no BOX_HOLD_WAIT waited it out against the gate holder (rc 0)" || bad "expiry: rc $rc"
 wait
 
 # 6. split
@@ -97,12 +108,8 @@ S() { BOX_HOLD_WHO="$1" sh "$BH" "$2" sh -c "$(job "$3" "$4")" 2>> "$T/err"; }
 # when RN arrived 0.35 s later, and a release ticket rightly goes before a waiting lane ticket: main's CI at 351d4f10
 # recorded "RN N1 N2" (a test timing assumption, not a box-hold fault).
 hjob() { printf 'echo %s >> %q/order; i=0; while [ ! -e %q ] && [ "$i" -lt 300 ]; do sleep 0.1; i=$((i + 1)); done\n' "$1" "$T" "$2"; }
-# until_true reports whether the predicate arrived, not just that the loop stopped: leaving the `while` with
-# status 1 on timeout is what makes the `|| bad "(poll timed out)"` guards below actually fire.
-until_true() { _i=0; while ! eval "$1" && [ "$_i" -lt 100 ]; do sleep 0.1; _i=$((_i + 1)); done; eval "$1"; }   # at most 10 s
-queued() { grep -l "^$1" "$T"/locks/queue/* > /dev/null 2>&1; }
 rm -f "$T/relN1"
-S cl-g gpu G1 1.5 & sleep 0.2
+S cl-g gpu G1 1.5 & until_true 'grep -qx G1 "$T/order"' || bad "SETUP: G1 did not start"
 BOX_HOLD_WHO="cl-n n1" sh "$BH" npu sh -c "$(hjob N1 "$T/relN1")" 2>> "$T/err" &
 until_true 'grep -qx N1 "$T/order"'                     # N1 has the NPU
 BOX_HOLD_WHO="cl-n n2" sh "$BH" npu sh -c "$(job N2 0.2)" 2>> "$T/err" &
@@ -175,13 +182,11 @@ esac
 wait
 
 # until_true's contract, so the guards above cannot rot back into dead code: it must fail when the predicate never
-# arrives and succeed when it does. The timeout arm costs its full 10 s bound by construction; it is the only one.
-t0=$(date +%s)
+# arrives and succeed when it does. Do not bound the failing arm's wall time: the 100 x 0.1 s poll loop still runs
+# its 100 iterations, but a thermal freeze / loaded runner stretches wall time (ctest trust run2 saw 50 s) and the
+# ctest timeout catches a loop that truly never returns.
 until_true 'false' && bad "until_true returned success when the predicate never arrived" \
-    || ok "until_true fails when the predicate never arrives"
-took=$(( $(date +%s) - t0 ))
-[ "$took" -ge 9 ] && [ "$took" -lt 25 ] && ok "and gives up at its bound instead of hanging" \
-    || bad "until_true gave up after ${took}s (expected about 10 s)"
+    || ok "until_true fails when the predicate never arrives (its 100-poll bound returns)"
 until_true 'true' && ok "and returns 0 when the predicate does arrive" \
     || bad "until_true failed on a predicate that is already true"
 

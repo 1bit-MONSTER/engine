@@ -1,7 +1,7 @@
 {
   "about": "The reviewed boundary of this engine's GGUF architecture coverage: every architecture that drifts from upstream llama.cpp today, with why it drifts. tools/ci/arch_drift_check.py fails on an architecture that drifts and is not named here, and on an entry here that no longer drifts. Keep the entries small: class + why + the upstream commit that introduced it.",
-  "reviewed": "2026-12-18",
-  "upstream_snapshot": "8142a9c76663bf117b3583eea5c25f170f9e47f6",
+  "reviewed": "2026-12-21",
+  "upstream_snapshot": "6a72ead8115d17ffe8d37bd32d49cd1135548f96",
   "classes": {
     "needs-pin-bump": "text architecture upstream builds; the fork's upstream base predates it",
     "non-text": "vision/audio/TTS graph, not a text decoder a chat route serves",
@@ -27,6 +27,12 @@
       "since": "2026-12-12",
       "commit": "a48159cd9903ccaaa585f393ec086a0a921d89b5",
       "why": "Cohere's ASR v2 speech-recognition graph (upstream llama-arch.cpp:102, grouped with T5/BITNET/GEMMA3N/CLEF in the non-decoder switches at :1626 and :1669): an audio transcription architecture, not a text decoder a chat route serves. The fork's upstream base predates it; accepting it is a pin move, serving it is an audio route, neither is a census refresh."
+    },
+    "quark": {
+      "class": "needs-pin-bump",
+      "since": "2026-12-20",
+      "commit": "6a72ead8115d17ffe8d37bd32d49cd1135548f96",
+      "why": "text decoder upstream builds: src/models/quark.cpp, conversion/quark.py (QuarkForCausalLM) and LLM_ARCH_QUARK \"quark\" in llama-arch.cpp, added upstream 2026-12-20 in 6a72ead8115d (#34041 \"model : add Quark (QuarkForCausalLM)\"); our pin 21d201d75 predates it and registry/architectures.json has no quark, so it arrives with the next pin bump"
     }
   },
   "accepted_not_upstream": {

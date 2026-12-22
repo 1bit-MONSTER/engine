@@ -39,7 +39,9 @@
 #      BASE=<osfiles dir> | WOOF=<woof-CE dir> KERNEL_DIR=<mk-huge-kernel out> [LIBHSA_DIR=<HSA runtime set>],
 #      LEMONADE=<an already-built lemonade dir> (skip step 2; its lemond must report this tree's lemonade pin),
 #      NODE_TARBALL=<the pinned Node.js tarball> (BASE cut: use a local copy instead of downloading pin.txt's node_url),
-#      LOOM_WHEEL=<the pinned hrx-loom wheel>, LOOM_CARDS_FROM=<dir of the pinned cards> (local copies for stage-loom.sh),
+#      LOOM_WHEEL=<the pinned hrx-loom wheel>, LOOM_CARDS_FROM=<dir of the pinned cards> (local copies for stage-loom.sh;
+#      when unset, cut.sh first preflights every pinned card revision over the network and fails early with the exact
+#      LOOM_CARDS_FROM=<dir> line if any revision is not HTTP 200),
 #      MESFW_FROM=<dir with gc_11_5_1_mes_2.bin, gc_11_5_1_mes1.bin, LICENSE.amdgpu and WHENCE> (local copies of
 #      pin.txt's mesfw_* at mesfw_commit, engine#3773),
 #      ONEBIT_IMAGE_ARCHIVE=<archive root>, NO_ARCHIVE=1 (a dry cut: probe, no archive),
@@ -77,6 +79,15 @@ else
     for f in vmlinuz initrd.gz; do [ -f "$BASE/$f" ] || die "BASE=$BASE has no $f"; done
     for l in puppy zdrv fdrv bdrv; do ls "$BASE"/${l}_*.sfs > /dev/null 2>&1 || die "BASE=$BASE has no ${l}_*.sfs"; done
     mode=base
+fi
+# Preflight the clean online Loom card fetch BEFORE any sudo/work step. A clean cut with unpublished card pins used to
+# stop at stage-loom (step 3, after packaging and the Lemonade build); check the pinned revisions now and print the
+# exact LOOM_CARDS_FROM=<dir> line to seed the previous release's copies instead.
+if [ -n "${LOOM_CARDS_FROM:-}" ]; then
+    [ -d "$LOOM_CARDS_FROM" ] || die "LOOM_CARDS_FROM=$LOOM_CARDS_FROM is not a directory"
+else
+    sh "$here/stage-loom.sh" --check-cards ||
+        die "Loom card preflight failed: seed the previous release's Loom card copies with the LOOM_CARDS_FROM=<dir> line above and re-run"
 fi
 sudo -n true 2> /dev/null || die "needs passwordless sudo (patch-sfs, base-modes, mkimage run as root)"
 # A cut unpacks and repacks gigabytes, part of it as root. Run it inside a memory-capped cgroup (5 Dec: an uncapped cut
@@ -353,6 +364,15 @@ PY
         die "REFUSED: rc.country still reads the RTC as local time (engine#3308)"
     chmod 755 "$out/rc.country"
     printf 'etc/rc.d/rc.country\t%s\n' "$out/rc.country" >> "$M.os"
+    # engine#3848 follow-up: the image has no systemd PID 1; halt/shutdown must reach Puppy's poweroff script.
+    # Patch the base's poweroff script to map its halt/shutdown basenames to poweroff (shutdown -r stays reboot);
+    # the halt/shutdown symlinks live in bdrv (fixed in the layer loop below), and the stubs come from embed/usr/bin.
+    sudo -n unsquashfs -q -cat "$bsfs" usr/sbin/poweroff > "$out/poweroff" ||
+        die "the base SFS has no usr/sbin/poweroff to patch for halt/shutdown"
+    sh "$here/fix-init-commands.sh" --poweroff-file "$out/poweroff" ||
+        die "could not patch the base's Puppy poweroff script for halt/shutdown"
+    chmod 755 "$out/poweroff"
+    printf 'usr/sbin/poweroff\t%s\n' "$out/poweroff" >> "$M.os"
     # stage root-owned with the install mode (755 executable, else 644)
     while IFS=$'\t' read -r dst src; do
         [ -f "$src" ] || die "manifest source $src is missing"
@@ -391,6 +411,9 @@ PY
         sudo -n unsquashfs -q -n -d "$t" "$src"
         sudo -n bash "$T/scripts/base-modes.sh" "$t" --keep "$here/base-modes-keep" > "$logs/base-modes-$l.log" 2>&1 ||
             die "base-modes failed on $l"
+        # engine#3848 follow-up: bdrv supplies /usr/sbin/{halt,shutdown} as systemd-sysctl symlinks above the main
+        # puppy SFS; point them at Puppy's poweroff script (and replace any packaged systemctl/journalctl in this layer)
+        sudo -n sh "$here/fix-init-commands.sh" "$t" || die "could not fix the init commands in $l"
         # engine#3773: the base's MES firmware replaced in place in this layer (the step after the build checks every layer)
         sudo -n sh "$here/stage-mesfw.sh" --apply "$mesfw" "$t" | sed "s|^|$l: |" >> "$logs/mesfw.log" ||
             die "could not replace the MES firmware in $l"
@@ -501,6 +524,13 @@ for f in "$O"/*.sfs; do
     fwlic_n=$((fwlic_n + 1))
 done
 say "  layer notices: $(grep -c . "$logs/fwlic.log") step(s) logged, $fwlic_n layer(s) repacked, pin $(sed -n 's/^fwlic_commit=//p' "$here/pin.txt" | cut -c1-12)"
+# engine#3848 follow-up: on the packed SFS set, resolve the effective commands in the overlay's precedence order:
+# systemctl/journalctl must be the BusyBox-init stubs and halt/shutdown must reach the patched Puppy poweroff script.
+if ! sh "$here/fix-init-commands.sh" --check-sfs "$O" > "$logs/init-commands.log" 2>&1; then
+    cat "$logs/init-commands.log" >&2
+    die "REFUSED: the packed image's effective init commands are wrong (systemctl/journalctl stubs, halt/shutdown -> poweroff)"
+fi
+say "  init commands: systemctl/journalctl are BusyBox-init stubs; halt/shutdown -> Puppy poweroff (shutdown -r -> reboot)"
 say "== mkimage"
 # engine#3914: the key is the passport of the set as well as of the image, so it is passed to mkimage, which signs
 # /1bit/SHA256SUMS there (domain stick-set). Both or neither: a .sig that does not say which key made it cannot be

@@ -40,6 +40,23 @@ Releases are tagged `v<ISO year>.<ISO week>` (`v2026.40`), like Lemonade's `2026
 release in the same week gets `.1`. A test build is a GitHub **pre-release** tagged `v<year>.<week>-rc<N>` (`v2026.49-rc1`); it is never
 marked latest, and `1bit-update --check --channel test` finds it.
 
+## v2026.52 (unreleased)
+
+- **Own-MTP drafting is opt-in (`ONEBIT_DEFAULT_DRAFT=1`).** `1bit serve` no longer adds
+  `--spec-type draft-mtp` for a GGUF's own MTP head on `hrx` unless the switch (or the build
+  constant `ONEBIT_DEFAULT_DRAFT_ON=1`) is set. Drafting changed greedy output on the GPU route:
+  the HRX verify batch is not batch-invariant yet (single-token vs multi-token target logits
+  differ, maxabs 0.65 at k=3, and 3 of 6 pre-registered prompts diverged with drafting on). Speed
+  drafting returns as the default when the route is batch-invariant; `--mtp` and `--dflash`
+  explicit drafters are unchanged. See [serve.md](serve.md#multi-token-prediction---mtp).
+- **CPU batch-invariance fix (fork #769, open; pin to follow if merged).** Fork #769 gates
+  batches below 64 tokens onto the batch-invariant vec_dot / one-chunk paths (`llamafile` tinyBLAS,
+  CPU FLASH_ATTN_EXT split-KV, and K-quant tiled MUL_MAT/MUL_MAT_ID are off for small batches).
+  This release note is true only if the fork pin lands before the cut; the measured cost on
+  Qwen4-35B-A3B CPU is pp56 small-batch prefill **67.9 → 43.0 tok/s (−36.7%)**, decode unchanged
+  within noise, accepted for greedy-identical CPU verification. Prompt-processing batches >=64
+  keep the fast paths.
+
 ## v2026.51 (21 Dec 2026) — cut from main
 
 **Published 21 Dec 2026**, tag `v2026.51` on `79315fb64965`, 610 commits since v2026.50. What changed, the NPU

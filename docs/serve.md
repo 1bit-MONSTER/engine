@@ -25,7 +25,7 @@ names, one HTTP hop ([below](#one-hop-from-lemonade---print-backend)).
 > the same handlers `1bit llama-serve` registers, so the two entry points cannot answer differently.
 > `--llama-child` restores the llama-server child for one release, and the features only the child
 > implements select it on their own, printing why:
-> a GGUF's own MTP head (it drafts by default on `hrx`), `--systemone`,
+> a GGUF's own MTP head (opt-in with `ONEBIT_DEFAULT_DRAFT=1`; off by default until the GPU verify batch is batch-invariant), `--systemone`,
 > MoE streaming (`--moe-slots`/`--moe-prefetch`/`--moe-predict`).
 > PLE (`--ple`/`--ple-sidecar`) runs in the embedded
 > server: its extra GGUF shards and the CIRUPLE1 sidecar directory reach the server on the same argv
@@ -46,7 +46,7 @@ names, one HTTP hop ([below](#one-hop-from-lemonade---print-backend)).
 > argv the child gets; the non-embed in-process route carries no projector and keeps the child fallback.
 > An explicit MTP drafter (`--mtp HEAD.gguf`) runs in the embedded server on `ONEBIT_LLAMA_EMBED` builds
 > with the same `--spec-type draft-mtp -md HEAD.gguf -ngld 99` argv the child gets; a GGUF carrying its own
-> MTP head keeps the child fallback above, and the non-embed in-process route carries no drafter and keeps
+> MTP head with `ONEBIT_DEFAULT_DRAFT=1` keeps the child fallback above, and the non-embed in-process route carries no drafter and keeps
 > sending `--mtp` to the child. A DFlash drafter (`--dflash DRAFT.gguf`) runs in the embedded server on
 > `ONEBIT_LLAMA_EMBED` builds with the same `--spec-type draft-dflash -md DRAFT.gguf -ngld 99` argv the
 > child gets; the non-embed in-process route carries no drafter and keeps sending `--dflash` to the child.
@@ -1062,19 +1062,25 @@ device, and the model checks them in one batch. `--mtp-max N` caps the draft len
 It works on the llama.cpp devices (`hrx`, `cpu`), and `--device auto` keeps it on HRX0.
 A drafted token is kept only when the model agrees, so the output is the model's own.
 
-**A GGUF's own MTP head is on by default on `hrx`.** When the `-m` file carries its MTP layer
-(`<architecture>.nextn_predict_layers` > 0, e.g. Unsloth's Qwen3.8-27B UD-Q4_K_XL, `blk.64.nextn.*`)
-and no other drafter is asked for, serve adds `--spec-type draft-mtp` with no `-md`: llama-server
-loads the head from the model file. That is what Lemonade's own llamacpp recipe does for a model
-with the `mtp` label, which Lemonade sets from the same key; both `1bit serve` and the
-[one-hop plan](#one-hop-from-lemonade---print-backend) do it. `--mtp-max` and `--mtp-p-min` apply.
+**A GGUF's own MTP head is opt-in on `hrx` (`ONEBIT_DEFAULT_DRAFT=1`).** When the `-m` file carries its
+MTP layer (`<architecture>.nextn_predict_layers` > 0, e.g. Unsloth's Qwen3.8-27B UD-Q4_K_XL,
+`blk.64.nextn.*`), no other drafter is asked for, and `ONEBIT_DEFAULT_DRAFT=1` is set, serve adds
+`--spec-type draft-mtp` with no `-md`: llama-server loads the head from the model file. That is what
+Lemonade's own llamacpp recipe does for a model with the `mtp` label, which Lemonade sets from the
+same key; both `1bit serve` and the [one-hop plan](#one-hop-from-lemonade---print-backend) do it.
+`--mtp-max` and `--mtp-p-min` apply. **Release switch (v2026.52): without `ONEBIT_DEFAULT_DRAFT=1` the
+trunk is served alone.** Own-head drafting changed greedy output on the GPU route (the HRX verify
+batch is not batch-invariant yet: single-token vs multi-token target logits differ, and pre-registered
+prompts diverge with drafting on), so the speed feature returns as the default when the route is
+batch-invariant; `ONEBIT_DEFAULT_DRAFT=1` restores the old default now. `ONEBIT_DEFAULT_DRAFT=0` (or
+any value other than `1`) keeps it off.
 Not on `cpu`, not with `--parallel` > 1, not for `--embedding` / `--reranking`, and `--no-mtp` (or
 `ONEBIT_NO_MTP=1`; Lemonade: `onebit.args=--no-mtp`) turns it off. A file without the key is
-unchanged. The in-process default route does not draft, so a model with its own MTP head is handed
-to the llama-server child and the fallback line says why (`a model with its own MTP head is the
-child's`); it is never served in-process with the head silently unused. Where the head is present
-but this route does not draft (on `cpu`, `--device hybrid`, or `--parallel` > 1 on `hrx`), serve
-prints why it is serving without drafting instead of ignoring the head silently.
+unchanged. With the switch on, the in-process default route does not draft, so a model with its own
+MTP head is handed to the llama-server child and the fallback line says why (`a model with its own
+MTP head is the child's`); it is never served in-process with the head silently unused. Where the
+head is present but this route does not draft (on `cpu`, `--device hybrid`, or `--parallel` > 1 on
+`hrx`), serve prints why it is serving without drafting instead of ignoring the head silently.
 
 The key is a claim and the tensors are the evidence: serve drafts only when the file also carries
 the block the MTP graph reads (`nextn.eh_proj`, `nextn.enorm`, `nextn.hnorm`). A checkpoint can
@@ -1174,7 +1180,7 @@ only up to 7. Small-active MoE models are the
 opposite case: on Qwen3-Coder-30B-A3B (3B active, 88 tok/s then) every draft model
 tried (Qwen3 0.6B / 1.7B / 4B) was slower than no drafting, even at 82-87% acceptance.
 
-### Ternary-Bonsai-2-27B: the Qwen3.8 head, and two drafts by default
+### Ternary-Bonsai-2-27B: the Qwen3.8 head, and two drafts when drafting is enabled
 
 PrismML's Ternary-Bonsai-2-27B is a `qwen35` model with ternary weights, and its three published files
 (PTQ1_0, PQ2_0, the packed Q4_0) hold **the same weights**: the 4096 blocks we compared decode

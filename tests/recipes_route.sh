@@ -159,16 +159,16 @@ if [ -e "$hsalib" ]; then
     # The regression: two qwen35 arms with the in-file MTP head and the same prism.hadamard.version, told apart
     # only by general.file_type. The ternary one keeps the measured 2 drafts; our rotated NVFP4 arm, which the
     # Hadamard key used to catch, keeps llama-server's 3 (n2 9.25 against n3 10.67 tok/s on the 27B rotated arm).
-    SERVE_DEVICE=hrx run "$scratch/bonsai.gguf" "$scratch/bonsai-hrx.json"
+    ONEBIT_DEFAULT_DRAFT=1 SERVE_DEVICE=hrx run "$scratch/bonsai.gguf" "$scratch/bonsai-hrx.json"
     check "on hrx the ternary Bonsai arm gets --spec-draft-n-max 2 from bonsai-ternary-mtp-n2" \
           '[ "$(after "$scratch/bonsai-hrx.json" --spec-draft-n-max)" = 2 ] && [ "$(count "$scratch/bonsai-hrx.json" --spec-draft-n-max)" = 1 ] && grep -q "recipe bonsai-ternary-mtp-n2: --spec-draft-n-max 2" "$scratch/bonsai-hrx.json.log"'
-    SERVE_DEVICE=hrx run "$scratch/rot.gguf" "$scratch/rot-hrx.json"
+    ONEBIT_DEFAULT_DRAFT=1 SERVE_DEVICE=hrx run "$scratch/rot.gguf" "$scratch/rot-hrx.json"
     check "  and the rotated NVFP4 arm, which carries prism.hadamard.version too, keeps 3" \
           '[ "$(after "$scratch/rot-hrx.json" --spec-draft-n-max)" = 3 ] && grep -q "recipe qwen35-mtp-max-3: --spec-draft-n-max 3" "$scratch/rot-hrx.json.log" && ! grep -q "recipe bonsai-ternary-mtp-n2" "$scratch/rot-hrx.json.log"'
-    SERVE_DEVICE=hrx run "$scratch/rot.gguf" "$scratch/rot-nomtp.json" --no-mtp
+    ONEBIT_DEFAULT_DRAFT=1 SERVE_DEVICE=hrx run "$scratch/rot.gguf" "$scratch/rot-nomtp.json" --no-mtp
     check "  --no-mtp still turns the head and the draft length off" \
           '[ "$(after "$scratch/rot-nomtp.json" --spec-draft-n-max)" = None ] && ! grep -q "spec-draft-n-max" "$scratch/rot-nomtp.json"'
-    ONEBIT_NO_MTP=1 SERVE_DEVICE=hrx run "$scratch/rot.gguf" "$scratch/rot-envnomtp.json"
+    ONEBIT_DEFAULT_DRAFT=1 ONEBIT_NO_MTP=1 SERVE_DEVICE=hrx run "$scratch/rot.gguf" "$scratch/rot-envnomtp.json"
     check "  and ONEBIT_NO_MTP=1 does too" \
           '[ "$(after "$scratch/rot-envnomtp.json" --spec-draft-n-max)" = None ] && ! grep -q "spec-draft-n-max" "$scratch/rot-envnomtp.json"'
 else

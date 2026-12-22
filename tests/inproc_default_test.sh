@@ -196,7 +196,8 @@ check "dispatch followed the fallback and serve exits on the child's load failur
     '[ "$exited" = yes ] && grep -q "failed to load model" "$scratch/fallback.log"'
 kill -9 $pf 2>/dev/null; wait $pf 2>/dev/null
 
-# A GGUF that carries its own MTP head drafts by default on HRX. The in-process route has no drafting, so serving it
+# A GGUF that carries its own MTP head drafts on HRX when ONEBIT_DEFAULT_DRAFT=1 (opt-in release switch). The
+# in-process route has no drafting, so serving it
 # in-process would silently run the trunk with the head unused (llama logs "unused tensor blk.64.nextn..." and the
 # server answers, just without drafting). It must be handed to the child and say why -- the same rule as an explicit
 # --mtp. The header-only fixture declares qwen35.nextn_predict_layers=1 and the three nextn tensors the MTP graph reads.
@@ -210,7 +211,7 @@ for i, name in enumerate(("blk.64.nextn.eh_proj.weight", "blk.64.nextn.enorm.wei
     tens += s(name) + struct.pack("<I", 1) + struct.pack("<Q", 1) + struct.pack("<I", 0) + struct.pack("<Q", i * 4)
 open(f"{sys.argv[1]}/own-mtp.gguf", "wb").write(b"GGUF" + struct.pack("<IQQ", 3, 3, 2) + kv + tens)
 MTPGGUF
-"$bin" serve -m "$scratch/own-mtp.gguf" --device hrx --port 0 >"$scratch/own-mtp.log" 2>&1 &
+ONEBIT_DEFAULT_DRAFT=1 "$bin" serve -m "$scratch/own-mtp.gguf" --device hrx --port 0 >"$scratch/own-mtp.log" 2>&1 &
 pm=$!; PIDS="$PIDS $pm"
 sleep 3
 check "a model with its own MTP head is the child's, named (no silent in-process no-draft)" \
@@ -219,14 +220,14 @@ check "and it is not logged as an in-process route" '! grep -q "served in this p
 kill -9 $pm 2>/dev/null; wait $pm 2>/dev/null; pm=
 
 # The same model on a route that cannot draft with the head says so instead of running it silently unused.
-"$bin" serve -m "$scratch/own-mtp.gguf" --device cpu --port 0 >"$scratch/own-mtp-cpu.log" 2>&1 &
+ONEBIT_DEFAULT_DRAFT=1 "$bin" serve -m "$scratch/own-mtp.gguf" --device cpu --port 0 >"$scratch/own-mtp-cpu.log" 2>&1 &
 pc=$!; PIDS="$PIDS $pc"
 sleep 3
 check "a model with its own MTP head on cpu says drafting is off and why" \
     'grep -q "carries its own MTP head; serving without drafting: cpu has no own-MTP drafting" "$scratch/own-mtp-cpu.log"'
 kill -9 $pc 2>/dev/null; wait $pc 2>/dev/null; pc=
 
-"$bin" serve -m "$scratch/own-mtp.gguf" --device hrx --parallel 2 --port 0 >"$scratch/own-mtp-par.log" 2>&1 &
+ONEBIT_DEFAULT_DRAFT=1 "$bin" serve -m "$scratch/own-mtp.gguf" --device hrx --parallel 2 --port 0 >"$scratch/own-mtp-par.log" 2>&1 &
 pp=$!; PIDS="$PIDS $pp"
 sleep 3
 check "a model with its own MTP head with --parallel 2 says drafting is off and why" \

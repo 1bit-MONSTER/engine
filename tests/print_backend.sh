@@ -46,6 +46,11 @@ fail=0
 check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
 export FAKE_BACKEND_EVENTS="$scratch/events"
 
+out=$("$bin" serve --help 2>&1); rc=$?
+case "$out" in *"own-head drafting is off by default"*) help_optin=1 ;; *) help_optin=0 ;; esac
+check "serve --help states own-head drafting is off by default (exit $rc)" \
+    '[ "$rc" = 0 ] && [ "$help_optin" = 1 ]'
+
 python3 - "$scratch" <<'PY'
 import os, struct, sys
 def s(x): b = x.encode(); return struct.pack("<Q", len(b)) + b

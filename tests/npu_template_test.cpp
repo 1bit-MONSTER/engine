@@ -102,6 +102,8 @@ void check_default_thinking(const std::string& path) {
     const nlohmann::ordered_json fixture = nlohmann::ordered_json::parse(read_file(path));
     const std::string name = path.substr(path.find_last_of('/') + 1);
     const onebit::npu::ChatTemplate tmpl = template_of(fixture);
+    check(tmpl.sha256 == fixture.at("template_sha256").get<std::string>(),
+          name + ": template sha256 matches the pinned authors' file");
     const std::string bos = fixture.at("provenance").value("bos_token", std::string());
     const std::string eos = fixture.at("provenance").value("eos_token", std::string());
     const onebit::ThinkTemplate no_pack_template{};

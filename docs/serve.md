@@ -1309,9 +1309,11 @@ one-server route on the lean ROCm build is gone, above.)
 ## Recipes (`--recipes`, `--no-recipes`)
 
 Tuned llama-server settings that depend on the model and route go in `config/recipes.json` as
-recipes, each with the measurement behind it. The built-in set has two entries today, both for
-Qwen3.8-27B on `hrx`: `--spec-draft-p-min 0` with a DFlash2 drafter and `--mtp-max 3` with the file's
-own MTP head ([recipes.md](recipes.md#the-built-in-recipes)). Serve prints each recipe it applies. Anything serve sets
+recipes, each with the measurement behind it. The built-in set has five entries today on `hrx`: three for Qwen3.8-27B
+(`--spec-draft-p-min 0` with a DFlash2 drafter, `--spec-draft-n-max 2` for PrismML's ternary types, and
+`--mtp-max 3` with the file's own MTP head) and two for Qwen4-Exp
+(`GGML_HRX_GRAPH_PROGRAM_CACHE=128` and `-ub 2048`; [recipes.md](recipes.md#the-built-in-recipes)).
+Serve prints each recipe it applies. Anything serve sets
 itself wins over a recipe. `--recipes FILE` replaces the built-in set and `--no-recipes` turns
 recipes off ([recipes.md](recipes.md)). To measure a setting before making it a recipe, use
 [`tools/bench.py`](bench.md).

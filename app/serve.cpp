@@ -1582,7 +1582,8 @@ static void log_request_line(const std::string& path, const Launch& b, const htt
 }
 
 // A GGUF that carries its own MTP head (<architecture>.nextn_predict_layers > 0: Unsloth's Qwen3.8-27B
-// UD-Q4_K_XL holds it as blk.64.nextn.*) drafts with it by default on HRX. That is what Lemonade's own
+// UD-Q4_K_XL holds it as blk.64.nextn.*) drafts with it on HRX only when ONEBIT_DEFAULT_DRAFT=1 is set
+// (the v2026.52 release switch below; own-head drafting is off by default). That is what Lemonade's own
 // llamacpp recipe does for a model with the "mtp" label (Lemonade reads the same key): `--spec-type
 // draft-mtp` and no -md, so llama-server loads the head from the model file. Lemonade's standard benchmark
 // (P1, 2026-10-21) had Lemonade's Qwen3.8-27B entry drafting at 24-28 tok/s while the onebit recipe ran it
@@ -6392,8 +6393,8 @@ void usage(FILE* out) {
                  "                                          the think block at once, N > 0 tokens. A request field 0/N overrides\n"
                  "                                          it; a request -1 means 'use this default' (unlimited only when no\n"
                  "                                          --reasoning-budget is set)\n"
-                 "                  [--no-mtp]   with ONEBIT_DEFAULT_DRAFT=1 a GGUF's own MTP head drafts on hrx;\n"
-                 "                  this (or ONEBIT_NO_MTP=1) turns that off (drafting is opt-in by default)\n"
+                 "                  [--no-mtp]   own-head drafting is off by default on hrx; with ONEBIT_DEFAULT_DRAFT=1\n"
+                 "                  a GGUF's own MTP head drafts with it; this flag (or ONEBIT_NO_MTP=1) turns that off\n"
                  "                  [--dflash DRAFT.gguf]   DFlash draft model instead of --mtp; --mtp-max/--mtp-p-min apply\n"
                  "                  [--moe-slots N|auto] [--moe-subst R] [--moe-prefetch N]   stream MoE experts from the file,\n"
                  "                                    N held in RAM (auto: what fits); R: resident experts stand in for missing\n"

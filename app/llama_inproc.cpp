@@ -841,9 +841,13 @@ static void completion_common(const httplib::Request & req, httplib::Response & 
         {
             const onebit::ReasoningBudgetRequest rb = onebit::parse_reasoning_budget(body);
             if (rb.invalid) return fail(400, rb.error);
-            if (rb.requested)
-                return fail(400, rb.key + " is only supported on /v1/chat/completions on this route (a raw "
-                                          "completion has no chat template or think block to budget)");
+            // a field 0/N or the route default (--reasoning-budget N) cannot apply to a raw completion; -1 is
+            // neutral only when no default is set (the same rule as every route)
+            if (onebit::effective_reasoning_budget(rb, g.reasoning_budget) >= 0) {
+                const std::string key = rb.present ? rb.key : std::string("reasoning_budget_tokens");
+                return fail(400, key + " is only supported on /v1/chat/completions on this route (a raw "
+                                       "completion has no chat template or think block to budget)");
+            }
         }
         // Accepted and inert, and named rather than dropped: `cache_prompt` asks for prefix reuse, and this server clears
         // the memory before every request, so honouring it is impossible and ignoring it cannot change the ANSWER.

@@ -4909,10 +4909,13 @@ int serve_child(const Options& given) {
             return;
         }
         // A reasoning budget on a raw completion has no chat template or think block to budget, and the llama-server
-        // backend would accept the field and ignore it: refuse it here for /v1/completions and /completion with the
-        // same sentence the in-process and NPU routes give (the chat route above forwards the field).
+        // backend would accept the field (or its --reasoning-budget argv default, which only applies on chat) and
+        // ignore it: refuse it here for /v1/completions and /completion with the same sentence the in-process and NPU
+        // routes give. `budget_on` covers both a field in the body and the route default (--reasoning-budget N), so
+        // the refusal is the same on every route; a request -1 is neutral when no default is set.
         if (q.path != "/v1/chat/completions" &&
-            (q.body.find("reasoning_budget_tokens") != std::string::npos ||
+            (o.reasoning_budget >= 0 ||
+             q.body.find("reasoning_budget_tokens") != std::string::npos ||
              q.body.find("thinking_budget_tokens") != std::string::npos)) {
             const json b = json::parse(q.body, nullptr, false);
             const onebit::ReasoningBudgetRequest rb = onebit::parse_reasoning_budget(b);
@@ -4921,9 +4924,11 @@ int serve_child(const Options& given) {
                 r.set_content(json{{"error", {{"message", rb.error}}}}.dump(), "application/json");
                 return;
             }
-            if (rb.requested) {
+            const long long eff = onebit::effective_reasoning_budget(rb, o.reasoning_budget);
+            if (eff >= 0) {
+                const std::string key = rb.present ? rb.key : std::string("reasoning_budget_tokens");
                 r.status = 400;
-                r.set_content(json{{"error", {{"message", rb.key + " is only supported on /v1/chat/completions on this route (a raw completion has no chat template or think block to budget)"}}}}.dump(),
+                r.set_content(json{{"error", {{"message", key + " is only supported on /v1/chat/completions on this route (a raw completion has no chat template or think block to budget)"}}}}.dump(),
                                 "application/json");
                 return;
             }

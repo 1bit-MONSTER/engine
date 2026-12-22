@@ -360,6 +360,18 @@ def main(argv):
             check(st == 200 and r == "A" * 6,
                   "request -1 means 'use the server default' (llama-server's rule): CLI 6 still applies",
                   f"status {st} reasoning {r!r}")
+
+            # the CLI default cannot apply to a raw completion either: refused with the same 400 sentence
+            st, raw = srv.post("/v1/completions", {"model": "x", "prompt": "hi", "max_tokens": 5})
+            err = error_message(raw)
+            check(st == 400 and err == want,
+                  "CLI default: a raw /v1/completions with no field is refused with the same 400 (the default "
+                  "cannot apply there)", f"status {st} body {raw!r}")
+            st, raw = srv.post("/completion", {"prompt": "hi", "n_predict": 5})
+            err = error_message(raw)
+            check(st == 400 and err == want,
+                  "CLI default: a raw /completion with no field is refused with the same 400",
+                  f"status {st} body {raw!r}")
         finally:
             stop_all()
 
@@ -384,6 +396,11 @@ def main(argv):
             err = error_message(raw)
             check(st == 400 and err == want,
                   "llama-serve raw /v1/completions refuses a budget with the same 400 sentence",
+                  f"status {st} body {raw!r}")
+            st, raw = ls.post("/v1/completions", {"model": "tiny-think", "prompt": "hi", "max_tokens": 5})
+            err = error_message(raw)
+            check(st == 400 and err == want,
+                  "llama-serve --reasoning-budget 5 refuses a raw /v1/completions with no field with the same 400",
                   f"status {st} body {raw!r}")
         finally:
             stop_all()

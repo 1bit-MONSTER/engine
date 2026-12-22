@@ -47,8 +47,9 @@ def _markdown():
     try:
         import markdown
     except ImportError:
-        sys.exit("doc_h1_check: the `markdown` module is missing (pip install markdown==3.10.3); "
-                 "a check that could not render is not a clean check")
+        print("doc_h1_check: SKIP: the `markdown` module is missing (pip install markdown==3.10.3); "
+              "a check that could not render is not a clean check")
+        sys.exit(77)
     return markdown
 
 

@@ -93,9 +93,15 @@ L cl-n npu N3 0.3 & wait_q 3 || bad "SETUP: N3 did not queue"         # the npu 
 L cl-g2 gpu G2 0.2 & wait_q 4 || bad "SETUP: G2 did not queue"
 # end G1 first while N1 is still gated: X becomes GPU head before the NPU frees, so its 'both' turn blocks N2/N3/G2
 touch "$T/go4a"; wait_log "E G1" || bad "SETUP: G1 did not end while N1 was gated"
-# give the waiters / box-hold a few poll intervals (BOX_HOLD_POLL=0.2) with the GPU free and X waiting before
-# N1 ends; N1 is gated so this is a settle, not a race (the old 1.6 s N1 had the same 1.2 s margin)
-sleep 0.6
+# event: wait until the scheduler's focus on the GPU has moved to cl-x (X's lane), i.e. X is the GPU head
+# before N1 frees the NPU; a fixed settle here was half the old 1.2 s margin and let N2 take the NPU first.
+_i=0
+while [ "$_i" -lt 600 ]; do
+    _f=$(sh "$BH" focus 2> /dev/null)
+    printf '%s\n' "$_f" | grep -q '^focus: cl-x ' && break
+    sleep 0.05; _i=$((_i+1))
+done
+printf '%s\n' "$_f" | grep -q '^focus: cl-x ' || bad "SETUP: X did not become the GPU focus/head after G1 ended"
 touch "$T/go4b"; wait
 pos() { awk -v e="$1" -v t="$2" '$1 == e && $2 == t { print NR; exit }' "$T/log"; }
 xs=$(pos S X) xe=$(pos E X)

@@ -40,7 +40,13 @@ needed: bf16 against bf16 is the question the issue asks, and the bar is about t
 
 Usage:
     top1_agree.py --candidate OUT.gguf --reference REF.gguf --corpus TEXTS.txt [options]
+    top1_agree.py --logits-pair REF.kld CAND.kld [--floor-pair FREF.kld FCAND.kld]
     top1_agree.py --self-test
+
+Offline proposal (draft, no behaviour change to the GGUF gate): `--logits-pair` reads two
+existing llama-perplexity `_logits_` files and ALSO reports (a) top-1 agreement where the
+reference top-1 probability is >= 0.5 and (b) a `floor` column when a same-file control pair
+is supplied with `--floor-pair`. It does not alter `BAR`, `decide()`, or any gate verdict.
 """
 
 import argparse
@@ -50,6 +56,7 @@ import os
 import re
 import shlex
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -69,6 +76,122 @@ CHUNK_ROW = re.compile(r"^\s*[0-9]+\s+[0-9.]+.*?([0-9.]+)\s*±\s*[0-9.]+\s*%\s*$
 # first half of a chunk is the context the second half is scored against) and :1889 refuses to print
 # any statistics below 100 compared tokens. Both numbers are its arithmetic, not a policy of ours.
 MIN_SCORED = 100
+
+LOGITS_MAGIC = b"_logits_"
+
+
+def _read_logits_header(path):
+    """Header and tokens of a llama-perplexity `_logits_` file, refusing anything malformed."""
+    try:
+        size = os.path.getsize(path)
+        with open(path, "rb") as fh:
+            magic = fh.read(8)
+            if magic != LOGITS_MAGIC:
+                raise ValueError(f"{path}: not a llama-perplexity _logits_ file (magic {magic!r})")
+            raw = fh.read(12)
+            if len(raw) != 12:
+                raise ValueError(f"{path}: truncated _logits_ header")
+            ctx, vocab, chunks = struct.unpack("<iii", raw)
+            if ctx < 4 or vocab <= 0 or chunks <= 0:
+                raise ValueError(f"{path}: bad header n_ctx={ctx} n_vocab={vocab} n_chunk={chunks}")
+            raw_tokens = fh.read(4 * ctx * chunks)
+            if len(raw_tokens) != 4 * ctx * chunks:
+                raise ValueError(f"{path}: truncated token table")
+            toks = struct.unpack(f"<{ctx * chunks}i", raw_tokens)
+    except OSError as err:
+        raise ValueError(f"{path}: {err}")
+    per = ctx - 1 - ctx // 2
+    row_u16 = 2 * ((vocab + 1) // 2) + 4
+    need = 20 + 4 * ctx * chunks + chunks * per * 2 * row_u16
+    if size < need:
+        raise ValueError(f"{path}: {size} B is shorter than the {need} B its header implies")
+    return ctx, vocab, chunks, toks
+
+
+def logits_pair_metrics(ref_path, cand_path):
+    """Offline same-top-1, mean KL(ref||cand), and high-confidence agreement from two _logits_ files.
+
+    The scored positions and row layout are llama-perplexity's own: chunks x (n_ctx - 1 - n_ctx//2)
+    rows, each row `(scale, min_logp, uint16 codes)`. Only the common chunk prefix is compared.
+    """
+    try:
+        import numpy as np
+    except ImportError as err:
+        raise ValueError(f"--logits-pair needs numpy ({err})")
+    ctx_a, vocab_a, chunks_a, toks_a = _read_logits_header(ref_path)
+    ctx_b, vocab_b, chunks_b, toks_b = _read_logits_header(cand_path)
+    if (ctx_a, vocab_a) != (ctx_b, vocab_b):
+        raise ValueError(f"{ref_path} ({ctx_a}/{vocab_a}) and {cand_path} ({ctx_b}/{vocab_b}) have different shapes")
+    k = min(chunks_a, chunks_b)
+    if toks_a[:ctx_a * k] != toks_b[:ctx_b * k]:
+        raise ValueError(f"{ref_path} and {cand_path} do not score the same tokens on their common {k} chunk(s)")
+    per = ctx_a - 1 - ctx_a // 2
+    n_rows = per * k
+    if n_rows <= 0:
+        raise ValueError(f"{ref_path}: n_ctx={ctx_a} scores no positions")
+    nv = 2 * ((vocab_a + 1) // 2) + 4
+    off_a = 20 + 4 * ctx_a * chunks_a
+    off_b = 20 + 4 * ctx_b * chunks_b
+    mm_a = np.memmap(ref_path, dtype="<u2", mode="r", offset=off_a, shape=(chunks_a * per, nv))
+    mm_b = np.memmap(cand_path, dtype="<u2", mode="r", offset=off_b, shape=(chunks_b * per, nv))
+    same = high_n = high_same = 0
+    kld_sum = 0.0
+    log = np.log
+    for i in range(n_rows):
+        row_a = mm_a[i]
+        row_b = mm_b[i]
+        scale_a, min_a = struct.unpack("<ff", row_a[:4].tobytes())
+        scale_b, min_b = struct.unpack("<ff", row_b[:4].tobytes())
+        la = row_a[4:4 + vocab_a].astype(np.float64) * scale_a + min_a
+        lb = row_b[4:4 + vocab_b].astype(np.float64) * scale_b + min_b
+        ea = np.exp(la - la.max())
+        pa = ea / ea.sum()
+        eb = np.exp(lb - lb.max())
+        pb = eb / eb.sum()
+        # Same top-2 argpartition as /var/tmp/orch-kldpair.py, so exact ties at the top rank
+        # pick the same side of the census numbers (llama-perplexity's own comparison).
+        top2 = np.argpartition(pa, -2)[-2:]
+        top2 = top2[np.argsort(pa[top2])][::-1]
+        top_a = int(top2[0])
+        top_b = int(pb.argmax())
+        match = top_a == top_b
+        same += int(match)
+        if float(pa[top_a]) >= 0.5:
+            high_n += 1
+            high_same += int(match)
+        kld_sum += float(np.sum(pa * (log(pa + 1e-300) - log(pb + 1e-300))))
+    return {"tokens": n_rows, "same_top_pct": 100.0 * same / n_rows,
+            "mean_kld": kld_sum / n_rows,
+            "high_conf_n": high_n, "high_conf_same": high_same,
+            "high_conf_pct": (100.0 * high_same / high_n) if high_n else None}
+
+
+def report_logits_pair(args):
+    """Print the offline pair report: high-confidence agreement and optional floor column."""
+    try:
+        main = logits_pair_metrics(*args.logits_pair)
+        floor = logits_pair_metrics(*args.floor_pair) if args.floor_pair else None
+    except ValueError as err:
+        print(f"top1_agree: {err}", file=sys.stderr)
+        return 2
+
+    def hc(m):
+        if m["high_conf_pct"] is None:
+            return "- (0/0)"
+        return f"{m['high_conf_pct']:.3f} % ({m['high_conf_same']}/{m['high_conf_n']})"
+
+    ref_name, cand_name = args.logits_pair
+    floor_cell = f"{floor['same_top_pct']:.3f} %" if floor else "-"
+    print("pair\ttokens\tsame_top_1\tagree_ref_p1>=0.5\tmean_kld\tfloor")
+    print(f"{os.path.basename(ref_name)} -> {os.path.basename(cand_name)}\t{main['tokens']}\t"
+          f"{main['same_top_pct']:.3f} %\t{hc(main)}\t{main['mean_kld']:.6f}\t{floor_cell}")
+    if floor:
+        print(f"floor detail: {os.path.basename(args.floor_pair[0])} -> {os.path.basename(args.floor_pair[1])}: "
+              f"same_top_1 {floor['same_top_pct']:.3f} %, agree_ref_p1>=0.5 {hc(floor)}, "
+              f"mean_kld {floor['mean_kld']:.6f} ({floor['tokens']} tokens)")
+    else:
+        print("floor detail: - (no same-file control pair supplied)")
+    return 0
 
 
 def scored_tokens(context, chunks):
@@ -307,6 +430,16 @@ Same top p: 99.870 ±  0.021 %
     check("every token must agree" in line, "at small n it says the bar needs every token", line)
     check("tokens," not in decide(m)[1], "no token count, no token claim")
 
+    # Report-only guarantee: the gate bar and these fixture verdicts are the same before and after
+    # the offline --logits-pair report was added; it cannot change a pass/fail decision.
+    check(BAR == 99.5, "report-only: the 99.5 % gate bar is unchanged", repr(BAR))
+    for meas, want_ok, want_word in ((dict(m), True, "PASS"),
+                                     ({**m, "same_top": 99.500}, True, "PASS"),
+                                     ({**m, "same_top": 99.499}, False, "FAIL")):
+        got_ok, got_line = decide(meas)
+        check(got_ok == want_ok and f"bar 99.5 %, {want_word}" in got_line,
+              f"report-only: fixture verdict {meas['same_top']:.3f} % stays {want_word} before and after", got_line)
+
     # two chunks, one weak: the mean can look fine while a chunk is not
     two = summary.replace(
         "     99.870 ±  0.021 %\n",
@@ -404,6 +537,61 @@ Same top p: 99.870 ±  0.021 %
                                          logits_base="", bar=BAR))
         check(rc == 2, "a dead reference pass exits 2", buf.getvalue())
 
+    # offline logits-pair proposal: high-confidence agreement and floor column, no GGUF run
+    with tempfile.TemporaryDirectory() as tmp:
+        def write_kld(path, toks, probs_rows):
+            import math
+            with open(path, "wb") as fh:
+                fh.write(LOGITS_MAGIC)
+                fh.write(struct.pack("<iii", 8, 4, 1))
+                fh.write(struct.pack("<8i", *toks))
+                for probs in probs_rows:
+                    scale, min_lp = 1.0 / 256.0, -16.0
+                    codes = [max(0, min(65535, round((math.log(p) - min_lp) / scale))) for p in probs]
+                    fh.write(struct.pack("<ff", scale, min_lp))
+                    fh.write(struct.pack("<4H", *codes))
+        toks = list(range(1, 9))
+        ref_rows = [[0.7, 0.2, 0.05, 0.05], [0.35, 0.35, 0.2, 0.1], [0.5, 0.25, 0.15, 0.1]]
+        cand_rows = [[0.7, 0.2, 0.05, 0.05], [0.35, 0.35, 0.2, 0.1], [0.25, 0.5, 0.15, 0.1]]
+        ref_kld = os.path.join(tmp, "ref.kld")
+        cand_kld = os.path.join(tmp, "cand.kld")
+        floor_kld = os.path.join(tmp, "floor.kld")
+        write_kld(ref_kld, toks, ref_rows)
+        write_kld(cand_kld, toks, cand_rows)
+        write_kld(floor_kld, toks, ref_rows)
+        lm = logits_pair_metrics(ref_kld, cand_kld)
+        check(lm["tokens"] == 3 and abs(lm["same_top_pct"] - 66.667) < 0.01,
+              "logits pair: same-top-1 counts the common scored rows", repr(lm))
+        check(lm["high_conf_n"] == 2 and lm["high_conf_same"] == 1 and lm["high_conf_pct"] == 50.0,
+              "logits pair: agreement where reference p1 >= 0.5 is reported", repr(lm))
+        check(lm["mean_kld"] > 0.0, "logits pair: mean KL(ref||cand) is positive on a disagreement", repr(lm))
+        fm = logits_pair_metrics(ref_kld, floor_kld)
+        check(fm["same_top_pct"] == 100.0 and fm["high_conf_pct"] == 100.0,
+              "logits pair: identical same-file control pair is 100 %", repr(fm))
+        import contextlib as _ctx
+        import io as _io
+        buf, err = _io.StringIO(), _io.StringIO()
+        with _ctx.redirect_stdout(buf), _ctx.redirect_stderr(err):
+            rc = report_logits_pair(_argparse.Namespace(logits_pair=(ref_kld, cand_kld),
+                                                        floor_pair=(ref_kld, floor_kld)))
+        out = buf.getvalue()
+        check(rc == 0 and "floor" in out and "50.000 % (1/2)" in out and "100.000 %" in out,
+              "logits pair: the floor column is filled from the control pair", out)
+        check(rc == 0, "report-only: a below-bar pair report exits 0 and changes no verdict", out)
+        with _ctx.redirect_stdout(buf), _ctx.redirect_stderr(err):
+            rc = report_logits_pair(_argparse.Namespace(logits_pair=(ref_kld, cand_kld), floor_pair=None))
+        check(rc == 0 and "no same-file control pair" in buf.getvalue(),
+              "logits pair: without a control pair the floor is reported as absent", buf.getvalue())
+        bad_toks = [1, 2, 3, 4, 5, 6, 7, 99]
+        bad_kld = os.path.join(tmp, "bad.kld")
+        write_kld(bad_kld, bad_toks, ref_rows)
+        try:
+            logits_pair_metrics(ref_kld, bad_kld)
+            check(False, "logits pair: different token streams are refused")
+        except ValueError as e:
+            check("do not score the same tokens" in str(e),
+                  "logits pair: different token streams are refused", str(e))
+
     ref_cmd = reference_command("llama-perplexity", "r.gguf", "t.txt", 512, 4, 1, "b.logits")
     cand_cmd = candidate_command("llama-perplexity", "c.gguf", "t.txt", 512, 4, 1, "b.logits")
     check(ref_cmd[2] == "r.gguf" and "--save-all-logits" in ref_cmd and "--kl-divergence" not in ref_cmd,
@@ -424,16 +612,29 @@ def main(argv):
     if argv and argv[0] == "--self-test":
         return self_test()
     ap = argparse.ArgumentParser(description="same-top-1 of a converted GGUF against a reference GGUF (engine#3857)")
-    ap.add_argument("--candidate", required=True, help="the GGUF this converter wrote")
-    ap.add_argument("--reference", required=True, help="the same checkpoint written by another path (bf16)")
-    ap.add_argument("--corpus", required=True, help="plain text to score")
+    ap.add_argument("--candidate", help="the GGUF this converter wrote")
+    ap.add_argument("--reference", help="the same checkpoint written by another path (bf16)")
+    ap.add_argument("--corpus", help="plain text to score")
     ap.add_argument("--perplexity", default="", help="llama-perplexity binary (default: this tree's build, then PATH)")
     ap.add_argument("--context", type=int, default=512, help="tokens per chunk (default 512)")
     ap.add_argument("--threads", type=int, default=4, help="threads (default 4)")
     ap.add_argument("--chunks", type=int, default=1, help="512-token chunks to score (default 1)")
     ap.add_argument("--logits-base", default="", help="keep the reference logits here, and reuse them on a later run")
     ap.add_argument("--bar", type=float, default=BAR, help=f"same-top-1 percentage that passes (default {BAR})")
+    ap.add_argument("--logits-pair", nargs=2, metavar=("REF", "CAND"),
+                    help="offline report from two llama-perplexity _logits_ files (no GGUF run)")
+    ap.add_argument("--floor-pair", nargs=2, metavar=("FLOOR_REF", "FLOOR_CAND"),
+                    help="same-file control pair whose same-top-1 fills the floor column (with --logits-pair)")
     args = ap.parse_args(argv)
+    if args.logits_pair:
+        if args.candidate or args.reference or args.corpus:
+            ap.error("--logits-pair cannot be combined with --candidate/--reference/--corpus")
+        return report_logits_pair(args)
+    if args.floor_pair:
+        ap.error("--floor-pair requires --logits-pair")
+    for name in ("candidate", "reference", "corpus"):
+        if not getattr(args, name):
+            ap.error(f"--{name} is required (or use --logits-pair)")
     return run(args)
 
 

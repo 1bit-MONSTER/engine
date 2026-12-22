@@ -94,6 +94,13 @@ built from, so the tool records the corpus hash, its size, the context and the c
 `<base>.meta` and refuses a base whose record does not match — a comparison against other tokens
 would still print a percentage, and it would mean nothing.
 
+For existing llama-perplexity `_logits_` files the script has a report-only offline mode:
+`top1_agree.py --logits-pair REF CAND [--floor-pair FREF FCAND]` prints the overall same-top-1,
+agreement where the reference top-1 probability is at least 0.5, mean KLD, and a `floor` column
+from a supplied same-file control pair. This mode only reports: the 99.5 % gate bar, `decide()`
+verdicts and exit codes above are unchanged, and the 95 % quality bar in `hf_release_check.py` is
+untouched.
+
 ## Families
 
 Eleven architectures convert, each checked against the same checkpoint written by

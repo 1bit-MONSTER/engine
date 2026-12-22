@@ -105,7 +105,8 @@ Lemonade `aa6c7520` with the hold endpoint for `1bit-heavy`, and the NPU kernel 
 
 Its assets carry the first **signed** checksums: `SHA256SUMS.sig` signs `SHA256SUMS` with the release key
 (`tools/release_sign.py`, [#3442](https://github.com/1bit-MONSTER/engine/pull/3442)), which the in-system updater checks
-before it installs an image. Known limit: Inkling runs undrafted on this card, about half the speed of the full card.
+before it installs an image. The verification steps for a download, with the key and the command line, are in
+[install.md](install.md#verify-your-download). Known limit: Inkling runs undrafted on this card, about half the speed of the full card.
 
 ## v2026.48 (23 Nov 2026)
 

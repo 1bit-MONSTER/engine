@@ -27,7 +27,10 @@
 set -u
 # /etc/1bit/coder-llm.conf (optional, KEY=value) pins any CODER_LLM_* setting below for this image: the supervisor
 # starts this script with `env -i`, so a file is how a deployment changes the backend without editing the script here.
-[ -r /etc/1bit/coder-llm.conf ] && . /etc/1bit/coder-llm.conf
+# CODER_LLM_CONF_FILE lets a test point this at /dev/null so a host's pinned backend does not override the test's
+# exported CODER_LLM_* values (unset: the appliance's /etc/1bit/coder-llm.conf, as before)
+CONF=${CODER_LLM_CONF_FILE:-/etc/1bit/coder-llm.conf}
+[ -r "$CONF" ] && . "$CONF"
 DEMAND=${CODER_LLM_DEMAND:-/var/lib/ghrunner/.cache/coder-llm/demand}
 MODEL=${CODER_LLM_MODEL:-/data/models/qwen3-coder-30b-a3b/Qwen3-Coder-30B-A3B-Instruct-UD-Q4_K_XL.gguf}
 PORT=${CODER_LLM_PORT:-8090}

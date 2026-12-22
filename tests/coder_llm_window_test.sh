@@ -21,23 +21,20 @@
 # memory -> no server.
 set -u
 WIN=${1:?usage: coder_llm_window_test.sh <scripts/appliance/coder-llm-window>}
-# wrong host -> SKIP with the reason, not a red: this host's /etc/1bit/coder-llm.conf pins the reviewer backend
-# (CODER_LLM_DEVICE), and busybox's sleep does not accept `exec -a` so the fake serve cannot carry its name.
-if [ -r /etc/1bit/coder-llm.conf ]; then
-    echo "coder_llm_window: SKIP: /etc/1bit/coder-llm.conf pins this host's reviewer backend; the test expects the built-in --device hrx default"
-    exit 77
-fi
-if ! ( exec -a fake-llama-server-selftest /bin/sleep 0.01 ) 2> /dev/null; then
-    echo "coder_llm_window: SKIP: /bin/sleep rejects exec -a (busybox sleep); the fake serve name depends on it"
-    exit 77
-fi
 T=$(mktemp -d); trap 'kill $(cat "$T"/*.pid 2>/dev/null) 2>/dev/null; rm -rf "$T"' EXIT
 fail=0; ok() { echo "ok   $*"; }; bad() { echo "FAIL $*"; fail=1; }
 PORT=$(( 40000 + RANDOM % 20000 ))   # the window kills anything with "--port $PORT": never the real 8090
+FAKE_TAG=$$
+# the fake grandchild is a helper script whose PATH carries fake-llama-server-$FAKE_TAG: busybox sleep rejects
+# `exec -a`, and the test's alive() only needs the name in /proc/<pid>/cmdline, which the script path provides.
+cat > "$T/fake-llama-server-$FAKE_TAG" <<'H'
+#!/bin/sh
+sleep 600
+H
 cat > "$T/1bit" <<'F'
 #!/usr/bin/env bash
 # fake `1bit serve`: a child that is the "llama-server" grandchild, then wait
-( exec -a fake-llama-server-$FAKE_TAG sleep 600 ) &
+( "$FAKE_DIR/fake-llama-server-$FAKE_TAG" ) &
 echo $! > "$FAKE_DIR/grandchild.pid"
 echo "serve $*" >> "$FAKE_DIR/serve.calls"
 wait
@@ -46,8 +43,11 @@ cat > "$T/box-hold" <<'F'
 #!/usr/bin/env bash
 echo "ticket $1 who=$BOX_HOLD_WHO" >> "$FAKE_DIR/tickets"; shift; "$@"
 F
-chmod +x "$T/1bit" "$T/box-hold"
-export FAKE_DIR=$T FAKE_TAG=$$ ONEBIT_BIN=$T/1bit BOX_HOLD=$T/box-hold CODER_LLM_DEMAND=$T/demand CODER_LLM_PORT=$PORT \
+chmod +x "$T/1bit" "$T/box-hold" "$T/fake-llama-server-$FAKE_TAG"
+# CODER_LLM_CONF_FILE=/dev/null: a host's /etc/1bit/coder-llm.conf pins the reviewer backend and must not override
+# the test's exported CODER_LLM_* values (the script reads this env override).
+export FAKE_DIR=$T FAKE_TAG ONEBIT_BIN=$T/1bit BOX_HOLD=$T/box-hold CODER_LLM_DEMAND=$T/demand CODER_LLM_PORT=$PORT \
+  CODER_LLM_CONF_FILE=/dev/null \
   CODER_LLM_LOGDIR=$T/log CODER_LLM_RUNDIR=$T/run MIN_FREE_GB=0 POLL_S=1 WATCH_S=1 STOP_WAIT_S=3 DEMAND_FRESH_S=3 IDLE_S=4
 log=$T/log/window.log
 alive() { pgrep -f "fake-llama-server-$FAKE_TAG" > /dev/null; }

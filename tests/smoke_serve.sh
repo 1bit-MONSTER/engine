@@ -76,7 +76,9 @@ check "a loopback page's POST is served ($code)" '[ "$code" = 200 ]'
 # so the backend can stop generating (the fake one notes which happened).
 curl -s -m 1 -o /dev/null "$api/v1/chat/completions" -H 'Content-Type: application/json' \
     -d '{"model": "smoke-model", "fake_delay": 5, "messages": [{"role": "user", "content": "hi"}]}'
-for _ in $(seq 1 40); do [ -s "$scratch/events" ] && break; sleep 0.1; done
+# event wait with a generous deadline: the fake backend records the cancel once serve tears its connection down;
+# under a thermal freeze / loaded host the old 4 s (40 x 0.1 s) poll expired before the event was written.
+for _ in $(seq 1 600); do [ -s "$scratch/events" ] && break; sleep 0.1; done
 check "a client disconnect reaches the backend ($(cat "$scratch/events" 2>/dev/null))" \
     '[ "$(cat "$scratch/events" 2>/dev/null)" = cancelled ]'
 

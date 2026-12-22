@@ -115,6 +115,24 @@ printf '#!/bin/sh\n/bin/sleep 3\n' > "$t/rc5"; sh "$t/rc5" & rc5=$!
 wait $rc5; sleep 2
 [ "$(grep -c "tick returned at once; falling back to /bin/sleep" "$t/kmsg5")" = 1 ] && grep -q "rc.shutdown $rc5 finished" "$t/kmsg5"
 check $? "a tick that returns at once is caught ONCE (more than 3 in a second -> /bin/sleep) and it still ends with rc.shutdown"
+# an uptime fraction of .08/.09 is a leading-zero number: $(( ... )) reads it as octal and aborts a non-interactive
+# shell, which killed the heartbeat's tick guard on 2 % of ticks (review of #4757). A fake /proc with a fixed
+# 4242.08 uptime requires the heartbeat to keep ticking (dash, busybox ash; here $SH).
+mkdir -p "$t/proc8/4242"
+printf '4242.08 4242.00\n' > "$t/proc8/uptime"
+printf '4242 (rc8) S 1 1 1 0 -1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n' > "$t/proc8/4242/stat"
+( ONEBIT_PROC="$t/proc8" ONEBIT_HB_MOVED=1 ONEBIT_HB_SPIN_FLAG="$t/none" ONEBIT_KMSG="$t/kmsg8" ONEBIT_SYSRQ="$t/sysrq8" \
+    ONEBIT_HB_DIR="$t/hbdir8" ONEBIT_HB_PERIOD=1 "$SH" "$hb" 4242 < /dev/null > /dev/null 2>&1 & echo $! > "$t/hb8.pid" )
+_i=0
+while [ "$_i" -lt 80 ]; do
+    [ "$(grep -c "^1bit-shutdown-hb: alive:" "$t/kmsg8" 2> /dev/null || echo 0)" -ge 2 ] && break
+    sleep 0.1; _i=$((_i + 1))
+done
+hb8=$(cat "$t/hb8.pid" 2> /dev/null)
+[ "$(grep -c "^1bit-shutdown-hb: alive:" "$t/kmsg8" 2> /dev/null || echo 0)" -ge 2 ] && [ -n "$hb8" ] && kill -0 "$hb8" 2> /dev/null
+check $? "an uptime fraction of .08 is not read as octal: the heartbeat keeps ticking (>= 2 alive lines)"
+kill -KILL "$hb8" 2> /dev/null; wait "$hb8" 2> /dev/null; rm -f "$t/hb8.pid"
+
 # engine#3361: timer wakeups STOP (here: a `sleep` that never returns). The default tick then makes no progress at all
 # (the control: the stall would silence it), and the timer-free spin tick keeps beating and still fires sysrq w.
 mkdir -p "$t/stuckbin"; printf '#!/bin/sh\nexec /bin/sleep 100000\n' > "$t/stuckbin/sleep"; chmod +x "$t/stuckbin/sleep"
@@ -126,7 +144,7 @@ printf '#!/bin/sh\nexec /bin/sleep 30\n' > "$t/rc6"; sh "$t/rc6" & rc6=$!
 # event wait (deadline): the spin heartbeat must beat twice and fire sysrq w while rc6 still runs
 _i=0
 while [ "$_i" -lt 120 ]; do
-    [ "$(grep -c "^1bit-shutdown-hb: alive:" "$t/kmsg7" 2> /dev/null)" -ge 2 ] &&
+    [ "$(grep -c "^1bit-shutdown-hb: alive:" "$t/kmsg7" 2> /dev/null || echo 0)" -ge 2 ] &&
         [ "$(cat "$t/sysrq7" 2> /dev/null)" = w ] && break
     sleep 0.25; _i=$((_i + 1))
 done

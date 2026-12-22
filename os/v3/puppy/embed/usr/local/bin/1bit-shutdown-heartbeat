@@ -70,6 +70,7 @@ guard() {
     _u0=${1:-}
     if [ -n "$_u0" ]; then
         IFS=' .' read -r _s _f _x < "$P/uptime" 2> /dev/null || return 0
+        _f=${_f#0}; [ -n "$_f" ] || _f=0   # leading zero is octal in $(( ... )): .08/.09 would abort the shell
         if [ $((_s * 100 + _f - _u0)) -lt 20 ]; then _fast=$((_fast + 1)); else _fast=0; fi
         [ "$_fast" -ge 2 ] && { say "tick returned at once; falling back to /bin/sleep"; tick() { /bin/sleep 1 2> /dev/null || sleep 1; }; _fast=0; }
         return 0
@@ -159,7 +160,7 @@ while [ -d "$P/$root" ]; do
             _r=${_l##*) }; case ${_r%% *} in D|R) _c=${_st%/stat}; _c=${_c##*/}; st_of "$_c"; say "task $_c [$c] state $s"; stacks "$_c" ;; esac
         done
     fi
-    _u0=; IFS=' .' read -r _s _f _x < "$P/uptime" 2> /dev/null && _u0=$((_s * 100 + _f))
+    _u0=; if IFS=' .' read -r _s _f _x < "$P/uptime" 2> /dev/null; then _f=${_f#0}; [ -n "$_f" ] || _f=0; _u0=$((_s * 100 + _f)); fi
     tick; guard "$_u0"
 done
 say "rc.shutdown $root finished"

@@ -362,6 +362,15 @@ struct Options {
     CwsrPlacement cwsr_placement = CwsrPlacement::Auto;  // --hrx-cwsr-placement (app/hrx_cwsr.h, engine#315)
 };
 
+// engine#3848 MoE streaming row: the fork streamer runs its expert pin/prefetch control ops on the CPU
+// (GGML_OP_CUSTOM per MoE layer plus a GET_ROWS), which strict placement refuses. --moe-slots is an explicit
+// opt-in flag, so when it is given without an explicit --strict-device (or ONEBIT_STRICT_DEVICE=1) run the
+// opt-in HRX route with strict placement off and say so once; an explicit strict request still wins/fails.
+static StrictDevice placement_strict(const Options& o) {
+    if (o.moe_slots != 0 && o.strict == StrictDevice::Default) return StrictDevice::Off;
+    return o.strict;
+}
+
 // HRX dlopens the HSA runtime, and a distro libhsa rejects gfx1151's
 // A user-set IREE_HAL_AMDGPU_LIBHSA_PATH, when it names an HSA runtime: an absolute path with no "..", to a regular
 // file whose name is libhsa-runtime64.so*. serve hashes the file it names (announce_hrx_runtime), so the value is
@@ -2157,7 +2166,18 @@ static bool inproc_route_possible(const Options& o, const std::string& device, s
             return false;
         }
     }
-    if (o.moe_slots != 0 || o.moe_prefetch != 0 || !o.moe_predict.empty()) { why_not = "MoE streaming is the child's"; return false; }
+    // engine#3848 MoE streaming row: on HRX source builds (ONEBIT_MOE_STREAMING_HRX) the embedded fork server
+    // gets the same --moe-slots argv/env as the child and streams the routed experts in this process; the older
+    // inproc_cfg route (no ONEBIT_LLAMA_EMBED) and builds without the streamer keep the child/refusal. The
+    // streamer is HRX-only; a cpu launch falls through to launch_for's child branch, which names the rule.
+    if (o.moe_slots != 0 || o.moe_prefetch != 0 || !o.moe_predict.empty()) {
+#if !defined(ONEBIT_LLAMA_EMBED) || !defined(ONEBIT_MOE_STREAMING_HRX)
+        why_not = "MoE streaming is the child's";
+        return false;
+#else
+        if (device != "hrx") { why_not = "MoE streaming works only with --device hrx"; return false; }
+#endif
+    }
     // engine#3848 multi-instance RAG: --embed/--rerank run beside the chat server in this process on
     // ONEBIT_LLAMA_EMBED builds (up to 3 instances); the older inproc_cfg route has no RAG role and keeps the child.
 #if !defined(ONEBIT_LLAMA_EMBED)
@@ -2435,14 +2455,13 @@ Launch launch_for(const Options& o, const std::string& device, int child_port) {
             argv.insert(argv.end(), {"-fa", fa});
         }
         if (o.moe_slots != 0) {
-            // --moe-slots (docs/moe-streaming.md) is kept, not dropped: the expert streamer lives in
-            // the Vulkan llama.cpp build the engine no longer ships (RFC #213 stage 3), and it moves to
-            // HRX together with Qwen3.8-Flash-Next (qwen4exp). Until the HRX llama.cpp reads
-            // ONEBIT_MOE_FILE / ONEBIT_MOE_SLOTS, a build says so instead of loading every expert.
+            // --moe-slots (docs/moe-streaming.md): the HRX source build's fork carries the routed-expert
+            // streamer (fork #764/#767, ONEBIT_MOE_STREAMING_HRX) and reads ONEBIT_MOE_FILE / ONEBIT_MOE_SLOTS;
+            // builds without it (non-HRX, binary drop) refuse instead of loading every expert.
 #ifndef ONEBIT_MOE_STREAMING_HRX
-            throw std::runtime_error("--moe-slots is not available in this build: expert streaming ran on the Vulkan "
-                                     "llama.cpp build, which the engine no longer ships (RFC #213). It moves to HRX "
-                                     "with Qwen3.8-Flash-Next (docs/moe-streaming.md); until then, leave --moe-slots off");
+            throw std::runtime_error("--moe-slots is not available in this build: expert streaming is built only in "
+                                     "HRX source builds (ONEBIT_MOE_STREAMING_HRX, docs/moe-streaming.md); "
+                                     "leave --moe-slots off");
 #else
             if (device != "hrx") throw std::runtime_error("--moe-slots works with --device hrx");
             // routed experts stay in the file (memory-mapped, never read whole); N of them are cached in
@@ -2507,11 +2526,18 @@ Launch launch_for(const Options& o, const std::string& device, int child_port) {
             // GGML_HRX_REPORT=2 = every graph: the warmup graph alone is not the model (census
             // 2026-10-20, finding 1: LFM2 --parallel 4 and ZAYA1-8B kept 20 and 3 nodes on the CPU in
             // prompt and multi-sequence graphs while the warmup report said all on HRX).
-            for (const auto& e : hrx_placement_env(o.strict, o.placement_report)) env.push_back(e);
+            // engine#3848 MoE streaming row: --moe-slots's streamer control ops are CPU CUSTOM/GET_ROWS
+            // nodes, so placement_strict() turns the default strict off for the opt-in route.
+            const StrictDevice strict = placement_strict(o);
+            if (o.moe_slots != 0 && strict != o.strict)
+                std::fprintf(stderr, "1bit serve: --moe-slots: streamer pin/prefetch control nodes run on the CPU; "
+                                     "HRX strict placement is off for this opt-in route (pass --strict-device to "
+                                     "require every node on HRX)\n");
+            for (const auto& e : hrx_placement_env(strict, o.placement_report)) env.push_back(e);
             // llama-server drops the library's INFO lines below verbosity 4 (common/log.cpp maps
             // GGML_LOG_LEVEL_INFO to its trace level), so the report reaches serve only when a flag
             // reads it; the default strict abort is an error line and needs no verbosity
-            if (hrx_placement_verbose(o.strict, o.placement_report)) argv.insert(argv.end(), {"-lv", "4"});
+            if (hrx_placement_verbose(strict, o.placement_report)) argv.insert(argv.end(), {"-lv", "4"});
         }
         // tools/ternary_to_q4_0.py stamped it: HRX0 reads its decode projections at 2.125 bits per weight
         // instead of 4.5 (llama.cpp #54; the upload checks every block and refuses a non-ternary one).
@@ -3406,7 +3432,7 @@ Launch rag_launch(const Options& o, const std::string& model, const char* role, 
         announce_cwsr_env(o);
         for (const auto& e : hrx_cwsr_env(o)) l.env.push_back(e);  // engine#315 (app/hrx_cwsr.h)
         // strict placement, as the model's own backend (app/hrx_strict.h); no report, no -lv 4
-        if (strict_for(o.strict, "hrx")) l.env.push_back("GGML_HRX_STRICT=1");
+        if (strict_for(placement_strict(o), "hrx")) l.env.push_back("GGML_HRX_STRICT=1");
     } else
         l.argv = {server, "-m", model, "--host", "127.0.0.1", "--port", std::to_string(port),
                   "-ngl", "0", "-c", "8192", "-b", "8192", "-ub", "8192", "-np", "4",
@@ -3451,7 +3477,8 @@ std::vector<std::string> gguf_devices() {
 // --device auto for a .gguf: HRX where the build has it, else the CPU (Windows, and builds
 // without HRX). What used to fall back to Vulkan (engine #271) has no GPU route left:
 //  - an architecture our llama.cpp does not map (hrx_missing_arch): refused, on every device;
-//  - --moe-slots: refused (launch_for) until expert streaming moves to HRX with Flash-Next;
+//  - --moe-slots: HRX source builds stream routed experts on HRX0 (docs/moe-streaming.md); other builds
+//    refuse it in launch_for by name;
 //  - --parallel N > 1 on a gated delta-net model: HRX0 with one slot and a warning (serve_child). The
 //    matcher takes up to 8 sequences at the pin, so that clamp is the limit rather than the kernel --
 //    recorded as engine#3125 with what still needs measuring.
@@ -6352,8 +6379,8 @@ void usage(FILE* out) {
                  "                  [--dflash DRAFT.gguf]   DFlash draft model instead of --mtp; --mtp-max/--mtp-p-min apply\n"
                  "                  [--moe-slots N|auto] [--moe-subst R] [--moe-prefetch N]   stream MoE experts from the file,\n"
                  "                                    N held in RAM (auto: what fits); R: resident experts stand in for missing\n"
-                 "                                    ones; prefetch N layers ahead (default 0). Not in this build: it moves\n"
-                 "                                    to HRX with Qwen3.8-Flash-Next (docs/moe-streaming.md)\n"
+                 "                                    ones; prefetch N layers ahead (default 0). Opt-in on HRX source builds\n"
+                 "                                    only; streamed path loses fused o_proj/routed_ffn (docs/moe-streaming.md)\n"
                  "                  [--moe-predict off|router|block]   what the prefetch predicts the next layer's experts with:\n"
                  "                                    router (cheap) or block (that layer's own mixer block; untested on\n"
                  "                                    device). Only with --moe-slots. Default off\n"

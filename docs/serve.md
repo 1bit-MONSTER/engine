@@ -804,7 +804,7 @@ fell back to Vulkan (engine #271); with no Vulkan or ROCm build left:
 | Case | `auto` |
 |---|---|
 | an architecture our llama.cpp does not build: anything outside `gguf_architectures.hrx` in registry/architectures.json, which `tools/registry_build.py` reads from the pinned fork and the build compiles in (among them Zyphra Zamba, Zamba2, BlackMamba; Spark2.5, BailingMoeV3, HRM text, MuseGlimmer, Kimi K3, Maple, GraniteSwitch, Granite SWA, HY v4, MiniMax, Dots3 Note, PocketTTS, Qwen3-TTS) | refused on hrx and cpu, pointing at Lemonade's llamacpp backend; Zyphra is to be ported to HRX (Flash-Next's `qwen4exp` was, at pin `e57beb97`) |
-| `--moe-slots` | refused: not in this build ([below](#moe-models-larger-than-memory-not-in-this-build)) |
+| `--moe-slots` | HRX source builds: opt-in HRX0 streaming of routed experts (loses fused `o_proj`/`routed_ffn`; [below](#moe-models-larger-than-memory-expert-streaming-on-hrx)); other builds refuse it as not in this build |
 | `--parallel N` > 1 on a gated delta-net model (Qwen3.5, Qwen3.8, Qwen3-Next) | HRX0 with one slot, and a warning on stderr: HRX runs one such sequence at a time (no multi-sequence delta-net yet). `--device cpu` keeps `--parallel N` |
 | `--mmproj` | HRX0. **Unverified:** vision on HRX is an open RFC #213 gate, to be checked on ZAYA1-VL; if it fails there, `auto` goes back to the CPU for `--mmproj` |
 | `--mtp` | HRX0: Qwen3.8-27B decodes at 36.0 / 26.8 / 29.9 tok/s on code / prose / short with the default draft length (#487; [below](#multi-token-prediction---mtp)) |
@@ -1460,12 +1460,27 @@ must never convert it. The S4 loader slice is behind the default-off `--exl3` fl
   `tests/exl3_loader_oracle_test.py` (a real checkpoint from `ONEBIT_EXL3_TEST_MODEL`: independently re-reads
   every mapped header offset and decodes two mapped tensors with `tools/exl3_oracle.py`; skips 77 when unset).
 
-## MoE models larger than memory: not in this build
+## MoE models larger than memory: expert streaming on HRX
 
 `--moe-slots` is kept (the option, `--moe-subst`, `--moe-prefetch` and
-serve's code for them), but the expert streamer lives in the removed Vulkan llama.cpp pin. Until it
-moves to HRX together with Qwen3.8-Flash-Next, `serve` refuses `--moe-slots` with "not available in
-this build". What follows describes it as it ran on Vulkan0 (docs/moe-streaming.md).
+serve's code for them). The expert streamer now lives in the HRX llama.cpp fork (fork #764, merged
+into the engine pin; the DL build fix #767): HRX source builds define `ONEBIT_MOE_STREAMING_HRX`
+and run the streamer both in the embedded server and as the `--llama-child`; binary-drop and non-HRX
+builds refuse `--moe-slots` with "not available in this build". `--moe-slots` works only with
+`--device hrx` and is **opt-in** for v2026.52: nothing sets it by default, no recipe or `auto` route
+enables it, and only an explicit `--moe-slots` activates streaming. What follows describes the
+Vulkan0 measurements (docs/moe-streaming.md); the HRX streamer keeps the same `ONEBIT_MOE_*`
+contract.
+
+**HRX cost of the streamed path (measured):** the streamed graph loses two HRX fused kernels
+(`o_proj` and `routed_ffn`), so on a model that fits in memory it is slower than not streaming.
+`llama-bench -p1 -n128 -r3` on HRX0: default **80.28 ± 0.31 tok/s** vs both fused kernels off
+**60.51 ± 0.69 tok/s** (**-24.6 %**, non-overlapping samples; `o_proj` alone ~-1.2 %, samples
+overlap). Under 512-slot NVMe streaming (~2.4 tok/s, disk-bound) the loss is hidden; it matters at
+large slots or on fast storage. Keeping the fused kernels on the streamed path is a follow-up row.
+The streamer also runs its expert pin/prefetch control ops on the CPU (`GGML_OP_CUSTOM` per layer),
+so an explicit `--moe-slots` runs with HRX strict placement off by default (and prints that notice);
+`--strict-device` / `ONEBIT_STRICT_DEVICE=1` still asks for strict and will refuse those CPU nodes.
 
 `--moe-slots N` keeps a MoE model's routed experts in the file and
 holds N of them, across all layers, in GPU memory. Decode reads the missing ones from the drive
@@ -1505,8 +1520,8 @@ for means `--moe-prefetch 1`) chooses what the prefetch predicts the next layer'
 on the current residual, which is what makes the prediction fit Flash-Next's hyper-connections;
 `router` keeps the cheap residual-only form. The predictor changes only which experts are read
 early, never the output (`docs/moe-streaming.md`, "The next layer's own block"). **Untested on
-device**: the predictor and its hit-rate table are built and unit-tested host-side, and it needs
-the HRX streamer to consume it.
+device**: the predictor and its hit-rate table are built and unit-tested host-side; the HRX
+streamer consumes `ONEBIT_MOE_PREDICT` (fork #764), default off.
 
 ## Many requests at once (`--parallel`)
 

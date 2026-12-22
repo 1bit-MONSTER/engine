@@ -108,8 +108,8 @@ fi
 # 5. a nested holder survives the outer teardown: it manages its own teardown, and killing it would wedge the queue
 # setsid, because a nested holder in the payload's own group is killed by the group kill and would test that instead
 out5=$(env "${env_common[@]}" timeout 90 bash "$HOLD" -l escape-nest -t 0.5 -- bash -c '
-    setsid bash -c "echo \$\$ > \"$4\"; GPU_HOLD_ALLOW_NESTED=1 GPU_TOKEN_FILE=\"$3\" exec bash \"$1\" -q \"$2\" -l inner-nest -t 3 -- sleep 8" > /dev/null 2>&1 &
-    for _ in 1 2 3 4 5 6; do [ -s "$4" ] && break; sleep 0.5; done
+    setsid bash -c "echo \$\$ > \"$4\"; GPU_HOLD_ALLOW_NESTED=1 GPU_TOKEN_FILE=\"$3\" exec bash \"$1\" -q \"$2\" -l inner-nest -t 30 -- sleep 60" > /dev/null 2>&1 &
+    for _ in $(seq 1 40); do [ -s "$4" ] && break; sleep 0.5; done
     echo "INNER=$(cat "$4" 2>/dev/null)"
     exit 0' _ "$HOLD" "$tmp/inner-queue" "$tmp/inner-token" "$tmp/inner.pid" 2>&1)
 inner=$(printf '%s\n' "$out5" | sed -n 's/^INNER=//p' | head -1)

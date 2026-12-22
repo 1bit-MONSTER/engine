@@ -86,17 +86,40 @@ sh "$hook" "$t/old"; [ "$(grep -c '1bit-shutdown-heartbeat \$\$' "$t/old")" = 1 
 check $? "an rc.shutdown hooked before #3361 gets the heartbeat too, and keeps one watcher line"
 
 # 3. engine#3361: the heartbeat on a stand-in rc.shutdown that loses its step watcher, then stalls in `sleep 9`
-printf '#!/bin/sh\nsleep 30\n' > "$t/1bit-shutdown-watch"; chmod +x "$t/1bit-shutdown-watch"
-printf '#!/bin/sh\n"%s" & w=$!\nsleep 3\nkill $w\nsleep 9\n' "$t/1bit-shutdown-watch" > "$t/rc4"
+# arm 3 event-gated: the step watcher is killed when the test releases gate4a, then rc.shutdown blocks in `read` on
+# gate4b (one stable step, no transient `sleep` children changing the leaf), and the test releases gate4b after the
+# heartbeat has fired sysrq w and printed the stack dump. No fixed 1 s/2 s/9 s fences; a thermal freeze stretches
+# the bounded polls, not the arm's ordering.
+mkfifo "$t/gate4a"
+printf '#!/bin/sh\necho $$ > "%s"\nsleep 30\n' "$t/wpid4" > "$t/1bit-shutdown-watch"; chmod +x "$t/1bit-shutdown-watch"
+# rc.shutdown waits on gate4a for the test's signal, kills its step watcher, then sits in a long-lived sleep child
+# (the stable step leaf the heartbeat names) until the test kills that child after sysrq w.
+printf '#!/bin/sh\n"%s" & w=$!\nread _ < "%s"\nkill $w\nsleep 300 & s=$!\necho $s > "%s"\nwait $s\n' \
+    "$t/1bit-shutdown-watch" "$t/gate4a" "$t/step4pid" > "$t/rc4"
 sh "$t/rc4" & rc4=$!
-sleep 1
+_i=0; while [ ! -s "$t/wpid4" ] && [ "$_i" -lt 200 ]; do sleep 0.1; _i=$((_i + 1)); done
 ( ONEBIT_HB_SPIN_FLAG="$t/none" ONEBIT_KMSG="$t/kmsg4" ONEBIT_SYSRQ="$t/sysrq" ONEBIT_HB_DIR="$t/hbdir" ONEBIT_HB_PERIOD=2 ONEBIT_HB_W=3 ONEBIT_HB_STACKS=5 \
     "$SH" "$hb" $rc4 < /dev/null > /dev/null 2>&1 & )
-sleep 2
-hbpid=$(sed -n 's/^1bit-shutdown-hb: watching rc.shutdown [0-9]* as \([0-9]*\) .*/\1/p' "$t/kmsg4")
+hbpid=
+_i=0; while [ -z "$hbpid" ] && [ "$_i" -lt 300 ]; do
+    hbpid=$(sed -n 's/^1bit-shutdown-hb: watching rc.shutdown [0-9]* as \([0-9]*\) .*/\1/p' "$t/kmsg4" 2> /dev/null)
+    [ -n "$hbpid" ] || sleep 0.1
+    _i=$((_i + 1))
+done
 [ -n "$hbpid" ] && kill -TERM "$hbpid" 2> /dev/null
+printf '\n' > "$t/gate4a"   # rc.shutdown kills its step watcher, then waits in a stable sleep child
+# wait for both sysrq w and the later stack dump (ONEBIT_HB_STACKS=5 needs the step still sitting still), with a
+# bounded deadline, before ending rc.shutdown
+_i=0
+while [ "$_i" -lt 1200 ]; do
+    [ "$(cat "$t/sysrq" 2> /dev/null)" = w ] &&
+        grep -q "stacks of its chain and of every D/R task" "$t/kmsg4" 2> /dev/null && break
+    sleep 0.1; _i=$((_i + 1))
+done
+step4=$(cat "$t/step4pid" 2> /dev/null)
+[ -n "$step4" ] && kill -TERM "$step4" 2> /dev/null   # sysrq w + stacks seen (or deadline): let rc.shutdown end
 wait $rc4
-for i in 1 2 3 4 5 6; do grep -q "finished" "$t/kmsg4" 2> /dev/null && break; sleep 1; done
+_i=0; while ! grep -q "finished" "$t/kmsg4" 2> /dev/null && [ "$_i" -lt 600 ]; do sleep 0.1; _i=$((_i + 1)); done
 grep -q "^1bit-shutdown-hb: step watcher [0-9]* is GONE (rc.shutdown in [0-9]* " "$t/kmsg4"
 check $? "it says when the step watcher disappears, and where rc.shutdown was then"
 grep -qE "^1bit-shutdown-hb: alive: rc.shutdown in [0-9]+ \[sleep\] state S" "$t/kmsg4" && ! grep -q "alive: .*\[1bit-shutdown-w\]" "$t/kmsg4"
@@ -125,11 +148,11 @@ printf '4242 (rc8) S 1 1 1 0 -1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n' > "$t/proc8/424
     ONEBIT_HB_DIR="$t/hbdir8" ONEBIT_HB_PERIOD=1 "$SH" "$hb" 4242 < /dev/null > /dev/null 2>&1 & echo $! > "$t/hb8.pid" )
 _i=0
 while [ "$_i" -lt 80 ]; do
-    [ "$(grep -c "^1bit-shutdown-hb: alive:" "$t/kmsg8" 2> /dev/null || echo 0)" -ge 2 ] && break
+    [ "$(cat "$t/kmsg8" 2> /dev/null | grep -c "^1bit-shutdown-hb: alive:")" -ge 2 ] && break
     sleep 0.1; _i=$((_i + 1))
 done
 hb8=$(cat "$t/hb8.pid" 2> /dev/null)
-[ "$(grep -c "^1bit-shutdown-hb: alive:" "$t/kmsg8" 2> /dev/null || echo 0)" -ge 2 ] && [ -n "$hb8" ] && kill -0 "$hb8" 2> /dev/null
+[ "$(cat "$t/kmsg8" 2> /dev/null | grep -c "^1bit-shutdown-hb: alive:")" -ge 2 ] && [ -n "$hb8" ] && kill -0 "$hb8" 2> /dev/null
 check $? "an uptime fraction of .08 is not read as octal: the heartbeat keeps ticking (>= 2 alive lines)"
 kill -KILL "$hb8" 2> /dev/null; wait "$hb8" 2> /dev/null; rm -f "$t/hb8.pid"
 
@@ -144,7 +167,7 @@ printf '#!/bin/sh\nexec /bin/sleep 30\n' > "$t/rc6"; sh "$t/rc6" & rc6=$!
 # event wait (deadline): the spin heartbeat must beat twice and fire sysrq w while rc6 still runs
 _i=0
 while [ "$_i" -lt 120 ]; do
-    [ "$(grep -c "^1bit-shutdown-hb: alive:" "$t/kmsg7" 2> /dev/null || echo 0)" -ge 2 ] &&
+    [ "$(cat "$t/kmsg7" 2> /dev/null | grep -c "^1bit-shutdown-hb: alive:")" -ge 2 ] &&
         [ "$(cat "$t/sysrq7" 2> /dev/null)" = w ] && break
     sleep 0.25; _i=$((_i + 1))
 done

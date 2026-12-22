@@ -19,6 +19,7 @@
 # rename on a match, the refusal (and the deleted .part) on a mismatch, and that a refusal never leaves a file where
 # the appliance would serve from.
 set -u
+export PYTHONDONTWRITEBYTECODE=1   # running the embed python tools must not leave __pycache__ in the source tree
 here=$(cd "$(dirname "$0")" && pwd)
 get="$here/../os/v3/puppy/embed/usr/local/bin/1bit-model-get"
 [ -f "$get" ] || { echo "model_get_test: FAIL: no $get"; exit 1; }

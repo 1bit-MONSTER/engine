@@ -55,11 +55,10 @@ def raw_headers(model_dir, plan):
     """Independent safetensors header parser: name -> {dtype, shape, offset, bytes, file}."""
     out = {}
     if os.path.exists(os.path.join(model_dir, "model.safetensors.index.json")):
-        idx = json.load(open(os.path.join(model_dir, "model.safetensors.index.json")))
-        wmap = idx["weight_map"]
-        shards = sorted(set(wmap.values()))
+        with open(os.path.join(model_dir, "model.safetensors.index.json")) as f:
+            idx = json.load(f)
+        shards = sorted(set(idx["weight_map"].values()))
     else:
-        wmap = None
         shards = ["model.safetensors"]
     for shard in shards:
         path = os.path.join(model_dir, shard)
@@ -100,7 +99,8 @@ def main():
     except Exception as e:
         skip("numpy/exl3_oracle unavailable: " + str(e))
 
-    cfg = json.load(open(os.path.join(model, "config.json")))
+    with open(os.path.join(model, "config.json")) as f:
+        cfg = json.load(f)
     cls = cfg.get("architectures", [""])[0]
     r = subprocess.run([probe, "--inspect", model, "--json"], capture_output=True, text=True)
     if r.returncode != 0:

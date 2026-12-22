@@ -119,6 +119,7 @@
 #include "serve_hybrid.h"
 #include "sysinfo.h"
 #include "template_pin.h"
+#include "glm_chat_template.h"
 #include "reasoning_budget_field.h"
 
 #ifdef ONEBIT_MOE
@@ -1286,6 +1287,18 @@ std::string model_id(const Options& o) {
     return p.extension() == ".gguf" ? p.stem().string() : p.filename().string();
 }
 
+// For the two GLM architectures the third-party GGUF's embedded template is an older revision than
+// the authors' file: serve passes the authors' verbatim template (config/templates/, compiled in as
+// generated/glm_templates_default.h) to llama-server as --chat-template instead. A GGUF that already
+// carries the exact authors' template bytes is left alone. Explicit request fields (chat_template_kwargs:
+// clear_thinking, reasoning_effort) are handed to llama-server unchanged and win over template defaults.
+const onebit::GlmOfficialTemplate* glm_template_override_for(const std::string& model) {
+    const auto* t = onebit::glm_official_chat_template(gguf_architecture(model));
+    if (!t) return nullptr;
+    if (onebit::gguf_chat_template_sha(model) == t->sha256) return nullptr;
+    return t;
+}
+
 // A GGUF's tokenizer.chat_template is a Jinja2 program that runs on every request, so it can rewrite
 // the system context with no weight change at all (app/template_pin.h). Every load therefore names its
 // sha256 in one line: a model re-pulled with a different template has to be visible in the log. When the
@@ -1313,7 +1326,14 @@ void announce_template(const Options& o) {
                                      ": " + err);
     }
     const std::string id = model_id(o);
-    const TemplateVerdict v = template_verdict(o.model, {id, fs::path(o.model).filename().string()}, pins);
+    TemplateVerdict v = template_verdict(o.model, {id, fs::path(o.model).filename().string()}, pins);
+    if (const auto* gt = glm_template_override_for(o.model)) {
+        std::fprintf(stderr,
+                     "1bit serve: chat template override: %s -> authors' %s %s sha256=%s (embedded sha256=%s)\n",
+                     gguf_architecture(o.model).c_str(), gt->source, gt->file, gt->sha256,
+                     v.sha256.empty() ? "none" : v.sha256.c_str());
+        v.sha256 = gt->sha256;
+    }
     if (v.sha256.empty() && v.key.empty()) return;
     std::fprintf(stderr, "1bit serve: template sha256=%s (%s)\n", v.sha256.empty() ? "none" : v.sha256.c_str(),
                  id.c_str());
@@ -2426,6 +2446,11 @@ Launch launch_for(const Options& o, const std::string& device, int child_port) {
         argv.push_back("--metrics");   // its /metrics, appended to serve's own
         if (device == "cpu") argv.insert(argv.end(), {"-ngl", "0", "--jinja"});
         else argv.insert(argv.end(), {"--device", "HRX0", "-ngl", "99", "--jinja"});
+        if (const auto* gt = glm_template_override_for(o.model)) {
+            // after --jinja: llama-server accepts a custom Jinja template with --jinja in effect
+            argv.push_back("--chat-template");
+            argv.push_back(gt->text);
+        }
         if (o.reasoning_budget >= 0)
             argv.insert(argv.end(), {"--reasoning-budget", std::to_string(o.reasoning_budget)});
         // engine#3590: an explicit --device cpu keeps the HRX runtime from starting (it opened /dev/kfd with nothing

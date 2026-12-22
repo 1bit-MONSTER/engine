@@ -1,0 +1,899 @@
+{
+ "schema": 1,
+ "provenance": {
+  "model": "zai-org/GLM-5.3-Flash",
+  "hf_repo": "zai-org/GLM-5.3-Flash",
+  "hf_revision": "83c03d317378f86f0a012f7c4cd48b6243c7e69b",
+  "reference_repo": "zai-org/GLM-5",
+  "reference_revision": "83c03d317378f86f0a012f7c4cd48b6243c7e69b",
+  "official_files": {
+   "chat_template.jinja": "2614a3c896d53e265f564c23701173c0049f985dacfbae79fc4bcd9f5ba083f4",
+   "tokenizer.json": "19e773648cb4e65de8660ea6365e10acca112d42a854923df93db4a6f333a82d"
+  },
+  "expected_from": "official-template+hf-tokenizer",
+  "jinja_or_encoder": "Jinja2 3.1.6 / transformers 5.27.1 apply_chat_template semantics; token ids from official Hugging Face tokenizers 0.23.3 Tokenizer.encode(add_special_tokens=false)",
+  "tokenizer_call": "Tokenizer.from_file(tokenizer.json).encode(prompt, add_special_tokens=False); special tokens in the prompt are matched as added tokens; template starts with literal [gMASK]<sop> and no BOS is prepended by the tokenizer",
+  "notes": "Template bytes are the authors chat_template.jinja verbatim; the third-party GGUF embedded template sha 41cff9af... was NOT used as reference. Token ids are from the authors official tokenizer.json (sha 19e773648cb4e65de8660ea6365e10acca112d42a854923df93db4a6f333a82d); the checked-in gzip is byte-identical after decompression.",
+  "tokenizer": {
+   "file": "tests/data/source_vectors/glm/tokenizer.json.gz",
+   "sha256": "19e773648cb4e65de8660ea6365e10acca112d42a854923df93db4a6f333a82d",
+   "gzip_sha256": "10f2df2576bbf7068727a394835a0384dfb5feba95002e3883d64dc817e0b7c7",
+   "note": "decompress before use; decompressed sha256 must equal official tokenizer.json"
+  }
+ },
+ "template": "[gMASK]<sop>\n{%- set effective_reasoning_effort = reasoning_effort if reasoning_effort is defined and reasoning_effort in ['low', 'high'] else 'max' -%}\n{%- if effective_reasoning_effort is not none -%}<|system|>Reasoning Effort: {{ effective_reasoning_effort | capitalize }}{%- endif -%}\n{%- set clear_thinking = clear_thinking if clear_thinking is defined else false -%}\n{%- if tools -%}\n{%- macro tool_to_json(tool) -%}\n    {%- set ns_tool = namespace(first=true) -%}\n    {{ '{' -}}\n    {%- for k, v in tool.items() -%}\n        {%- if k != 'defer_loading' and k != 'strict' -%}\n            {%- if not ns_tool.first -%}{{- ', ' -}}{%- endif -%}\n            {%- set ns_tool.first = false -%}\n            \"{{ k }}\": {{ v | tojson(ensure_ascii=False) }}\n        {%- endif -%}\n    {%- endfor -%}\n    {{- '}' -}}\n{%- endmacro -%}\n{%- macro tool_references_to_response(refs) -%}\n    {{- '<tool_response><tools>\\n' -}}\n    {%- for tr in refs -%}\n        {%- for tool in tools -%}\n            {%- if 'function' in tool -%}\n                {%- set tool = tool['function'] -%}\n            {%- endif -%}\n            {%- if tool.name == tr.name -%}\n                {{- tool_to_json(tool) + '\\n' -}}\n            {%- endif -%}\n        {%- endfor -%}\n    {%- endfor -%}\n    {{- '</tools></tool_response>' -}}\n{%- endmacro -%}\n<|system|>\n# Tools\n\nYou may call one or more functions to assist with the user query.\n\nYou are provided with function signatures within <tools></tools> XML tags:\n<tools>\n{% for tool in tools %}\n{%- if 'function' in tool -%}\n    {%- set tool = tool['function'] -%}\n{%- endif -%}\n{% if tool.defer_loading is not defined or not tool.defer_loading %}\n{{ tool_to_json(tool) }}\n{% endif %}\n{% endfor %}\n</tools>\n\nFor each function call, output the function name and arguments within the following XML format:\n<tool_call>{function-name}<arg_key>{arg-key-1}</arg_key><arg_value>{arg-value-1}</arg_value><arg_key>{arg-key-2}</arg_key><arg_value>{arg-value-2}</arg_value>...</tool_call>{%- endif -%}\n{%- macro emit_image() -%}<|begin_of_image|><|image|><|end_of_image|>{%- endmacro -%}\n{%- macro emit_video() -%}<|begin_of_video|><|video|><|end_of_video|>{%- endmacro -%}\n{%- macro emit_audio() -%}<|begin_of_audio|><|end_of_audio|>{%- endmacro -%}\n{%- macro visible_text(content) -%}\n    {%- if content is string -%}\n        {{- content -}}\n    {%- elif content is iterable and content is not mapping -%}\n        {%- for item in content -%}\n            {%- if item is mapping and item.type == 'text' -%}\n                {{- item.text -}}\n            {%- elif item is string -%}\n                {{- item -}}\n            {%- elif item is mapping and item.type in ['image', 'image_url'] -%}\n                {{- emit_image() -}}\n            {%- elif item is mapping and item.type in ['video', 'video_url'] -%}\n                {{- emit_video() -}}\n            {%- elif item is mapping and item.type in ['audio', 'audio_url', 'input_audio'] -%}\n                {{- emit_audio() -}}\n            {%- endif -%}\n        {%- endfor -%}\n    {%- elif content is not none -%}\n        {{- content -}}\n    {%- endif -%}\n{%- endmacro -%}\n{%- macro tool_response(text) -%}\n{{- '<tool_response>' + text + '</tool_response>' -}}\n{%- endmacro -%}\n{%- macro render_tool_response(m) -%}\n{%- if m.content is string -%}\n    {{- tool_response(m.content) -}}\n{%- elif m.content and m.content is not mapping and m.content.0.type == \"tool_reference\" -%}\n    {{- tool_references_to_response(m.content) -}}\n{%- elif is_list_of_outputs(m) -%}\n    {%- for tr in m.content -%}\n        {%- if tr.output is iterable and tr.output is not string and tr.output is not mapping and tr.output and tr.output.0.type == \"tool_reference\" -%}\n            {{- tool_references_to_response(tr.output) -}}\n        {%- else -%}\n            {{- tool_response(visible_text(tr.output)) -}}\n        {%- endif -%}\n    {%- endfor -%}\n{%- else -%}\n    {{- tool_response(visible_text(m.content)) -}}\n{%- endif -%}\n{%- endmacro -%}\n{%- macro id_of(obj) -%}\n    {%- if obj.tool_call_id -%}\n        {{- obj.tool_call_id -}}\n    {%- elif obj.id -%}\n        {{- obj.id -}}\n    {%- endif -%}\n{%- endmacro -%}\n{%- macro is_list_of_outputs(m) -%}\n    {%- if m.content and m.content.0.output is defined -%}1{%- endif -%}\n{%- endmacro -%}\n{%- macro has_dup_tool_result_id(lo, hi, target) -%}\n    {%- set ns_cnt = namespace(n=0) -%}\n    {%- for k in range(lo, hi + 1) -%}\n        {%- set m = messages[k] -%}\n        {%- if is_list_of_outputs(m) -%}\n            {%- for entry in m.content -%}\n                {%- if id_of(entry) == target -%}\n                    {%- set ns_cnt.n = ns_cnt.n + 1 -%}\n                {%- endif -%}\n            {%- endfor -%}\n        {%- elif id_of(m) == target -%}\n            {%- set ns_cnt.n = ns_cnt.n + 1 -%}\n        {%- endif -%}\n        {%- if ns_cnt.n > 1 -%}{%- break -%}{%- endif -%}\n    {%- endfor -%}\n    {%- if ns_cnt.n > 1 -%}1{%- endif -%}\n{%- endmacro -%}\n{%- macro tc_id_exists(tcs, target) -%}\n    {%- set ns_f = namespace(found=false) -%}\n    {%- for tc in tcs -%}\n        {%- if id_of(tc) == target -%}\n            {%- set ns_f.found = true -%}\n            {%- break -%}\n        {%- endif -%}\n    {%- endfor -%}\n    {%- if ns_f.found -%}1{%- endif -%}\n{%- endmacro -%}\n{%- set ns = namespace(last_user_index=-1) -%}\n{%- for m in messages %}\n    {%- if m.role == 'user' %}\n        {%- set ns.last_user_index = loop.index0 -%}\n    {%- endif %}\n{%- endfor %}\n{%- for m in messages -%}\n{%- if m.role == 'user' -%}<|user|>{{ visible_text(m.content) }}\n{%- elif m.role == 'assistant' -%}\n<|assistant|>\n{%- set content = visible_text(m.content) %}\n{%- if m.reasoning_content is string %}\n    {%- set reasoning_content = m.reasoning_content %}\n{%- elif '</think>' in content %}\n    {%- set reasoning_content = content.split('</think>')[0].split('<think>')[-1] %}\n    {%- set content = content.split('</think>')[-1] %}\n{%- endif %}\n{%- if (not clear_thinking or loop.index0 > ns.last_user_index) and reasoning_content is defined -%}\n{{ '<think>' + reasoning_content +  '</think>'}}\n{%- else -%}\n{{ '<think></think>' }}\n{%- endif -%}\n{%- if content.strip() -%}\n{{ content.strip() }}\n{%- endif -%}\n{% if m.tool_calls %}\n{% for tc in m.tool_calls %}\n{%- if tc.function %}\n    {%- set tc = tc.function %}\n{%- endif %}\n{{- '<tool_call>' ~ tc.name -}}\n{% set _args = tc.arguments %}{% for k, v in _args.items() %}<arg_key>{{ k }}</arg_key><arg_value>{{ v | tojson(ensure_ascii=False) if v is not string else v }}</arg_value>{% endfor %}</tool_call>{% endfor %}\n{% endif %}\n{%- elif m.role == 'tool' -%}\n{%- if loop.first or (messages[loop.index0 - 1].role != \"tool\") %}\n    {{- '<|observation|>' -}}\n    {%- set block_start = loop.index0 -%}\n    {%- set ns_blk = namespace(end=block_start) -%}\n    {%- for j in range(block_start, messages|length) -%}\n        {%- if messages[j].role == 'tool' -%}\n            {%- set ns_blk.end = j -%}\n        {%- else -%}\n            {%- break -%}\n        {%- endif -%}\n    {%- endfor -%}\n    {%- set ns_a = namespace(tool_calls=none) -%}\n    {%- if block_start > 0 and messages[block_start - 1].role == 'assistant' and messages[block_start - 1].tool_calls -%}\n        {%- set ns_a.tool_calls = messages[block_start - 1].tool_calls -%}\n    {%- endif -%}\n    {%- set ns_chk = namespace(can_sort=true, res=[], mk=[], ek=[], tcs=[]) -%}\n    {%- for k in range(block_start, ns_blk.end + 1) -%}\n        {%- set m = messages[k] -%}\n        {%- if is_list_of_outputs(m) -%}\n            {%- for entry in m.content -%}\n                {%- set ns_chk.res = ns_chk.res + [id_of(entry)] -%}\n                {%- set ns_chk.mk = ns_chk.mk + [k] -%}\n                {%- set ns_chk.ek = ns_chk.ek + [loop.index0] -%}\n            {%- endfor -%}\n        {%- else -%}\n            {%- set ns_chk.res = ns_chk.res + [id_of(m)] -%}\n            {%- set ns_chk.mk = ns_chk.mk + [k] -%}\n            {%- set ns_chk.ek = ns_chk.ek + [-1] -%}\n        {%- endif -%}\n    {%- endfor -%}\n    {%- if not ns_a.tool_calls -%}\n        {%- set ns_chk.can_sort = false -%}\n    {%- else -%}\n        {%- for tc in ns_a.tool_calls -%}\n            {%- set ns_chk.tcs = ns_chk.tcs + [id_of(tc)] -%}\n        {%- endfor -%}\n        {%- if '' in ns_chk.res or '' in ns_chk.tcs -%}\n            {%- set ns_chk.can_sort = false -%}\n        {%- elif ns_chk.res | unique(case_sensitive=true) | list | length != ns_chk.res | length -%}\n            {%- set ns_chk.can_sort = false -%}\n        {%- elif ns_chk.tcs | unique(case_sensitive=true) | list | length != ns_chk.tcs | length -%}\n            {%- set ns_chk.can_sort = false -%}\n        {%- else -%}\n            {%- for eid in ns_chk.res -%}\n                {%- if eid not in ns_chk.tcs -%}\n                    {%- set ns_chk.can_sort = false -%}\n                    {%- break -%}\n                {%- endif -%}\n            {%- endfor -%}\n        {%- endif -%}\n    {%- endif -%}\n    {%- if ns_chk.can_sort -%}\n        {%- set ns_ord = namespace(res=[], tcs=[], j=0, pairs=[]) -%}\n        {%- for eid in ns_chk.res -%}\n            {%- set ns_ord.res = ns_ord.res + [{'id': eid, 'p': loop.index0}] -%}\n        {%- endfor -%}\n        {%- for tc_id in ns_chk.tcs -%}\n            {%- set ns_ord.tcs = ns_ord.tcs + [{'id': tc_id, 'i': loop.index0}] -%}\n        {%- endfor -%}\n        {%- set ns_ord.res = ns_ord.res | sort(attribute='id', case_sensitive=true) -%}\n        {%- for tc in ns_ord.tcs | sort(attribute='id', case_sensitive=true) -%}\n            {%- if ns_ord.j < ns_ord.res | length and ns_ord.res[ns_ord.j].id == tc.id -%}\n                {%- set ns_ord.pairs = ns_ord.pairs + [{'i': tc.i, 'p': ns_ord.res[ns_ord.j].p}] -%}\n                {%- set ns_ord.j = ns_ord.j + 1 -%}\n            {%- endif -%}\n        {%- endfor -%}\n        {%- for pair in ns_ord.pairs | sort(attribute='i') -%}\n            {%- set m = messages[ns_chk.mk[pair.p]] -%}\n            {%- if ns_chk.ek[pair.p] >= 0 -%}\n                {%- set entry = m.content[ns_chk.ek[pair.p]] -%}\n                {%- if entry.output is iterable and entry.output is not string and entry.output is not mapping and entry.output and entry.output.0.type == \"tool_reference\" -%}\n                    {{- tool_references_to_response(entry.output) -}}\n                {%- else -%}\n                    {{- tool_response(visible_text(entry.output)) -}}\n                {%- endif -%}\n            {%- else -%}\n                {{- render_tool_response(m) -}}\n            {%- endif -%}\n        {%- endfor -%}\n    {%- else -%}\n        {%- for k in range(block_start, ns_blk.end + 1) -%}\n            {{- render_tool_response(messages[k]) -}}\n        {%- endfor -%}\n    {%- endif -%}\n{% endif -%}\n{%- elif m.role == 'system' -%}\n<|system|>{{ visible_text(m.content) }}\n{%- endif -%}\n{%- endfor -%}\n{%- if add_generation_prompt -%}\n    <|assistant|>{{- '<think>' -}}\n{%- endif -%}\n",
+ "template_sha256": "2614a3c896d53e265f564c23701173c0049f985dacfbae79fc4bcd9f5ba083f4",
+ "bos_token": "",
+ "eos_token": "<|endoftext|>",
+ "vectors": [
+  {
+   "name": "simple-default",
+   "request": {
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hello"
+     }
+    ],
+    "add_generation_prompt": true
+   },
+   "expect": {
+    "prompt": "[gMASK]<sop><|system|>Reasoning Effort: Max<|user|>Hello<|assistant|><think>",
+    "prompt_sha256": "9133f6aef56934eaf376a9b56cd89b65d1a25544abbff7ad95a03086b8330d0d",
+    "tokens": [
+     154822,
+     154824,
+     154826,
+     25062,
+     287,
+     29905,
+     371,
+     25,
+     7487,
+     154827,
+     9703,
+     154828,
+     154841
+    ]
+   }
+  },
+  {
+   "name": "reasoning-effort-low",
+   "request": {
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hello"
+     }
+    ],
+    "add_generation_prompt": true,
+    "chat_template_kwargs": {
+     "reasoning_effort": "low"
+    }
+   },
+   "expect": {
+    "prompt": "[gMASK]<sop><|system|>Reasoning Effort: Low<|user|>Hello<|assistant|><think>",
+    "prompt_sha256": "80f1b44ffff5d1d91df43135c570e13e8fe34d884d7b0f3556198f5a849cacd4",
+    "tokens": [
+     154822,
+     154824,
+     154826,
+     25062,
+     287,
+     29905,
+     371,
+     25,
+     12035,
+     154827,
+     9703,
+     154828,
+     154841
+    ]
+   }
+  },
+  {
+   "name": "reasoning-effort-high",
+   "request": {
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hello"
+     }
+    ],
+    "add_generation_prompt": true,
+    "chat_template_kwargs": {
+     "reasoning_effort": "high"
+    }
+   },
+   "expect": {
+    "prompt": "[gMASK]<sop><|system|>Reasoning Effort: High<|user|>Hello<|assistant|><think>",
+    "prompt_sha256": "25a8b9db62f73c0b004967367d52fffcb50fbc3c6dfe4dd2b07cb23efcf4bfdb",
+    "tokens": [
+     154822,
+     154824,
+     154826,
+     25062,
+     287,
+     29905,
+     371,
+     25,
+     5124,
+     154827,
+     9703,
+     154828,
+     154841
+    ]
+   }
+  },
+  {
+   "name": "reasoning-effort-max-explicit",
+   "request": {
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hello"
+     }
+    ],
+    "add_generation_prompt": true,
+    "chat_template_kwargs": {
+     "reasoning_effort": "max"
+    }
+   },
+   "expect": {
+    "prompt": "[gMASK]<sop><|system|>Reasoning Effort: Max<|user|>Hello<|assistant|><think>",
+    "prompt_sha256": "9133f6aef56934eaf376a9b56cd89b65d1a25544abbff7ad95a03086b8330d0d",
+    "tokens": [
+     154822,
+     154824,
+     154826,
+     25062,
+     287,
+     29905,
+     371,
+     25,
+     7487,
+     154827,
+     9703,
+     154828,
+     154841
+    ]
+   }
+  },
+  {
+   "name": "reasoning-effort-invalid-falls-to-max",
+   "request": {
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hello"
+     }
+    ],
+    "add_generation_prompt": true,
+    "chat_template_kwargs": {
+     "reasoning_effort": "medium"
+    }
+   },
+   "expect": {
+    "prompt": "[gMASK]<sop><|system|>Reasoning Effort: Max<|user|>Hello<|assistant|><think>",
+    "prompt_sha256": "9133f6aef56934eaf376a9b56cd89b65d1a25544abbff7ad95a03086b8330d0d",
+    "tokens": [
+     154822,
+     154824,
+     154826,
+     25062,
+     287,
+     29905,
+     371,
+     25,
+     7487,
+     154827,
+     9703,
+     154828,
+     154841
+    ]
+   }
+  },
+  {
+   "name": "enable-thinking-false-ignored",
+   "request": {
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hello"
+     }
+    ],
+    "add_generation_prompt": true,
+    "chat_template_kwargs": {
+     "enable_thinking": false
+    }
+   },
+   "expect": {
+    "prompt": "[gMASK]<sop><|system|>Reasoning Effort: Max<|user|>Hello<|assistant|><think>",
+    "prompt_sha256": "9133f6aef56934eaf376a9b56cd89b65d1a25544abbff7ad95a03086b8330d0d",
+    "tokens": [
+     154822,
+     154824,
+     154826,
+     25062,
+     287,
+     29905,
+     371,
+     25,
+     7487,
+     154827,
+     9703,
+     154828,
+     154841
+    ]
+   }
+  },
+  {
+   "name": "system-user",
+   "request": {
+    "messages": [
+     {
+      "role": "system",
+      "content": "You are helpful."
+     },
+     {
+      "role": "user",
+      "content": "Hello"
+     }
+    ],
+    "add_generation_prompt": true
+   },
+   "expect": {
+    "prompt": "[gMASK]<sop><|system|>Reasoning Effort: Max<|system|>You are helpful.<|user|>Hello<|assistant|><think>",
+    "prompt_sha256": "857d6f18fd93db7097ee20481acb9328b65e0c403dcc6b315c4a80d989ccd2ed",
+    "tokens": [
+     154822,
+     154824,
+     154826,
+     25062,
+     287,
+     29905,
+     371,
+     25,
+     7487,
+     154826,
+     2610,
+     525,
+     10945,
+     13,
+     154827,
+     9703,
+     154828,
+     154841
+    ]
+   }
+  },
+  {
+   "name": "multiturn-prior-reasoning-default-clear-thinking-omitted",
+   "request": {
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     },
+     {
+      "role": "assistant",
+      "content": "<think>prior thought</think>Done"
+     },
+     {
+      "role": "user",
+      "content": "Again"
+     }
+    ],
+    "add_generation_prompt": true
+   },
+   "expect": {
+    "prompt": "[gMASK]<sop><|system|>Reasoning Effort: Max<|user|>Hi<|assistant|><think>prior thought</think>Done<|user|>Again<|assistant|><think>",
+    "prompt_sha256": "3906af2238ac11bbc8b407c101ea6591a5163340683a8af438d201eb1c6cc125",
+    "tokens": [
+     154822,
+     154824,
+     154826,
+     25062,
+     287,
+     29905,
+     371,
+     25,
+     7487,
+     154827,
+     13041,
+     154828,
+     154841,
+     63772,
+     3381,
+     154842,
+     17429,
+     154827,
+     30268,
+     154828,
+     154841
+    ]
+   }
+  },
+  {
+   "name": "multiturn-clear-thinking-true",
+   "request": {
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     },
+     {
+      "role": "assistant",
+      "content": "<think>prior thought</think>Done"
+     },
+     {
+      "role": "user",
+      "content": "Again"
+     }
+    ],
+    "add_generation_prompt": true,
+    "chat_template_kwargs": {
+     "clear_thinking": true
+    }
+   },
+   "expect": {
+    "prompt": "[gMASK]<sop><|system|>Reasoning Effort: Max<|user|>Hi<|assistant|><think></think>Done<|user|>Again<|assistant|><think>",
+    "prompt_sha256": "ef15b13fb679fe077fa955d4a4194766dc928646600ce1f0f01ebf0610e81abd",
+    "tokens": [
+     154822,
+     154824,
+     154826,
+     25062,
+     287,
+     29905,
+     371,
+     25,
+     7487,
+     154827,
+     13041,
+     154828,
+     154841,
+     154842,
+     17429,
+     154827,
+     30268,
+     154828,
+     154841
+    ]
+   }
+  },
+  {
+   "name": "multiturn-clear-thinking-false",
+   "request": {
+    "messages": [
+     {
+      "role": "user",
+      "content": "Hi"
+     },
+     {
+      "role": "assistant",
+      "content": "<think>prior thought</think>Done"
+     },
+     {
+      "role": "user",
+      "content": "Again"
+     }
+    ],
+    "add_generation_prompt": true,
+    "chat_template_kwargs": {
+     "clear_thinking": false
+    }
+   },
+   "expect": {
+    "prompt": "[gMASK]<sop><|system|>Reasoning Effort: Max<|user|>Hi<|assistant|><think>prior thought</think>Done<|user|>Again<|assistant|><think>",
+    "prompt_sha256": "3906af2238ac11bbc8b407c101ea6591a5163340683a8af438d201eb1c6cc125",
+    "tokens": [
+     154822,
+     154824,
+     154826,
+     25062,
+     287,
+     29905,
+     371,
+     25,
+     7487,
+     154827,
+     13041,
+     154828,
+     154841,
+     63772,
+     3381,
+     154842,
+     17429,
+     154827,
+     30268,
+     154828,
+     154841
+    ]
+   }
+  },
+  {
+   "name": "tools-call",
+   "request": {
+    "messages": [
+     {
+      "role": "user",
+      "content": "weather?"
+     }
+    ],
+    "add_generation_prompt": true,
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "get_weather",
+       "description": "w",
+       "parameters": {
+        "type": "object",
+        "properties": {
+         "city": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "city"
+        ]
+       }
+      }
+     }
+    ]
+   },
+   "expect": {
+    "prompt": "[gMASK]<sop><|system|>Reasoning Effort: Max<|system|>\n# Tools\n\nYou may call one or more functions to assist with the user query.\n\nYou are provided with function signatures within <tools></tools> XML tags:\n<tools>\n{\"name\": \"get_weather\", \"description\": \"w\", \"parameters\": {\"type\": \"object\", \"properties\": {\"city\": {\"type\": \"string\"}}, \"required\": [\"city\"]}}\n</tools>\n\nFor each function call, output the function name and arguments within the following XML format:\n<tool_call>{function-name}<arg_key>{arg-key-1}</arg_key><arg_value>{arg-value-1}</arg_value><arg_key>{arg-key-2}</arg_key><arg_value>{arg-value-2}</arg_value>...</tool_call><|user|>weather?<|assistant|><think>",
+    "prompt_sha256": "a4fd79e3ca8b1c8cb834456ebbf42203947e33122acde0787dd92fbde9074623",
+    "tokens": [
+     154822,
+     154824,
+     154826,
+     25062,
+     287,
+     29905,
+     371,
+     25,
+     7487,
+     154826,
+     198,
+     2,
+     13843,
+     271,
+     2610,
+     1231,
+     1618,
+     825,
+     476,
+     803,
+     5746,
+     311,
+     7789,
+     448,
+     279,
+     1196,
+     3239,
+     382,
+     2610,
+     525,
+     3897,
+     448,
+     729,
+     32479,
+     2878,
+     366,
+     15906,
+     1472,
+     15906,
+     29,
+     11868,
+     9488,
+     510,
+     27,
+     15906,
+     397,
+     4913,
+     606,
+     788,
+     330,
+     455,
+     68852,
+     497,
+     330,
+     4684,
+     788,
+     330,
+     86,
+     497,
+     330,
+     13777,
+     788,
+     5212,
+     1313,
+     788,
+     330,
+     1700,
+     497,
+     330,
+     13185,
+     788,
+     5212,
+     8923,
+     788,
+     5212,
+     1313,
+     788,
+     330,
+     917,
+     9204,
+     2137,
+     330,
+     6279,
+     788,
+     4383,
+     8923,
+     1341,
+     11243,
+     522,
+     15906,
+     1339,
+     2461,
+     1817,
+     729,
+     1618,
+     11,
+     2550,
+     279,
+     729,
+     829,
+     323,
+     5977,
+     2878,
+     279,
+     2701,
+     11868,
+     3561,
+     510,
+     154843,
+     90,
+     1688,
+     11489,
+     92,
+     154847,
+     90,
+     858,
+     16159,
+     12,
+     16,
+     92,
+     154848,
+     154849,
+     90,
+     858,
+     19048,
+     12,
+     16,
+     92,
+     154850,
+     154847,
+     90,
+     858,
+     16159,
+     12,
+     17,
+     92,
+     154848,
+     154849,
+     90,
+     858,
+     19048,
+     12,
+     17,
+     92,
+     154850,
+     1112,
+     154844,
+     154827,
+     15194,
+     30,
+     154828,
+     154841
+    ]
+   }
+  },
+  {
+   "name": "tool-response-order",
+   "request": {
+    "messages": [
+     {
+      "role": "user",
+      "content": "do both"
+     },
+     {
+      "role": "assistant",
+      "content": "",
+      "tool_calls": [
+       {
+        "id": "b",
+        "type": "function",
+        "function": {
+         "name": "f",
+         "arguments": "{\"x\":\"2\"}"
+        }
+       },
+       {
+        "id": "a",
+        "type": "function",
+        "function": {
+         "name": "f",
+         "arguments": "{\"x\":\"1\"}"
+        }
+       }
+      ]
+     },
+     {
+      "role": "tool",
+      "tool_call_id": "a",
+      "content": "resA"
+     },
+     {
+      "role": "tool",
+      "tool_call_id": "b",
+      "content": "resB"
+     },
+     {
+      "role": "user",
+      "content": "next"
+     }
+    ],
+    "add_generation_prompt": true
+   },
+   "expect": {
+    "prompt": "[gMASK]<sop><|system|>Reasoning Effort: Max<|user|>do both<|assistant|><think></think><tool_call>f<arg_key>x</arg_key><arg_value>2</arg_value></tool_call><tool_call>f<arg_key>x</arg_key><arg_value>1</arg_value></tool_call><|observation|><tool_response>resB</tool_response><tool_response>resA</tool_response><|user|>next<|assistant|><think>",
+    "prompt_sha256": "9649ade67e51ce0f329a7c09cdf07f2fa6cdb82d6f9109d7708d534dbf4289bc",
+    "tokens": [
+     154822,
+     154824,
+     154826,
+     25062,
+     287,
+     29905,
+     371,
+     25,
+     7487,
+     154827,
+     2982,
+     2176,
+     154828,
+     154841,
+     154842,
+     154843,
+     69,
+     154847,
+     87,
+     154848,
+     154849,
+     17,
+     154850,
+     154844,
+     154843,
+     69,
+     154847,
+     87,
+     154848,
+     154849,
+     16,
+     154850,
+     154844,
+     154829,
+     154845,
+     416,
+     33,
+     154846,
+     154845,
+     416,
+     32,
+     154846,
+     154827,
+     3600,
+     154828,
+     154841
+    ]
+   }
+  },
+  {
+   "name": "tool-strict-defer",
+   "request": {
+    "messages": [
+     {
+      "role": "user",
+      "content": "hi"
+     }
+    ],
+    "add_generation_prompt": true,
+    "tools": [
+     {
+      "type": "function",
+      "function": {
+       "name": "f",
+       "description": "d",
+       "strict": true,
+       "defer_loading": true,
+       "parameters": {
+        "type": "object",
+        "properties": {}
+       }
+      }
+     }
+    ]
+   },
+   "expect": {
+    "prompt": "[gMASK]<sop><|system|>Reasoning Effort: Max<|system|>\n# Tools\n\nYou may call one or more functions to assist with the user query.\n\nYou are provided with function signatures within <tools></tools> XML tags:\n<tools>\n</tools>\n\nFor each function call, output the function name and arguments within the following XML format:\n<tool_call>{function-name}<arg_key>{arg-key-1}</arg_key><arg_value>{arg-value-1}</arg_value><arg_key>{arg-key-2}</arg_key><arg_value>{arg-value-2}</arg_value>...</tool_call><|user|>hi<|assistant|><think>",
+    "prompt_sha256": "698166efb6938eab47f07d3d524d36c6a24a81ab657970a8587c3ecf207b6f57",
+    "tokens": [
+     154822,
+     154824,
+     154826,
+     25062,
+     287,
+     29905,
+     371,
+     25,
+     7487,
+     154826,
+     198,
+     2,
+     13843,
+     271,
+     2610,
+     1231,
+     1618,
+     825,
+     476,
+     803,
+     5746,
+     311,
+     7789,
+     448,
+     279,
+     1196,
+     3239,
+     382,
+     2610,
+     525,
+     3897,
+     448,
+     729,
+     32479,
+     2878,
+     366,
+     15906,
+     1472,
+     15906,
+     29,
+     11868,
+     9488,
+     510,
+     27,
+     15906,
+     397,
+     522,
+     15906,
+     1339,
+     2461,
+     1817,
+     729,
+     1618,
+     11,
+     2550,
+     279,
+     729,
+     829,
+     323,
+     5977,
+     2878,
+     279,
+     2701,
+     11868,
+     3561,
+     510,
+     154843,
+     90,
+     1688,
+     11489,
+     92,
+     154847,
+     90,
+     858,
+     16159,
+     12,
+     16,
+     92,
+     154848,
+     154849,
+     90,
+     858,
+     19048,
+     12,
+     16,
+     92,
+     154850,
+     154847,
+     90,
+     858,
+     16159,
+     12,
+     17,
+     92,
+     154848,
+     154849,
+     90,
+     858,
+     19048,
+     12,
+     17,
+     92,
+     154850,
+     1112,
+     154844,
+     154827,
+     6023,
+     154828,
+     154841
+    ]
+   }
+  },
+  {
+   "name": "image-media-macro",
+   "request": {
+    "messages": [
+     {
+      "role": "user",
+      "content": [
+       {
+        "type": "text",
+        "text": "describe"
+       },
+       {
+        "type": "image_url",
+        "image_url": {
+         "url": "http://x/y.png"
+        }
+       }
+      ]
+     }
+    ],
+    "add_generation_prompt": true
+   },
+   "expect": {
+    "prompt": "[gMASK]<sop><|system|>Reasoning Effort: Max<|user|>describe<|begin_of_image|><|image|><|end_of_image|><|assistant|><think>",
+    "prompt_sha256": "2652c979e7ce4304b19be43dd40c8bec82a961426da82f7e80b6c661a9a2b93f",
+    "tokens": [
+     154822,
+     154824,
+     154826,
+     25062,
+     287,
+     29905,
+     371,
+     25,
+     7487,
+     154827,
+     12326,
+     154830,
+     154854,
+     154831,
+     154828,
+     154841
+    ]
+   }
+  }
+ ],
+ "out_of_scope_vectors": [
+  {
+   "name": "vision-tower-inference",
+   "reason": "Flash vision/audio tower and processor are a missing feature (STATE line), not changed by this PR; only the prompt-encoding media macro is covered here."
+  }
+ ]
+}

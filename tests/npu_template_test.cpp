@@ -36,6 +36,7 @@
 
 #include <cstdio>
 #include <fstream>
+#include <memory>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -145,6 +146,76 @@ void run_fixture(const std::string& path) {
     }
 }
 
+
+// Source-vector fixtures (tests/data/source_vectors/...): prompt bytes AND exact official token ids
+// through the production route (app/unified_prompt.h build_chat_prompt -> request_template_vars /
+// messages_for_template -> npu::render_chat_template, then npu::Tokenizer::encode). The fixture pins
+// the authors' template sha256 and provenance; expected tokens come from the authors' official
+// tokenizer with recorded flags (see provenance.tokenizer_call).
+void run_source_vectors(const std::string& path, const onebit::npu::Tokenizer* tok) {
+    const nlohmann::ordered_json fixture = nlohmann::ordered_json::parse(read_file(path));
+    const std::string name = path.substr(path.find_last_of('/') + 1);
+    const onebit::npu::ChatTemplate tmpl = template_of(fixture);
+    const std::string want_sha = fixture.at("template_sha256").get<std::string>();
+    check(tmpl.sha256 == want_sha,
+          name + ": template sha256 matches fixture provenance (" + tmpl.sha256.substr(0, 12) + "...)");
+    const std::string bos = fixture.at("provenance").value("bos_token", std::string());
+    const std::string eos = fixture.at("provenance").value("eos_token", std::string());
+    for (const auto& v : fixture.at("vectors")) {
+        const std::string label = name + " " + v.at("name").get<std::string>();
+        const std::string short_sha = tmpl.sha256.substr(0, 12);
+        try {
+            const std::string rendered = onebit::unified::build_chat_prompt(
+                v.at("request"), tmpl, bos, eos, /*route_opens_think=*/false, onebit::ThinkTemplate{});
+            const auto& ex = v.at("expect");
+            if (ex.contains("prompt")) {
+                const std::string want = ex.at("prompt").get<std::string>();
+                if (rendered == want) {
+                    check(true, label + ": prompt bytes match the authors' official template");
+                } else {
+                    size_t d = 0; while (d < rendered.size() && d < want.size() && rendered[d] == want[d]) ++d;
+                    check(false, label + ": prompt differs at byte " + std::to_string(d) + " (got " +
+                                     std::to_string(rendered.size()) + " B, want " + std::to_string(want.size()) +
+                                     " B) got=" + rendered.substr(d > 30 ? d - 30 : 0, 90) + " want=" +
+                                     want.substr(d > 30 ? d - 30 : 0, 90));
+                }
+            }
+            if (ex.contains("prompt_sha256")) {
+                const std::string got = onebit::sha256_hex(reinterpret_cast<const uint8_t*>(rendered.data()), rendered.size());
+                check(got == ex.at("prompt_sha256").get<std::string>(),
+                      label + ": prompt sha256 matches official render (" + got.substr(0, 12) + "...)");
+            }
+            if (ex.contains("tokens")) {
+                const std::vector<int> want = ex.at("tokens").get<std::vector<int>>();
+                if (!tok) {
+                    check(false, label + ": token-id vector needs --tokenizer FILE (official tokenizer.json)");
+                } else {
+                    const std::vector<int> got = tok->encode(rendered);
+                    if (got == want) {
+                        std::printf("ok   %s: ids=%zu template_sha=%s...\n", label.c_str(), got.size(), short_sha.c_str());
+                    } else {
+                        size_t d = 0; while (d < got.size() && d < want.size() && got[d] == want[d]) ++d;
+                        std::printf("FAIL %s: ids got %zu want %zu; first diff at %zu want %d got %d\n",
+                                    label.c_str(), got.size(), want.size(), d,
+                                    d < want.size() ? want[d] : -1, d < got.size() ? got[d] : -1);
+                        for (int side = 0; side < 2; ++side) {
+                            const std::vector<int>& vv = side ? got : want;
+                            std::printf("     %s[%zu..]:", side ? "got" : "want", d);
+                            size_t lo = d > 2 ? d - 2 : 0, hi = std::min(vv.size(), d + 3);
+                            for (size_t i = lo; i < hi; ++i)
+                                std::printf(" %d('%s')", vv[i], tok->decode(vv[i]).c_str());
+                            std::printf("\n");
+                        }
+                        ++failures;
+                    }
+                }
+            }
+        } catch (const std::exception& e) {
+            check(false, label + ": rendered (" + e.what() + ")");
+        }
+    }
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -159,17 +230,29 @@ int main(int argc, char** argv) {
         return 2;
     }
     std::string tokenizer_path;
+    for (int i = 1; i < argc; ++i)
+        if (std::string(argv[i]) == "--tokenizer" && i + 1 < argc) tokenizer_path = argv[i + 1];
+    std::unique_ptr<onebit::npu::Tokenizer> tokenizer;
+    if (!tokenizer_path.empty()) {
+        try {
+            tokenizer = std::make_unique<onebit::npu::Tokenizer>(tokenizer_path);
+        } catch (const std::exception& e) {
+            std::printf("FAIL cannot load tokenizer %s: %s\n", tokenizer_path.c_str(), e.what());
+            return 1;
+        }
+    }
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
-        if (a == "--tokenizer" && i + 1 < argc) {
-            tokenizer_path = argv[++i];
-            continue;
-        }
+        if (a == "--tokenizer") { ++i; continue; }
         // The default-thinking goldens carry OpenAI-shaped requests (`chat_template_kwargs`), so they go through
         // the route helper rather than `run_fixture`, which expands top-level request keys as template variables.
         if (a.find("gemma4.json") != std::string::npos || a.find("qwen3.json") != std::string::npos ||
             a.find("glm53_flash.json") != std::string::npos) {
             check_default_thinking(a);
+            continue;
+        }
+        if (a.find("source_vectors/") != std::string::npos) {
+            run_source_vectors(a, tokenizer.get());
             continue;
         }
         run_fixture(a);

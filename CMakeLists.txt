@@ -198,6 +198,18 @@ file(WRITE ${CMAKE_BINARY_DIR}/generated/template_pins_default.h
      "// generated from config/template-pins.json by CMakeLists.txt\n#pragma once\n"
      "static const char kDefaultTemplatePinsJson[] = R\"ONEBITTEMPLATE(${ONEBIT_TEMPLATE_PINS_JSON})ONEBITTEMPLATE\";\n")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/config/template-pins.json)
+# config/templates/*.chat_template.jinja: the authors' verbatim GLM-5.3 / GLM-5.3-Flash templates
+# (licences and provenance in config/templates/README.md), compiled in so 1bit serve can pass the
+# authors' template to llama-server (--chat-template) instead of the stale one in a third-party GGUF.
+file(READ ${CMAKE_SOURCE_DIR}/config/templates/glm-5.3-flash.chat_template.jinja ONEBIT_GLM53_FLASH_TEMPLATE)
+file(READ ${CMAKE_SOURCE_DIR}/config/templates/glm-5.3.chat_template.jinja ONEBIT_GLM53_TEMPLATE)
+file(WRITE ${CMAKE_BINARY_DIR}/generated/glm_templates_default.h
+     "// generated from config/templates/glm-5.3*.chat_template.jinja by CMakeLists.txt\n#pragma once\n"
+     "static const char kGlm53FlashChatTemplate[] = R\"ONEBITGLMTPL(${ONEBIT_GLM53_FLASH_TEMPLATE})ONEBITGLMTPL\";\n"
+     "static const char kGlm53ChatTemplate[] = R\"ONEBITGLMTPL(${ONEBIT_GLM53_TEMPLATE})ONEBITGLMTPL\";\n")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+     ${CMAKE_SOURCE_DIR}/config/templates/glm-5.3-flash.chat_template.jinja
+     ${CMAKE_SOURCE_DIR}/config/templates/glm-5.3.chat_template.jinja)
 # config/loom-routes.json (model -> Loom card for the GPU route, docs/loom-route.md) is compiled in the same way;
 # `serve --loom-routes FILE` replaces it. Shipped empty: every model takes the llama.cpp route until it passes the gate.
 file(READ ${CMAKE_SOURCE_DIR}/config/loom-routes.json ONEBIT_LOOM_ROUTES_JSON)

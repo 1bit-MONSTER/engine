@@ -370,3 +370,18 @@ EXL3 quantised models (ExLlamaV3, turboderp-org; https://github.com/turboderp-or
   shipped: the user reads a model they downloaded.
   License: ExLlamaV3 is MIT (Copyright (c) 2025 Turboderp).  This entry credits the format and its author, who do
   not endorse this implementation.
+
+-------------------------------------------------------------------------------
+GLM-5.3 and GLM-5.3-Flash chat templates (redistributed verbatim under config/templates/)
+-------------------------------------------------------------------------------
+zai-org/GLM-5.3-Flash chat template (config/templates/glm-5.3-flash.chat_template.jinja)
+  Source: https://huggingface.co/zai-org/GLM-5.3-Flash @ 83c03d317378f86f0a012f7c4cd48b6243c7e69b, chat_template.jinja
+  License: MIT — Copyright (c) 2026 Z.AI Co., Ltd. Complete notice: config/templates/GLM-5.3-Flash.LICENSE.
+
+zai-org/GLM-5.3 chat template (config/templates/glm-5.3.chat_template.jinja)
+  Source: https://huggingface.co/zai-org/GLM-5.3 @ ba32f8c19c8738e2c57c71798c601d477a7bf844, chat_template.jinja
+  License: GLM-5.3 License — Copyright (c) 2026 Z.AI. Complete notice: config/templates/GLM-5.3.LICENSE.
+  The licence permits copying and distributing the software (including configuration files and
+  documentation) with the copyright and permission notice kept; clause 2 requires a security review
+  from Z.AI before commercial use only for a Model-as-a-Service business with aggregate revenue above
+  US$10 billion in any 12 months. Contact: glmlicense@z.ai.

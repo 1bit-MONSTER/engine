@@ -43,6 +43,22 @@ set(ONEBIT_PATH_MAP_FLAGS
     CACHE STRING "Compiler flags that rewrite build-machine paths out of embedded strings")
 add_compile_options(${ONEBIT_PATH_MAP_FLAGS})
 
+# Optional CPU-build flag (draft; owner decides the default after v2026.52): ONEBIT_FP_CONTRACT_OFF=ON
+# compiles the engine and the in-process llama.cpp fork CPU C/C++ with -ffp-contract=off. What it
+# changes: it disables FMA contraction, so CPU bits differ from today's default build and every saved
+# reference-logits file stays tied to the build/flag set that produced it (do not compare across this
+# toggle). It makes gcc and clang agree bit-for-bit at the same -march/ISA (measured: 0/5390 evaldump
+# tensors differ on upstream 1579b025, 0/6570 on ZAYA1-8B with fork 6af31423e9; default gcc-vs-clang
+# differs on 4467/5390), but not across ISAs (znver4 vs x86-64-v3 still differs). Default OFF leaves
+# today's build unchanged.
+option(ONEBIT_FP_CONTRACT_OFF "Compile engine + in-process llama.cpp fork CPU C/C++ with -ffp-contract=off (compiler-independent bits at one -march; changes bits vs today's default)" OFF)
+if(ONEBIT_FP_CONTRACT_OFF)
+    add_compile_options(
+        "$<$<COMPILE_LANGUAGE:C>:-ffp-contract=off>"
+        "$<$<COMPILE_LANGUAGE:CXX>:-ffp-contract=off>")
+    message(STATUS "ONEBIT_FP_CONTRACT_OFF=ON: engine and in-process llama.cpp fork CPU compiled with -ffp-contract=off (changes CPU bits vs today; gcc/clang agree at the same -march; reference logits stay tied to this build)")
+endif()
+
 # The public binary drop (docs/releases.md): prebuilt proprietary parts for a source build outside
 # the org. Sets ONEBIT_BINARY_DROP_* and verifies the drop; a no-op when ONEBIT_BINARY_DROP is unset.
 include(cmake/binary_drop.cmake)

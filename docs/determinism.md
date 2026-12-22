@@ -46,6 +46,27 @@ floating-point sums over different quantised weights. That is the same class of 
 motivated a fixed reduction order in dedicated deterministic-operator stacks, and it is why a
 meaningful bitwise gate can only be asserted **within** one route, at a fixed batch composition.
 
+## Build flag `ONEBIT_FP_CONTRACT_OFF` (draft, OFF by default)
+
+`-DONEBIT_FP_CONTRACT_OFF=ON` compiles the engine and the in-process llama.cpp fork CPU C/C++ sources
+with `-ffp-contract=off`; the default stays unchanged (OFF keeps today's build byte-for-byte).
+
+- **Bits vs today:** it disables FMA contraction, so CPU logits and tokens are not bit-identical to
+today's default build. **Every saved reference-logits / KLD / gate file stays tied to the build and
+flag set that produced it:** do not compare a new build's logits against a saved reference made
+with the other setting (or a different compiler/ISA) as if they were the same reference; re-generate
+the reference or pair it with the build in use.
+- **Compiler-independent results (same `-march`/ISA):** with `-ffp-contract=off`, gcc and clang
+agree bit-for-bit at the same `-march` and `GGML_NATIVE=OFF` — 0/5390 evaldump tensors differed on
+upstream 1579b025 (base gcc-vs-clang: 4467/5390 differed, first at clang FMA contraction) and
+0/6570 on ZAYA1-8B Q4_K_M with fork 6af31423e9 (at both `znver4` and `x86-64-v3`). It is not
+ISA-independent: AVX-512 (`znver4`) vs no AVX-512 (`x86-64-v3`) still differed on 5408/6570
+tensors.
+- **Speed cost (measured, no measurable cost):** `-ffp-contract=off` vs default, clang 24,
+`-march=znver4`, our fork `ba8cc9a5a215` CPU: Qwen4 UD-Q4_K_M pp512 +1.02%, tg64 -0.34%; dense
+Qwen3.8-27B Q4_K_M pp medians -21.2%/+8.7%/-25.3% across runs (sign-flipping, ranges overlap) and
+tg64 -0.38%/+6.88%/+0.15%, all **inside spread**.
+
 ## Measured
 
 Qwen3-0.6B Q4_K_M, 8 prompts, 64 tokens each, greedy (`temperature 0`, `top_k 1`), fixed seed,

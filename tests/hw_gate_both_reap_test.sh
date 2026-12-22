@@ -65,9 +65,11 @@ dev=$(cat "$tmp/dev.got")
 eval "$(awk '/^own_descendants\(\) \{/,/^\}/' "$gate")"
 eval "$(awk '/^reap_leftovers\(\) \{/,/^\}/' "$gate")"
 sleep 60 & child=$!
-sleep 0.2
+# event: the child is visible in /proc before the reap walks it (no fixed settle sleep)
+for _i in $(seq 1 100); do [ -r "/proc/$child/stat" ] && break; sleep 0.05; done
 said=$(reap_leftovers 2>&1)
-sleep 0.5
+# event: the child is gone (poll the process table; a fixed 0.5 s sleep raced a slow KILL/reap under load)
+for _i in $(seq 1 200); do kill -0 "$child" 2> /dev/null || break; sleep 0.05; done
 if kill -0 "$child" 2>/dev/null; then bad "reap_leftovers left its child alive ($child)"; else ok "reap_leftovers kills a leftover child"; fi
 case "$said" in *"reaping leftover processes"*) ok "and names what it reaped: $(printf '%s' "$said" | head -1 | cut -c1-70)";;
   *) bad "reap_leftovers printed nothing: $said";; esac

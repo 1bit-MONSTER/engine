@@ -46,7 +46,7 @@ void check(bool ok, const std::string& what) {
 
 void write_text(const fs::path& p, const std::string& s) {
     fs::create_directories(p.parent_path());
-    std::ofstream f(p, std::ios::binary | std::ios::trunc);
+    std::ofstream f(p, std::ios::binary | std::ios::trunc);  // file-create-ok: the test's own synthetic fixture in its temp dir
     f.write(s.data(), static_cast<std::streamsize>(s.size()));
 }
 
@@ -76,7 +76,7 @@ void write_safetensors(const fs::path& path, const std::vector<SynthTensor>& ts)
         at += t.bytes.size();
     }
     const std::string h = header.dump();
-    std::ofstream f(path, std::ios::binary | std::ios::trunc);
+    std::ofstream f(path, std::ios::binary | std::ios::trunc);  // file-create-ok: the test's own synthetic safetensors fixture in its temp dir
     const std::string len = u64le(h.size());
     f.write(len.data(), 8);
     f.write(h.data(), static_cast<std::streamsize>(h.size()));

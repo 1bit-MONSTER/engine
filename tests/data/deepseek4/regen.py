@@ -15,10 +15,11 @@
 #
 # Writes the derived goldens in this directory with deepseek-ai's own encoder, so every expected string here is the
 # authors' output, never ours. test_input_N.json / test_output_N.txt are deepseek-ai's files verbatim
-# (DeepSeek-V4-Flash-DSpark@62af8fff encoding/tests, MIT, LICENSE here); the rest come from their encode_messages:
+# (DeepSeek-V4-Flash-0731@7872f01b encoding/tests, MIT, LICENSE here); the rest come from their encode_messages:
 #   case_N.prompt.txt   the serving prompt: every turn but the last, then the generation prompt
 #   case_2.keep.txt     vector 2 with an explicit drop_thinking=False (a request field over the default)
 #   case_2.chat.txt     vector 2 in chat mode (thinking off)
+#   case_2.high.txt     vector 2 with reasoning_effort="high", and case_2.max.txt with "max" (the 0731 release's levels)
 #
 # usage: python3 -I tests/data/deepseek4/regen.py PATH/TO/encoding_dsv4.py
 import copy, importlib.util, json, os, sys
@@ -51,4 +52,6 @@ for n in (1, 2):
 m = case(2)
 write("case_2.keep.txt", enc.encode_messages(copy.deepcopy(m), thinking_mode="thinking", drop_thinking=False))
 write("case_2.chat.txt", enc.encode_messages(copy.deepcopy(m), thinking_mode="chat"))
+for effort in ("high", "max"):
+    write(f"case_2.{effort}.txt", enc.encode_messages(copy.deepcopy(m), thinking_mode="thinking", reasoning_effort=effort))
 print("ok")

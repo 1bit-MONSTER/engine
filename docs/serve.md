@@ -1466,19 +1466,21 @@ produce it, serve hands the `llama-server` child the authors' encoding instead (
 
 | `general.architecture` | template serve uses | what it follows | why |
 |---|---|---|---|
-| `deepseek4` | [config/templates/deepseek4.jinja](../config/templates/deepseek4.jinja) (our own Jinja, compiled in) | deepseek-ai/DeepSeek-V4-Flash-DSpark@62af8fff `encoding/encoding_dsv4.py` (MIT) and its test vectors | antirez/deepseek-v4-gguf's files (both catalogue rows, template sha256 `872492071c22c8d2…`) fail two of the four vectors: a request with tools reads "help answer the user question" (the encoder: "the user's question"), and a multi-turn request keeps the reasoning of earlier turns, which the encoder drops |
+| `deepseek4` | [config/templates/deepseek4.jinja](../config/templates/deepseek4.jinja) (our own Jinja, compiled in) | deepseek-ai/DeepSeek-V4-Flash-0731@7872f01b `encoding/encoding_dsv4.py` (MIT) and its test vectors | antirez/deepseek-v4-gguf's files (both catalogue rows, template sha256 `872492071c22c8d2…`) fail two of the four vectors: a request with tools reads "help answer the user question" (the encoder: "the user's question"), and a multi-turn request keeps the reasoning of earlier turns, which the encoder drops |
 
 The load says so in one line after the template's sha256:
 
 ```
-1bit serve: chat template: deepseek4 uses config/templates/deepseek4.jinja (sha256=…, follows deepseek-ai/DeepSeek-V4-Flash-DSpark@62af8fff encoding/encoding_dsv4.py) in place of the GGUF's
+1bit serve: chat template: deepseek4 uses config/templates/deepseek4.jinja (sha256=…, follows deepseek-ai/DeepSeek-V4-Flash-0731@7872f01b encoding/encoding_dsv4.py) in place of the GGUF's
 ```
 
 The `template sha256=` line still names the GGUF's own template, so a pin keeps checking the file it was written
 for. What a user sets wins over the row: `LLAMA_ARG_CHAT_TEMPLATE` or `LLAMA_ARG_CHAT_TEMPLATE_FILE` in serve's
 environment reach the child unchanged and serve adds nothing. A request's own fields are template variables and
 win over its defaults the same way: `chat_template_kwargs` `enable_thinking` (or `thinking`, default off),
-`drop_thinking` (default on, as in the encoder) and `reasoning_effort` (`"max"` adds the encoder's prefix).
+`drop_thinking` (default on, as in the encoder) and `reasoning_effort` (`"high"` and `"max"` add the
+encoder's two prefixes; `"low"`, its default, adds none). The encoder is the 0731 release's, the one the published
+`...-0731.gguf` files are built from; it differs from the preview's only in those effort levels.
 
 Reach: the hrx and cpu routes, child and embedded alike. Not covered: a plan taken with `--print-backend-env`
 (Lemonade's own HRX recipe starts the backend from its own command line), the served-through route (Lemonade's

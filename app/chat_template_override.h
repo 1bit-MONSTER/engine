@@ -15,7 +15,7 @@
 //
 // The model authors' prompt encoding, for an architecture whose published GGUFs embed a template that does not
 // produce it (docs/serve.md "Chat template"). DeepSeek-V4 is the one: deepseek-ai ships a Python encoder and test
-// vectors, no Jinja (deepseek-ai/DeepSeek-V4-Flash-DSpark@62af8fff encoding/), and the template inside
+// vectors, no Jinja (deepseek-ai/DeepSeek-V4-Flash-0731@7872f01b encoding/), and the template inside
 // antirez/deepseek-v4-gguf's files (sha256 872492071c22c8d2..., both catalogue rows) fails two of the four vectors:
 // tool requests read "the user question" for "the user's question", and multi-turn requests keep the reasoning of
 // earlier turns, which the encoder drops. config/templates/deepseek4.jinja is our own Jinja written to the encoder,
@@ -50,7 +50,7 @@ struct OfficialTemplate {
 inline const OfficialTemplate* official_chat_template(const std::string& arch) {
     static const OfficialTemplate kDeepseek4{
         "deepseek4", kOfficialTemplateDeepseek4, "config/templates/deepseek4.jinja",
-        "deepseek-ai/DeepSeek-V4-Flash-DSpark@62af8fff encoding/encoding_dsv4.py"};
+        "deepseek-ai/DeepSeek-V4-Flash-0731@7872f01b encoding/encoding_dsv4.py"};
     if (arch == kDeepseek4.arch) return &kDeepseek4;
     return nullptr;
 }

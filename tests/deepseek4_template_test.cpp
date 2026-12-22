@@ -17,11 +17,12 @@
 // strings are deepseek-ai's (tests/data/deepseek4: their vectors 1 and 2 verbatim, and goldens their encoder wrote,
 // regen.py), never ours, and the renderer is the fork's own Jinja engine, the one the llama-server child runs.
 //
-// Cases, all from DeepSeek-V4-Flash-DSpark@62af8fff encoding/:
+// Cases, all from DeepSeek-V4-Flash-0731@7872f01b encoding/:
 //   vector 1 (system + tools, a tool call, its result, thinking): the whole conversation, and the serving prompt
 //     (every turn but the last, then the generation prompt). This is where "the user's question" lives.
 //   vector 2 (two user turns, thinking): the same two renders. This is the drop of the earlier turn's reasoning.
-//   vector 2 with an explicit drop_thinking=false (a request field beats the template's default), and in chat mode.
+//   vector 2 with an explicit drop_thinking=false (a request field beats the template's default), in chat mode,
+//     and with reasoning_effort "high" and "max" (the 0731 release's two prefixes; "low", the default, adds none).
 //
 // usage: deepseek4_template_test --data DIR (--builtin | --template FILE)
 //   --builtin renders the template serve compiles in; --template FILE renders FILE (tests/deepseek4_template_route.sh
@@ -143,6 +144,13 @@ int main(int argc, char** argv) {
                 expect(v + ": thinking off (chat mode)",
                        onebit::npu::render_chat_template(tmpl, msgs, false, chat, bos, eos),
                        slurp(data + "/case_2.chat.txt"));
+                for (const char* effort : {"high", "max"}) {
+                    nlohmann::ordered_json e = vars;
+                    e["reasoning_effort"] = effort;
+                    expect(v + ": a request's reasoning_effort=" + effort + " (the encoder's prefix for it)",
+                           onebit::npu::render_chat_template(tmpl, msgs, false, e, bos, eos),
+                           slurp(data + "/case_2." + effort + ".txt"));
+                }
             }
         }
     } catch (const std::exception& e) {

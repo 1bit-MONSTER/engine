@@ -1,0 +1,25 @@
+{
+ "schema": 1,
+ "provenance": {
+  "model": "deepseek-ai/DeepSeek-V4-Flash-0731",
+  "hf_repo": "deepseek-ai/DeepSeek-V4-Flash-0731",
+  "hf_revision": "7872f01b1d1fe23eabc4c98b48bffcef5a386062",
+  "license": "MIT, Copyright (c) 2023 DeepSeek (LICENSE here, the repository's own)",
+  "official_files": {
+   "encoding/encoding_dsv4.py": "abc0d26120250dda0ae077dc64aa28836026e61e970854aaeb792445e6a0dde6",
+   "encoding/tests/test_input_1.json": "10e0c074c977c3a80daab758af28219c6b1c2bd7f3f5cf2890c84b361cc32897",
+   "encoding/tests/test_output_1.txt": "9b366d9d2eac842a6e890594aac0b58648e5623717202b33497afadf03e26540",
+   "encoding/tests/test_input_2.json": "c44ae0db20fafff38a6021e8068d7ed6e28605d76cafd20be80b03398509f447",
+   "encoding/tests/test_output_2.txt": "ca66b01a1ac3a204bb032c928fb607d4877171e998a50f7f89f39fa821b75665",
+   "LICENSE": "f2c6c602815669d292889e5be8c802f2ed950653b77999b1584e8e6aed25d040"
+  },
+  "expected_from": "published-test-vector (test_output_N.txt verbatim) and official-encoder (case_*.txt, regen.py)",
+  "jinja_or_encoder": "encode_messages from encoding/encoding_dsv4.py @7872f01b; vectors 1-2 in thinking mode, as test_encoding_dsv4.py runs them",
+  "notes": "DeepSeek publishes no Jinja template and no token ids for these vectors. The third-party GGUF template (antirez/deepseek-v4-gguf, sha256 872492071c22c8d2...) is NOT the reference; it fails vectors 1 and 2."
+ },
+ "template_file": "config/templates/deepseek4.jinja",
+ "out_of_scope_vectors": {
+  "3": "roles latest_reminder and developer-with-tools, which DeepSeek's public API does not take; the template renders latest_reminder and developer but the llama.cpp message parser reshapes developer before the template",
+  "4": "a user turn's task field (<｜action｜>) and mask, internal classification tasks; not implemented"
+ }
+}

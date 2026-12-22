@@ -19,8 +19,8 @@
 # llama-server child ours instead. The row reads the plan serve really starts (--print-backend), takes the template
 # the child would render -- the one on its command line, else the GGUF's own -- and renders the vectors with it
 # (deepseek4_template_test --template). So the row is red wherever the child would still get the GGUF's template.
-#   - a deepseek4 GGUF: the child's template passes vectors 1 and 2 (whole conversation, serving prompt, and the
-#     request-field cases),
+#   - a deepseek4 GGUF: the child's template is config/templates/deepseek4.jinja byte for byte, and it passes
+#     vectors 1 and 2 (whole conversation, serving prompt, and the request-field cases),
 #   - a template the user named (LLAMA_ARG_CHAT_TEMPLATE_FILE or LLAMA_ARG_CHAT_TEMPLATE) wins: serve adds none,
 #   - another architecture keeps its own template: serve adds none.
 # No model, no device, no port: every case ends in the plan.
@@ -71,6 +71,8 @@ has_override() { python3 -c 'import json,sys; sys.exit(0 if "--chat-template" in
 plan ds4; rc=$?
 check "a deepseek4 GGUF plans a child (exit $rc)" '[ "$rc" = 0 ]'
 child_template "$scratch/child.jinja"
+check "the child's template is config/templates/deepseek4.jinja, byte for byte (sha256)" \
+    '[ "$(sha256sum <"$scratch/child.jinja" | cut -d" " -f1)" = "$(sha256sum <"$here/../config/templates/deepseek4.jinja" | cut -d" " -f1)" ]'
 "$tester" --data "$data" --template "$scratch/child.jinja" >"$scratch/render" 2>&1; rc=$?
 sed 's/^/    /' "$scratch/render"
 [ "$rc" = 77 ] && { echo "skip: this build has no chat-template renderer (ONEBIT_JINJA=OFF)"; exit 77; }

@@ -22,6 +22,7 @@
 #
 # One name per line, `#` comments allowed. A name that is not configured in this build (a row behind an option) is
 # reported by the census as absent, not as drift.
+deepseek4_template_route
 embed_serve
 http_guard
 lemond_onebit

@@ -61,9 +61,19 @@ if [ $? -ne 2 ]; then
     fi
     rm -f "$f"
 fi
-# a guard all the same: more than 3 ticks inside one second of uptime (read -t returning at once) -> sleep instead
-_sec= _same=0
+# a guard all the same: a tick that returns at once (read -t returning at once, or a fake sleep) twice in a row
+# in under 20 cs of uptime -> /bin/sleep for the rest of the run. Measuring the tick's own duration (uptime before/
+# after it) works on a loaded host too, where 4 ticks do not fit in one integer uptime second because each loop
+# also walks /proc; the old same-second count missed that case.
+_sec= _same=0 _fast=0
 guard() {
+    _u0=${1:-}
+    if [ -n "$_u0" ]; then
+        IFS=' .' read -r _s _f _x < "$P/uptime" 2> /dev/null || return 0
+        if [ $((_s * 100 + _f - _u0)) -lt 20 ]; then _fast=$((_fast + 1)); else _fast=0; fi
+        [ "$_fast" -ge 2 ] && { say "tick returned at once; falling back to /bin/sleep"; tick() { /bin/sleep 1 2> /dev/null || sleep 1; }; _fast=0; }
+        return 0
+    fi
     IFS=' .' read -r _now _x < "$P/uptime" 2> /dev/null || return 0
     if [ "$_now" = "$_sec" ]; then _same=$((_same + 1)); else _sec=$_now _same=0; fi
     [ "$_same" -gt 3 ] && { say "tick returned at once; falling back to /bin/sleep"; tick() { /bin/sleep 1 2> /dev/null || sleep 1; }; _same=0; }
@@ -149,7 +159,8 @@ while [ -d "$P/$root" ]; do
             _r=${_l##*) }; case ${_r%% *} in D|R) _c=${_st%/stat}; _c=${_c##*/}; st_of "$_c"; say "task $_c [$c] state $s"; stacks "$_c" ;; esac
         done
     fi
-    tick; guard
+    _u0=; IFS=' .' read -r _s _f _x < "$P/uptime" 2> /dev/null && _u0=$((_s * 100 + _f))
+    tick; guard "$_u0"
 done
 say "rc.shutdown $root finished"
 exit 0

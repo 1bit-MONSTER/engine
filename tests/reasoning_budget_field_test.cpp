@@ -30,6 +30,7 @@ using nlohmann::json;
 }  // namespace
 
 int main() {
+    using onebit::effective_reasoning_budget;
     using onebit::parse_reasoning_budget;
     using onebit::reasoning_budget_refusal;
     const std::string route = "this NPU route";
@@ -84,6 +85,28 @@ int main() {
     }
     // a non-object body: no refusal here (the route's own JSON check answers that)
     check("a non-object body is not this helper's refusal", reasoning_budget_refusal(json::array(), route).empty());
+
+    // effective_reasoning_budget: the request field applied over the route's --reasoning-budget default.
+    // Same rule as llama-server: only present && tokens != -1 overrides; -1/absent/null -> route default;
+    // 0 and N > 0 override a CLI default. A mutant dropping `&& r.tokens != -1` must fail here.
+    check("effective budget: absent field + no CLI default -> -1",
+          effective_reasoning_budget(parse_reasoning_budget(json::object()), -1) == -1);
+    check("effective budget: absent field + CLI default 5 -> 5",
+          effective_reasoning_budget(parse_reasoning_budget(json::object()), 5) == 5);
+    check("effective budget: null field + CLI default 5 -> 5",
+          effective_reasoning_budget(parse_reasoning_budget(json{{"reasoning_budget_tokens", nullptr}}), 5) == 5);
+    check("effective budget: -1 field + CLI default 8 -> 8",
+          effective_reasoning_budget(parse_reasoning_budget(json{{"reasoning_budget_tokens", -1}}), 8) == 8);
+    check("effective budget: alias -1 field + CLI default 8 -> 8",
+          effective_reasoning_budget(parse_reasoning_budget(json{{"thinking_budget_tokens", -1}}), 8) == 8);
+    check("effective budget: -1 field + no CLI default -> -1",
+          effective_reasoning_budget(parse_reasoning_budget(json{{"reasoning_budget_tokens", -1}}), -1) == -1);
+    check("effective budget: 0 field + CLI default 8 -> 0",
+          effective_reasoning_budget(parse_reasoning_budget(json{{"reasoning_budget_tokens", 0}}), 8) == 0);
+    check("effective budget: N field + CLI default 8 -> N",
+          effective_reasoning_budget(parse_reasoning_budget(json{{"reasoning_budget_tokens", 12}}), 8) == 12);
+    check("effective budget: alias N field + CLI default 8 -> N",
+          effective_reasoning_budget(parse_reasoning_budget(json{{"thinking_budget_tokens", 3}}), 8) == 3);
 
     if (failures == 0) { std::printf("reasoning_budget_field: ok\n"); return 0; }
     std::printf("reasoning_budget_field: %d FAILED\n", failures);

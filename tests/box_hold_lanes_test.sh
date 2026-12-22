@@ -288,11 +288,22 @@ kill "$sp" 2> /dev/null; rm -f "$T/run/fakesvc.pid"
 # 16. an unkillable leftover: KILLed once, then one STUCK line
 reset; : > "$T/locks/box-hold.log"; rm -f "$T/locks/box-reaped"
 export BOX_HOLD_TEST_KILL=true BOX_HOLD_STUCK_S=1 BOX_HOLD_REAP_GRACE_S=0
-BOX_HOLD_WHO=cl-stuck sh "$BH" gpu sh -c 'setsid sleep 30 & echo $! > '"$T"'/s.pid; sleep 0.2'
+# a long-lived fake unkillable leftover (the real KILL is a no-op under BOX_HOLD_TEST_KILL): the test removes it
+# after the STUCK event instead of relying on a fixed 30 s sleep expiring (under freeze/load the old 10 s poll timed
+# out first, the sleep expired during the arm, and the next ticket logged a second TERM, then KILL).
+BOX_HOLD_WHO=cl-stuck sh "$BH" gpu sh -c 'setsid sleep 300 & echo $! > '"$T"'/s.pid; sleep 0.2'
 up=$(cat "$T/s.pid" 2> /dev/null)
-# the STUCK line comes STUCK_S (1 s) after the KILL; poll for it instead of betting on 1.2 s (a loaded box outran that)
-for _i in $(seq 1 200); do grep -q "STUCK: the box lock is held by $up(sleep, state" "$T/locks/box-hold.log" 2> /dev/null && break; sleep 0.05; done
-BOX_HOLD_WHO=cl-next3 sh "$BH" gpu true 2> "$T/e16"; BOX_HOLD_WHO=cl-next4 sh "$BH" gpu true 2>> "$T/e16"
+# next3's head scan sees the reaped leftover and emits the ONE STUCK line (STUCK_S=1); run it now and wait for that
+# event + the driver-reset message on its stderr before removing the leftover so next3 can proceed.
+BOX_HOLD_WHO=cl-next3 sh "$BH" gpu true 2> "$T/e16" & p3=$!
+_i=0
+while [ "$_i" -lt 600 ]; do
+    grep -q "STUCK: the box lock is held by $up(sleep, state" "$T/locks/box-hold.log" 2> /dev/null &&
+        grep -q "needs a driver reset or a reboot" "$T/e16" 2> /dev/null && break
+    sleep 0.1; _i=$((_i + 1))
+done
+kill "$up" 2> /dev/null; wait "$p3" 2> /dev/null
+BOX_HOLD_WHO=cl-next4 sh "$BH" gpu true 2>> "$T/e16"
 [ "$(grep -c "still alive after KILL" "$T/locks/box-hold.log")" = 1 ] && [ "$(grep -c "STUCK: the box lock is held by $up(sleep, state" "$T/locks/box-hold.log")" = 1 ] \
   && grep -q "needs a driver reset or a reboot" "$T/e16" && [ "$(grep -c "TERM, then KILL" "$T/locks/box-hold.log")" = 1 ] \
   && ok "an unkillable leftover: signalled once, then ONE STUCK line naming its state (not retried every end)" || bad "stuck: [$(cat "$T/locks/box-hold.log")]"

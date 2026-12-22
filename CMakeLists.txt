@@ -1198,6 +1198,13 @@ if(ONEBIT_LLAMA_INPROC)
     if(TEST llama_inproc)
         set_tests_properties(llama_inproc PROPERTIES SKIP_RETURN_CODE 77)   # no numpy or gguf-py: a skip
     endif()
+    # reasoning_budget_tokens end to end on `1bit serve` (default .gguf route) and `1bit llama-serve`: a tiny
+    # synthetic thinking model built in the test (no checkpoint on disk, CPU only) covers the budget closing the
+    # think block, the 400 refusal on raw completions, the --reasoning-budget CLI default and the request override.
+    add_python_test(reasoning_budget_e2e ${CMAKE_SOURCE_DIR}/tests/reasoning_budget_e2e_test.py $<TARGET_FILE:onebit>)
+    if(TEST reasoning_budget_e2e)
+        set_tests_properties(reasoning_budget_e2e PROPERTIES SKIP_RETURN_CODE 77)   # no numpy or gguf-py: a skip
+    endif()
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         # NOTE: cmake/hrx.cmake is included later in this file, so TARGET llama_hrx is not defined yet here;
         # _onebit_embed_hrx_external (set with the onebit target above) is the condition.

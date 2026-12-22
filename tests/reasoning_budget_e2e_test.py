@@ -168,7 +168,9 @@ class Server:
         # serve prints "1bit serve: ready on http://127.0.0.1:PORT" once the embedded llama-server answers; its own
         # "listening on http://127.0.0.1:PORT" line comes first on a different (internal) port, so match serve's line.
         marker = port_marker if mode == "serve" else "listening on http://127.0.0.1:"
-        deadline = time.time() + 180
+        # Event wait (the server's own ready line) with a generous deadline: a loaded CI runner can take much
+        # longer than a quiet box to start the embedded server; this is never a fixed sleep.
+        deadline = time.time() + 600
         while time.time() < deadline:
             if self.proc.poll() is not None:
                 break

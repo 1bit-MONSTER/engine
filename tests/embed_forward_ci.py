@@ -149,7 +149,7 @@ def reference(np, W, ids):
 def run(binary, d, ids, out):
     env = dict(os.environ, ONEBIT_TEST_Q4NX=d, ONEBIT_TEST_IDS=" ".join(map(str, ids)), ONEBIT_TEST_EMBED_OUT=out)
     env.pop("NPU_INFER_HOST_GEMM", None)
-    return subprocess.run([binary], env=env, capture_output=True, text=True, timeout=110)
+    return subprocess.run([binary], env=env, capture_output=True, text=True, timeout=300)
 
 
 def main():

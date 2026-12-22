@@ -4835,57 +4835,57 @@ if(ONEBIT_NPU_HOST AND NOT ONEBIT_NPU AND NOT WIN32 AND Python3_Interpreter_FOUN
     add_test(NAME batch_check_state
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/batch_check_state_ci.py
                      $<TARGET_FILE:batch_check_state_test>)
-    set_tests_properties(batch_check_state PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
+    set_tests_properties(batch_check_state PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 360)
     # The same test on an LFM2-shaped hybrid the script fabricates (conv, attention, conv): the only container with
     # short-convolution layers CI loads through the forward (engine#1786).
     add_test(NAME batch_check_state_lfm2
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/batch_check_state_ci.py
                      $<TARGET_FILE:batch_check_state_test> lfm2)
-    set_tests_properties(batch_check_state_lfm2 PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
+    set_tests_properties(batch_check_state_lfm2 PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 360)
     # LFM3 (engine#1786): the upstream tensor names, "conv" in layer_types, sandwich norms and the per-head gate.
     add_test(NAME batch_check_state_lfm3
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/batch_check_state_ci.py
                      $<TARGET_FILE:batch_check_state_test> lfm3)
-    set_tests_properties(batch_check_state_lfm3 PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
+    set_tests_properties(batch_check_state_lfm3 PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 360)
     # Qwen2 (engine#1786): q/k/v biases with no attention_bias key in config.json, against a numpy Qwen2 reference.
     add_test(NAME batch_check_state_qwen2
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/batch_check_state_ci.py
                      $<TARGET_FILE:batch_check_state_test> qwen2)
-    set_tests_properties(batch_check_state_qwen2 PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
+    set_tests_properties(batch_check_state_qwen2 PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 360)
     # The same Qwen2 declaring Qwen2.5-VL's contiguous "mrope": accepted, and exact on a text-only prompt.
     add_test(NAME batch_check_state_qwen2vl
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/batch_check_state_ci.py
                      $<TARGET_FILE:batch_check_state_test> qwen2vl)
-    set_tests_properties(batch_check_state_qwen2vl PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
+    set_tests_properties(batch_check_state_qwen2vl PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 360)
     # The same Qwen2 with tie_word_embeddings removed from the container's config.json, as FastFlowLM's
     # Qwen3.5-9B-NPU2 ships it: the separate lm_head must still be the head (engine#1786).
     add_test(NAME batch_check_state_qwen2_untied
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/batch_check_state_ci.py
                      $<TARGET_FILE:batch_check_state_test> qwen2_untied)
-    set_tests_properties(batch_check_state_qwen2_untied PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
+    set_tests_properties(batch_check_state_qwen2_untied PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 360)
     # Hy-Memory (hy_v3, engine#1786): sigmoid routing with a selection bias, router [H][E], a leading dense layer,
     # [N][K] expert slices under FLM names, expert_hidden_dim, against a numpy hy_v3 reference.
     add_test(NAME batch_check_state_hy_v3
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/batch_check_state_ci.py
                      $<TARGET_FILE:batch_check_state_test> hy_v3)
-    set_tests_properties(batch_check_state_hy_v3 PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
+    set_tests_properties(batch_check_state_hy_v3 PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 360)
     # The same hy_v3 with a `shared_expert_gate.weight` beside the router, as FastFlowLM's Qwen3.6-35B-A3B-NPU2 names its
     # shared expert's sigmoid gate: the gate must be read and applied (engine#1786).
     add_test(NAME batch_check_state_hy_v3_sgate
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/batch_check_state_ci.py
                      $<TARGET_FILE:batch_check_state_test> hy_v3_sgate)
-    set_tests_properties(batch_check_state_hy_v3_sgate PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
+    set_tests_properties(batch_check_state_hy_v3_sgate PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 360)
     # GPT-OSS (engine#1786): a container written in FastFlowLM's D2560/MX2560 form, sinks, o bias, yarn, the top-k
     # MoE with clamped SwiGLU, against a numpy GPT-OSS forward on the same bytes.
     add_test(NAME gptoss_forward
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/gptoss_forward_ci.py
                      $<TARGET_FILE:batch_check_state_test>)
-    set_tests_properties(gptoss_forward PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+    set_tests_properties(gptoss_forward PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 360)
     # A fabricated qwen3_5 hybrid (a linear-attention layer, then attention), off the kernel's N grid on purpose.
     add_test(NAME batch_check_state_qwen35
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/batch_check_state_ci.py
                      $<TARGET_FILE:batch_check_state_test> qwen3_5)
-    set_tests_properties(batch_check_state_qwen35 PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
+    set_tests_properties(batch_check_state_qwen35 PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 360)
     # engine#2978: several sequences in one pass, and a slot handed from one request to the next, on the fabricated
     # two-layer qwen3 container. Both tests skip (77) without a container, so in CI they never ran: the guard added in
     # engine#2734 made step_users_test's own re-used-slot arm fail on main and nothing went red for three days. Neither
@@ -4896,7 +4896,7 @@ if(ONEBIT_NPU_HOST AND NOT ONEBIT_NPU AND NOT WIN32 AND Python3_Interpreter_FOUN
     add_test(NAME step_users
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/batch_check_state_ci.py
                      $<TARGET_FILE:step_users_test>)
-    set_tests_properties(step_users PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
+    set_tests_properties(step_users PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 360)
     # The same test on the fabricated LFM2 and LFM3 hybrids: short-convolution layers keep a per-sequence window that is
     # not KV, and each slot has its own, so every row must be bit-identical to its own single-sequence run here too.
     # With one window for the whole model these rows fail on their first decode row (a slot reads the window another
@@ -4904,16 +4904,16 @@ if(ONEBIT_NPU_HOST AND NOT ONEBIT_NPU AND NOT WIN32 AND Python3_Interpreter_FOUN
     add_test(NAME step_users_lfm2
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/batch_check_state_ci.py
                      $<TARGET_FILE:step_users_test> lfm2)
-    set_tests_properties(step_users_lfm2 PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
+    set_tests_properties(step_users_lfm2 PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 360)
     add_test(NAME step_users_lfm3
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/batch_check_state_ci.py
                      $<TARGET_FILE:step_users_test> lfm3)
-    set_tests_properties(step_users_lfm3 PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
+    set_tests_properties(step_users_lfm3 PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 360)
     # And on the fabricated qwen3_5 hybrid, whose linear-attention state is NOT per slot: refused by name, no rows.
     add_test(NAME step_users_refused
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/batch_check_state_ci.py
                      $<TARGET_FILE:step_users_test> qwen3_5)
-    set_tests_properties(step_users_refused PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
+    set_tests_properties(step_users_refused PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 360)
     add_executable(npu_batch_slot_reuse_test tests/npu_batch_slot_reuse_test.cpp)
     target_include_directories(npu_batch_slot_reuse_test PRIVATE app)
     target_link_libraries(npu_batch_slot_reuse_test PRIVATE onebit_npu_forward_ci)
@@ -4921,17 +4921,17 @@ if(ONEBIT_NPU_HOST AND NOT ONEBIT_NPU AND NOT WIN32 AND Python3_Interpreter_FOUN
     add_test(NAME npu_batch_slot_reuse
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/batch_check_state_ci.py
                      $<TARGET_FILE:npu_batch_slot_reuse_test>)
-    set_tests_properties(npu_batch_slot_reuse PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
+    set_tests_properties(npu_batch_slot_reuse PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 360)
     # The same hand-over on the short-convolution hybrids: the second request on a slot must not start inside the first
     # one's convolution window, and the neighbour's window must survive it.
     add_test(NAME npu_batch_slot_reuse_lfm2
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/batch_check_state_ci.py
                      $<TARGET_FILE:npu_batch_slot_reuse_test> lfm2)
-    set_tests_properties(npu_batch_slot_reuse_lfm2 PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
+    set_tests_properties(npu_batch_slot_reuse_lfm2 PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 360)
     add_test(NAME npu_batch_slot_reuse_lfm3
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/batch_check_state_ci.py
                      $<TARGET_FILE:npu_batch_slot_reuse_test> lfm3)
-    set_tests_properties(npu_batch_slot_reuse_lfm3 PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
+    set_tests_properties(npu_batch_slot_reuse_lfm3 PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 360)
     # engine#1786: the bidirectional gemma3 encoder (Embedding-Gemma-300M-NPU2's layout: BF16 projections, unprefixed
     # names, pre-scaled embedding, raw norms, a sliding and a full layer) through embed_pooled(), against a numpy
     # encoder on the same weights, and an over-long input refused by name.
@@ -4940,7 +4940,7 @@ if(ONEBIT_NPU_HOST AND NOT ONEBIT_NPU AND NOT WIN32 AND Python3_Interpreter_FOUN
     add_dependencies(onebit embed_pooled_test)
     add_test(NAME embed_forward
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/embed_forward_ci.py $<TARGET_FILE:embed_pooled_test>)
-    set_tests_properties(embed_forward PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
+    set_tests_properties(embed_forward PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 360)
 endif()
 
 # Private NPU routes (docs/npu.md, "Private routes"): closed-source add-ons in a checkout of

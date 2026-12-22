@@ -393,6 +393,13 @@ def main(argv):
                   "llama-serve: request 8 overrides --reasoning-budget 5",
                   f"status {st} reasoning {r!r}")
 
+            st, b = ls.chat(dict(base, max_tokens=20, reasoning_budget_tokens=-1))
+            m = msg_of(st, b)
+            r, c = m.get("reasoning_content") or "", m.get("content") or ""
+            check(st == 200 and r == "A" * 5 and c == "A" * 13,
+                  "llama-serve: request -1 means 'use the server default' (--reasoning-budget 5 still applies)",
+                  f"status {st} reasoning {r!r} content {c!r}")
+
             st, raw = ls.post("/v1/completions", {"model": "tiny-think", "prompt": "hi", "max_tokens": 5,
                                                   "reasoning_budget_tokens": 8})
             err = error_message(raw)

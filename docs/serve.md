@@ -1057,21 +1057,36 @@ without a GPU.
 
 ## Sampling defaults
 
-`registry/sampling-defaults.json` carries the authors' recommended sampling defaults per model family, each
-entry citing the authors' own `generation_config.json` or model card. serve compiles that file in (like
-`config/template-pins.json`) and fills in **only fields the request omits** before forwarding:
+`registry/sampling-defaults.json` carries the authors' recommended sampling defaults per model family and mode,
+each entry citing the authors' own `generation_config.json` or model card lines. serve compiles that file in
+(like `config/template-pins.json`) and fills in **only fields the request omits** before forwarding:
+`temperature`, `top_p`, `top_k`, `min_p`, `presence_penalty`, `frequency_penalty` and `repeat_penalty`.
 
-- Qwen3 thinking families: `temperature 0.6`, `top_p 0.95`, `top_k 20`; Qwen3-*-Instruct-2507: `0.7 / 0.8 / 20`;
-  Qwen3.6, Qwen3.8 and Qwen4: `temperature 1.0`, `top_p 0.95`, `top_k 20`; `min_p 0`.
-- Gemma 3 and Gemma 4: `temperature 1.0`, `top_p 0.95`, `top_k 64`; `min_p 0`.
-- GLM-5.3: `temperature 1.0`, `top_p 0.95`, `top_k 0`; `min_p 0`.
-- DeepSeek-V4/V4.1: `temperature 1.0`, `top_p 1.0`, `top_k 0`; `min_p 0`.
+- Qwen3 thinking families: `temperature 0.6`, `top_p 0.95`, `top_k 20`; non-thinking
+  (`chat_template_kwargs.enable_thinking: false`): `0.7 / 0.8 / 20`; `min_p 0`, penalties `0/0/1.0`.
+  Qwen3-*-Instruct-2507 is non-thinking only: `0.7 / 0.8 / 20`.
+- Qwen3.6: thinking general `1.0 / 0.95 / 20` (`presence_penalty 0.0` for 27B, `1.5` for 35B-A3B);
+  non-thinking `0.7 / 0.8 / 20` with `presence_penalty 1.5`; `min_p 0`, `frequency_penalty 0`,
+  `repeat_penalty 1.0`. The task-specific "precise coding" recommendation (`temperature 0.6`) is not a
+  request mode and is not auto-selected.
+- Qwen3.8 and Qwen4: thinking `1.0 / 0.95 / 20`, `presence_penalty 0.0`; non-thinking
+  (`enable_thinking: false`, or `reasoning_effort: "off"` for Qwen4) `0.7 / 0.8 / 20`,
+  `presence_penalty 1.5`; `min_p 0`, `frequency_penalty 0`, `repeat_penalty 1.0`.
+- Gemma 3 and Gemma 4: `temperature 1.0`, `top_p 0.95`, `top_k 64`; `min_p 0`, penalties `0/0/1.0`.
+- GLM-5.3: `temperature 1.0`, `top_p 0.95`, `top_k 0`; `min_p 0`, penalties `0/0/1.0`.
+- DeepSeek-V4/V4.1: `temperature 1.0`, `top_p 1.0`, `top_k 0`; `min_p 0`, penalties `0/0/1.0`.
 
-A field the request sends always wins, including an explicit `top_p: 1` or `top_k: 0`. A request naming
-`temperature <= 0` is left greedy (the `temperature 0` `top_k: 1` short-circuit above) and never receives a
-default `top_p` or `min_p`. Models with no matching registry entry keep the engine's previous untouched
-forwarding. The route logs one `1bit serve: sampling defaults <family>: ...` line at load, and
-`tests/sampling_defaults.sh` covers defaults, per-field overrides, greedy requests and an unregistered model.
+A field the request sends always wins, including an explicit `top_p: 1`, `top_k: 0` or penalty value. A
+request naming `temperature <= 0` is left greedy (the `temperature 0` `top_k: 1` short-circuit above) and
+never receives a default `top_p`, `min_p` or penalty. Models with no matching registry entry keep the
+engine's previous untouched forwarding. The route logs one `1bit serve: sampling defaults <family>: ...`
+line at load (both default and non-thinking blocks). `tests/sampling_defaults.sh` checks the defaults,
+per-field overrides, greedy requests, mode selection and an unregistered model end-to-end against
+`tests/data/source_vectors/sampling-defaults/families.json` (authors' generation_config/README values);
+ctest `sampling_source_vectors` checks the same fixture through the production resolver, renders the official
+Qwen3-8B template thinking and non-thinking prompts through `app/npu_template.h`, tokenizes both through
+`npu::Tokenizer` against the official tokenizers ids, and checks that omitted-field filling preserves the
+caller's JSON key order.
 
 ## Multi-token prediction (`--mtp`)
 

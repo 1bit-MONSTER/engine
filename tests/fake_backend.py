@@ -255,7 +255,10 @@ class H(BaseHTTPRequestHandler):
                              "fake_top_k": req.get("top_k", None),
                              "fake_top_p": req.get("top_p", None),
                              "fake_min_p": req.get("min_p", None),
-                             "fake_temperature": req.get("temperature", None)})
+                             "fake_temperature": req.get("temperature", None),
+                             "fake_presence_penalty": req.get("presence_penalty", None),
+                             "fake_frequency_penalty": req.get("frequency_penalty", None),
+                             "fake_repeat_penalty": req.get("repeat_penalty", None)})
             # "fake_exit": N: the backend exits with status N shortly after this reply, on its own
             # (a crashed backend; serve must notice and not wait its SIGTERM grace for a dead pid)
             if "fake_exit" in req:

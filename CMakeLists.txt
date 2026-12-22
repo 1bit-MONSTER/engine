@@ -3414,6 +3414,24 @@ else()
     set_tests_properties(npu_template PROPERTIES SKIP_RETURN_CODE 77)
 endif()
 
+# registry/sampling-defaults.json source vectors (shared source-fix spec
+# ~/briefs/SOURCE-FIX-TESTS.md §3C): the authors' sampling blocks are asserted through the
+# production resolver and the official Qwen3-8B template prompt is rendered through
+# app/npu_template.h. Device-free; ONEBIT_JINJA=OFF reports skip 77 (the prompt render is the
+# only part needing the renderer).
+add_executable(sampling_source_vectors_test tests/sampling_source_vectors_test.cpp)
+target_include_directories(sampling_source_vectors_test PRIVATE ${CMAKE_SOURCE_DIR}/app ${CMAKE_SOURCE_DIR}/npu
+                            ${CMAKE_SOURCE_DIR}/npu/forward/include ${CMAKE_BINARY_DIR}/generated)
+target_link_libraries(sampling_source_vectors_test PRIVATE onebit_npu nlohmann_json::nlohmann_json)
+if(ONEBIT_JINJA)
+    target_link_libraries(sampling_source_vectors_test PRIVATE onebit_jinja)
+    target_compile_definitions(sampling_source_vectors_test PRIVATE ONEBIT_JINJA=1)
+endif()
+add_test(NAME sampling_source_vectors
+         COMMAND sampling_source_vectors_test ${CMAKE_SOURCE_DIR}/tests/data/source_vectors/sampling-defaults/families.json)
+set_tests_properties(sampling_source_vectors PROPERTIES SKIP_RETURN_CODE 77)
+add_dependencies(onebit sampling_source_vectors_test)
+
 # `1bit unified`'s wait for the single NPU (app/npu_queue.h, engine#1024): bounded, and a queued request says so
 # instead of leaving a stream silent past the proxy's no-data timer. Device-free.
 add_executable(npu_queue_test tests/npu_queue_test.cpp)

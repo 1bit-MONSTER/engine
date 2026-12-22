@@ -1,81 +1,280 @@
 {
-  "about": "Authors' recommended sampling defaults, carried per model family and applied by 1bit serve only when the request omits the field. Each entry cites the authors' own file and lines; a third-party GGUF is never the reference. Sources checked in ~/briefs/SOURCE-CHECK-QWEN.md, SOURCE-CHECK-GEMMA.md, SOURCE-CHECK-GLM.md and DEEPSEEK-SOURCE-FACTS.md. Fields absent from the authors' generation_config (e.g. top_k/min_p for GLM/DeepSeek) are recorded as 0/off so the engine's own truncation defaults do not narrow the authors' distribution.",
+  "about": "Authors' recommended sampling defaults, carried per model family/mode and applied by 1bit serve only when the request omits the field. Each entry cites the authors' own file and lines; a third-party GGUF is never the reference. Sources checked in ~/briefs/SOURCE-CHECK-QWEN.md, SOURCE-CHECK-GEMMA.md, SOURCE-CHECK-GLM.md and DEEPSEEK-SOURCE-FACTS.md. Fields absent from the authors' generation_config (e.g. top_k/min_p for GLM/DeepSeek; penalties for all) are recorded as 0/off or the documented default so the engine's own truncation defaults do not narrow the authors' distribution. `non_thinking` is applied when the request selects non-thinking mode (`chat_template_kwargs.enable_thinking:false`, top-level `enable_thinking:false`, or `reasoning_effort:\"off\"`); omitted mode uses the authors' default (thinking for Qwen3/3.6/3.8/4, non-thinking for Qwen3-4B-Instruct-2507).",
   "models": [
     {
       "id": "qwen3",
       "match": {
-        "patterns": ["qwen3-0.6b", "qwen3-1.7b", "qwen3-4b", "qwen3-8b", "qwen3-14b", "qwen3-32b", "qwen3-30b-a3b"]
+        "patterns": [
+          "qwen3-0.6b",
+          "qwen3-1.7b",
+          "qwen3-4b",
+          "qwen3-8b",
+          "qwen3-14b",
+          "qwen3-32b",
+          "qwen3-30b-a3b"
+        ]
       },
-      "sampling": {"temperature": 0.6, "top_p": 0.95, "top_k": 20, "min_p": 0.0},
-      "source": "Qwen/Qwen3-8B@b968826d9c46dd6066d109eabc6255188de91218 generation_config.json:9-11 (temperature 0.6, top_k 20, top_p 0.95); same values in Qwen3-0.6B/1.7B/4B/14B/32B/30B-A3B generation_config.json; README.md:327-328"
+      "sampling": {
+        "temperature": 0.6,
+        "top_p": 0.95,
+        "top_k": 20,
+        "min_p": 0.0,
+        "presence_penalty": 0.0,
+        "frequency_penalty": 0.0,
+        "repeat_penalty": 1.0
+      },
+      "source": "Qwen/Qwen3-8B@b968826d9c46dd6066d109eabc6255188de91218 generation_config.json:9-11 (temperature 0.6, top_k 20, top_p 0.95); README.md:129,148,327-329 (thinking 0.6/0.95/20/0; non-thinking 0.7/0.8/20/0; presence_penalty 0-2 tunable default 0.0); same generation_config values in Qwen3-0.6B/1.7B/4B/14B/32B/30B-A3B",
+      "non_thinking": {
+        "temperature": 0.7,
+        "top_p": 0.8,
+        "top_k": 20,
+        "min_p": 0.0,
+        "presence_penalty": 0.0,
+        "frequency_penalty": 0.0,
+        "repeat_penalty": 1.0
+      }
     },
     {
       "id": "qwen3-instruct-2507",
       "match": {
-        "patterns": ["qwen3-4b-instruct-2507", "qwen3-30b-a3b-instruct-2507"]
+        "patterns": [
+          "qwen3-4b-instruct-2507",
+          "qwen3-30b-a3b-instruct-2507"
+        ]
       },
-      "sampling": {"temperature": 0.7, "top_p": 0.8, "top_k": 20, "min_p": 0.0},
-      "source": "Qwen/Qwen3-4B-Instruct-2507@cdbee75f17c01a7cc42f958dc650907174af0554 generation_config.json:9-11 (temperature 0.7, top_k 20, top_p 0.8); README.md:188"
+      "sampling": {
+        "temperature": 0.7,
+        "top_p": 0.8,
+        "top_k": 20,
+        "min_p": 0.0,
+        "presence_penalty": 0.0,
+        "frequency_penalty": 0.0,
+        "repeat_penalty": 1.0
+      },
+      "source": "Qwen/Qwen3-4B-Instruct-2507@cdbee75f17c01a7cc42f958dc650907174af0554 generation_config.json:9-11 (temperature 0.7, top_k 20, top_p 0.8); README.md:35,188-189 (non-thinking only; presence_penalty 0-2 tunable default 0.0)"
+    },
+    {
+      "id": "qwen3.6-27b",
+      "match": {
+        "patterns": [
+          "qwen3.6-27b"
+        ]
+      },
+      "sampling": {
+        "temperature": 1.0,
+        "top_p": 0.95,
+        "top_k": 20,
+        "min_p": 0.0,
+        "presence_penalty": 0.0,
+        "frequency_penalty": 0.0,
+        "repeat_penalty": 1.0
+      },
+      "source": "Qwen/Qwen3.6-27B@1cda14dd71a3f47115850eb790f416f165da1cb5 generation_config.json:9-11 (temperature 1.0, top_k 20, top_p 0.95) and README.md:636-638,795-800,977-981 (thinking general 1.0/0.95/20/0 presence 0.0 repetition 1.0; non-thinking 0.7/0.8/20/0 presence 1.5 repetition 1.0; precise-coding 0.6/0.95/20/0 is a task recommendation, not a request mode)",
+      "non_thinking": {
+        "temperature": 0.7,
+        "top_p": 0.8,
+        "top_k": 20,
+        "min_p": 0.0,
+        "presence_penalty": 1.5,
+        "frequency_penalty": 0.0,
+        "repeat_penalty": 1.0
+      }
+    },
+    {
+      "id": "qwen3.6-35b-a3b",
+      "match": {
+        "patterns": [
+          "qwen3.6-35b-a3b"
+        ]
+      },
+      "sampling": {
+        "temperature": 1.0,
+        "top_p": 0.95,
+        "top_k": 20,
+        "min_p": 0.0,
+        "presence_penalty": 1.5,
+        "frequency_penalty": 0.0,
+        "repeat_penalty": 1.0
+      },
+      "source": "Qwen/Qwen3.6-35B-A3B@345d467b117d1fd5eda9b879a5988de9ae5f47a7 generation_config.json:9-11 (temperature 1.0, top_k 20, top_p 0.95) and README.md:663-665,822-827,1004-1008 (thinking general 1.0/0.95/20/0 presence 1.5 repetition 1.0; non-thinking 0.7/0.8/20/0 presence 1.5 repetition 1.0; precise-coding 0.6/0.95/20/0 presence 0.0 is a task recommendation, not a request mode)",
+      "non_thinking": {
+        "temperature": 0.7,
+        "top_p": 0.8,
+        "top_k": 20,
+        "min_p": 0.0,
+        "presence_penalty": 1.5,
+        "frequency_penalty": 0.0,
+        "repeat_penalty": 1.0
+      }
     },
     {
       "id": "qwen3.6",
       "match": {
-        "patterns": ["qwen3.6"]
+        "patterns": [
+          "qwen3.6"
+        ]
       },
-      "sampling": {"temperature": 1.0, "top_p": 0.95, "top_k": 20, "min_p": 0.0},
-      "source": "Qwen/Qwen3.6-27B@1cda14dd71a3f47115850eb790f416f165da1cb5 and Qwen/Qwen3.6-35B-A3B@345d467b117d1fd5eda9b879a5988de9ae5f47a7 generation_config.json:9-11 (temperature 1.0, top_k 20, top_p 0.95)"
+      "sampling": {
+        "temperature": 1.0,
+        "top_p": 0.95,
+        "top_k": 20,
+        "min_p": 0.0,
+        "presence_penalty": 0.0,
+        "frequency_penalty": 0.0,
+        "repeat_penalty": 1.0
+      },
+      "source": "Qwen/Qwen3.6-27B@1cda14dd71a3f47115850eb790f416f165da1cb5 and Qwen/Qwen3.6-35B-A3B@345d467b117d1fd5eda9b879a5988de9ae5f47a7 generation_config.json:9-11 (temperature 1.0, top_k 20, top_p 0.95); README.md:636-638,663-665 (fallback for other Qwen3.6 names; specific 27B/35B-A3B rows win on longer pattern)",
+      "non_thinking": {
+        "temperature": 0.7,
+        "top_p": 0.8,
+        "top_k": 20,
+        "min_p": 0.0,
+        "presence_penalty": 1.5,
+        "frequency_penalty": 0.0,
+        "repeat_penalty": 1.0
+      }
     },
     {
       "id": "qwen3.8",
       "match": {
-        "patterns": ["qwen3.8"]
+        "patterns": [
+          "qwen3.8"
+        ]
       },
-      "sampling": {"temperature": 1.0, "top_p": 0.95, "top_k": 20, "min_p": 0.0},
-      "source": "Qwen/Qwen3.8-27B@37561816e66b5b9153b1b64c10968c18c1e6f4a0 and Qwen/Qwen3.8-Flash-Next@812d96e10a0dd82b69d749e68693698cf6c36daa generation_config.json:9-11 (temperature 1.0, top_k 20, top_p 0.95); README.md:502-503"
+      "sampling": {
+        "temperature": 1.0,
+        "top_p": 0.95,
+        "top_k": 20,
+        "min_p": 0.0,
+        "presence_penalty": 0.0,
+        "frequency_penalty": 0.0,
+        "repeat_penalty": 1.0
+      },
+      "source": "Qwen/Qwen3.8-27B@37561816e66b5b9153b1b64c10968c18c1e6f4a0 and Qwen/Qwen3.8-Flash-Next@812d96e10a0dd82b69d749e68693698cf6c36daa generation_config.json:9-11 (temperature 1.0, top_k 20, top_p 0.95); README.md:252-253,502-505 and Flash-Next README.md:340-341,584-587 (thinking 1.0/0.95/20/0 presence 0.0 repetition 1.0; non-thinking 0.7/0.8/20/0 presence 1.5 repetition 1.0)",
+      "non_thinking": {
+        "temperature": 0.7,
+        "top_p": 0.8,
+        "top_k": 20,
+        "min_p": 0.0,
+        "presence_penalty": 1.5,
+        "frequency_penalty": 0.0,
+        "repeat_penalty": 1.0
+      }
     },
     {
       "id": "qwen4",
       "match": {
-        "patterns": ["qwen4"]
+        "patterns": [
+          "qwen4"
+        ]
       },
-      "sampling": {"temperature": 1.0, "top_p": 0.95, "top_k": 20, "min_p": 0.0},
-      "source": "Qwen/Qwen4-35B-A3B@c93e56b88723044caa5fb44d752795e41f7a0cc8 generation_config.json:9-11 (temperature 1.0, top_k 20, top_p 0.95); README.md:257"
+      "sampling": {
+        "temperature": 1.0,
+        "top_p": 0.95,
+        "top_k": 20,
+        "min_p": 0.0,
+        "presence_penalty": 0.0,
+        "frequency_penalty": 0.0,
+        "repeat_penalty": 1.0
+      },
+      "source": "Qwen/Qwen4-35B-A3B@c93e56b88723044caa5fb44d752795e41f7a0cc8 generation_config.json:9-11 (temperature 1.0, top_k 20, top_p 0.95); README.md:116-117,131,257-260 (thinking 1.0/0.95/20/0 presence 0.0 repetition 1.0; non-thinking 0.7/0.8/20/0 presence 1.5 repetition 1.0; enable_thinking=false equivalent reasoning_effort=off)",
+      "non_thinking": {
+        "temperature": 0.7,
+        "top_p": 0.8,
+        "top_k": 20,
+        "min_p": 0.0,
+        "presence_penalty": 1.5,
+        "frequency_penalty": 0.0,
+        "repeat_penalty": 1.0
+      }
     },
     {
       "id": "gemma3",
       "match": {
-        "patterns": ["gemma-3"],
-        "architectures": ["gemma3"]
+        "patterns": [
+          "gemma-3"
+        ],
+        "architectures": [
+          "gemma3"
+        ]
       },
-      "sampling": {"temperature": 1.0, "top_p": 0.95, "top_k": 64, "min_p": 0.0},
-      "source": "google/gemma-3-4b-it@093f9f388b31de276ce2de164bdc2081324b9767 generation_config.json:10-11 (top_k 64, top_p 0.95; temperature absent -> HF default 1.0); google/gemma-3-1b-it and gemma-3-270m-it same top_k/top_p"
+      "sampling": {
+        "temperature": 1.0,
+        "top_p": 0.95,
+        "top_k": 64,
+        "min_p": 0.0,
+        "presence_penalty": 0.0,
+        "frequency_penalty": 0.0,
+        "repeat_penalty": 1.0
+      },
+      "source": "google/gemma-3-4b-it@093f9f388b31de276ce2de164bdc2081324b9767 generation_config.json:10-11 (top_k 64, top_p 0.95; temperature absent -> HF default 1.0; no presence/frequency/repeat penalty fields -> defaults 0/0/1.0); google/gemma-3-1b-it and gemma-3-270m-it same top_k/top_p"
     },
     {
       "id": "gemma4",
       "match": {
-        "patterns": ["gemma-4"],
-        "architectures": ["gemma4"]
+        "patterns": [
+          "gemma-4"
+        ],
+        "architectures": [
+          "gemma4"
+        ]
       },
-      "sampling": {"temperature": 1.0, "top_p": 0.95, "top_k": 64, "min_p": 0.0},
-      "source": "google/gemma-4-12B-it@43c9d014b231474fa7212dbb48a762566c2b255d generation_config.json:14-16 (temperature 1.0, top_k 64, top_p 0.95) and README.md:364-368 (standardized sampling); 26B-A4B/31B/E2B/E4B generation_config.json same"
+      "sampling": {
+        "temperature": 1.0,
+        "top_p": 0.95,
+        "top_k": 64,
+        "min_p": 0.0,
+        "presence_penalty": 0.0,
+        "frequency_penalty": 0.0,
+        "repeat_penalty": 1.0
+      },
+      "source": "google/gemma-4-12B-it@43c9d014b231474fa7212dbb48a762566c2b255d generation_config.json:14-16 (temperature 1.0, top_k 64, top_p 0.95; no presence/frequency/repeat penalty fields -> defaults 0/0/1.0) and README.md:364-368 (standardized sampling); 26B-A4B/31B/E2B/E4B generation_config.json same"
     },
     {
       "id": "glm5.3",
       "match": {
-        "patterns": ["glm-5.3", "glm5.3", "glm53"],
-        "architectures": ["glm5-next", "glm-dsa"]
+        "patterns": [
+          "glm-5.3",
+          "glm5.3",
+          "glm53"
+        ],
+        "architectures": [
+          "glm5-next",
+          "glm-dsa"
+        ]
       },
-      "sampling": {"temperature": 1.0, "top_p": 0.95, "top_k": 0, "min_p": 0.0},
-      "source": "zai-org/GLM-5.3-Flash@83c03d317378f86f0a012f7c4cd48b6243c7e69b and zai-org/GLM-5.3@ba32f8c19c8738e2c57c71798c601d477a7bf844 generation_config.json:9-10 (temperature 1.0, top_p 0.95; top_k/min_p absent -> off/0)"
+      "sampling": {
+        "temperature": 1.0,
+        "top_p": 0.95,
+        "top_k": 0,
+        "min_p": 0.0,
+        "presence_penalty": 0.0,
+        "frequency_penalty": 0.0,
+        "repeat_penalty": 1.0
+      },
+      "source": "zai-org/GLM-5.3-Flash@83c03d317378f86f0a012f7c4cd48b6243c7e69b and zai-org/GLM-5.3@ba32f8c19c8738e2c57c71798c601d477a7bf844 generation_config.json:9-10 (temperature 1.0, top_p 0.95; top_k/min_p absent -> off/0; no presence/frequency/repeat penalty fields -> defaults 0/0/1.0)"
     },
     {
       "id": "deepseek-v4",
       "match": {
-        "patterns": ["deepseek-v4"],
-        "architectures": ["deepseek4", "deepseek41"]
+        "patterns": [
+          "deepseek-v4"
+        ],
+        "architectures": [
+          "deepseek4",
+          "deepseek41"
+        ]
       },
-      "sampling": {"temperature": 1.0, "top_p": 1.0, "top_k": 0, "min_p": 0.0},
-      "source": "deepseek-ai/DeepSeek-V4-Flash-DSpark@62af8fff generation_config.json:6-7 (temperature 1.0, top_p 1.0; top_k/min_p absent -> off/0); DeepSeek-V4.1-Flash-1214@1589ebaa same per ~/briefs/DEEPSEEK-SOURCE-FACTS.md item 10"
+      "sampling": {
+        "temperature": 1.0,
+        "top_p": 1.0,
+        "top_k": 0,
+        "min_p": 0.0,
+        "presence_penalty": 0.0,
+        "frequency_penalty": 0.0,
+        "repeat_penalty": 1.0
+      },
+      "source": "deepseek-ai/DeepSeek-V4-Flash-DSpark@62af8fffb2f7030cac4de2f0169f5b8d1101b646 generation_config.json:6-7 (temperature 1.0, top_p 1.0; top_k/min_p absent -> off/0; no presence/frequency/repeat penalty fields -> defaults 0/0/1.0); deepseek-ai/DeepSeek-V4.1-Flash-1214@1589ebaad349c28fa53ee02584ff0b48c1728522 README.md:75-80,242 (temperature 1.0, top_p 1.0; no generation_config.json in that repo)"
     }
   ]
 }

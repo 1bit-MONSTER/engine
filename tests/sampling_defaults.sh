@@ -14,10 +14,15 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 #
-# serve applies the authors' recommended sampling defaults (registry/sampling-defaults.json)
-# to the fields a request omits; explicit request fields always win, and a request that names
-# temperature <= 0 stays greedy (temperature 0 + top_k 1, no default top_p/min_p).
-# tests/fake_backend.py echoes the fields serve forwards, so no model weights or device are used.
+# serve applies the authors' recommended sampling defaults (registry/sampling-defaults.json,
+# expectations from tests/data/source_vectors/sampling-defaults/families.json) to the fields a
+# request omits; explicit request fields always win, and a request that names temperature <= 0
+# stays greedy (temperature 0 + top_k 1, no default top_p/min_p/penalties).  The fixture's
+# sampling blocks come from the authors' generation_config.json / README sections; the
+# production resolver is exercised end-to-end through serve (and directly, with the official
+# template prompt bytes, in ctest `sampling_source_vectors`).
+# tests/fake_backend.py echoes the sampling fields serve forwards, so no model weights or device
+# are used.
 #
 # usage: tests/sampling_defaults.sh path/to/1bit
 set -uo pipefail
@@ -26,6 +31,7 @@ bin=${1:?usage: sampling_defaults.sh path/to/1bit}
 # shellcheck source=tests/serve_port.sh
 . "$(dirname "$0")/serve_port.sh"
 here=$(cd "$(dirname "$0")" && pwd)
+fixture="$here/data/source_vectors/sampling-defaults/families.json"
 scratch=$(mktemp -d)
 pid=
 fail=0
@@ -62,19 +68,19 @@ stop_serve() {
 }
 ask() { curl -s -m 20 -X POST "localhost:$port$1" -H 'Content-Type: application/json' -d "$2"; }
 
-# expect <label> <reply> <temperature|NULL> <top_p|NULL> <top_k|NULL> <min_p|NULL>
-expect() {
-    local label=$1 reply=$2; shift 2
-    if python3 - "$reply" "$@" <<'PY'
+# expect_json <label> <reply> <want-json>
+expect_json() {
+    local label=$1 reply=$2 want=$3
+    if python3 - "$reply" "$want" <<'PY'
 import json, sys
 r = json.loads(sys.argv[1])
-got = {"temperature": r.get("fake_temperature"), "top_p": r.get("fake_top_p"),
-       "top_k": r.get("fake_top_k"), "min_p": r.get("fake_min_p")}
-want = dict(zip(("temperature", "top_p", "top_k", "min_p"), sys.argv[2:]))
+want = json.loads(sys.argv[2])
+keys = ("temperature", "top_p", "top_k", "min_p", "presence_penalty", "frequency_penalty", "repeat_penalty")
+got = {k: r.get("fake_" + k) for k in keys}
 ok = True
 for k, w in want.items():
-    g = got[k]
-    if w == "NULL":
+    g = got.get(k)
+    if w is None:
         if g is not None: ok = False
     elif k == "top_k":
         if g is None or int(g) != int(w): ok = False
@@ -87,51 +93,74 @@ PY
     then echo "ok   $label"; else echo "FAIL $label"; fail=1; fi
 }
 
-# 1. Qwen3-8B (thinking family): authors generation_config 0.6 / 0.95 / 20, min_p 0.
-start_serve qwen3 --alias Qwen3-8B
-r=$(ask /v1/chat/completions '{"model":"Qwen3-8B","messages":[{"role":"user","content":"hi"}],"max_tokens":4}')
-expect "Qwen3-8B omitted sampling fields get authors defaults (0.6/0.95/20/0)" "$r" 0.6 0.95 20 0
-r=$(ask /v1/completions '{"model":"Qwen3-8B","prompt":"hi","max_tokens":4}')
-expect "  /v1/completions gets the same defaults" "$r" 0.6 0.95 20 0
-r=$(ask /v1/chat/completions '{"model":"Qwen3-8B","messages":[{"role":"user","content":"hi"}],"max_tokens":4,"temperature":0}')
-expect "explicit temperature 0 stays greedy (top_k 1; no default top_p/min_p)" "$r" 0 NULL 1 NULL
-r=$(ask /v1/chat/completions '{"model":"Qwen3-8B","messages":[{"role":"user","content":"hi"}],"max_tokens":4,"temperature":0.25,"top_p":0.4,"top_k":7,"min_p":0.02}')
-expect "explicit sampling fields always win over the defaults" "$r" 0.25 0.4 7 0.02
-r=$(ask /v1/chat/completions '{"model":"Qwen3-8B","messages":[{"role":"user","content":"hi"}],"max_tokens":4,"temperature":0.25}')
-expect "explicit temperature 0.25 wins; omitted top_p/top_k/min_p take defaults" "$r" 0.25 0.95 20 0
-r=$(ask /v1/chat/completions '{"model":"Qwen3-8B","messages":[{"role":"user","content":"hi"}],"max_tokens":4,"top_k":5}')
-expect "explicit top_k 5 wins; omitted temperature/top_p/min_p take defaults" "$r" 0.6 0.95 5 0
-stop_serve
-
-# 2. Qwen3-4B-Instruct-2507: the specific non-thinking defaults beat the generic qwen3 ones.
-start_serve qwen34 --alias Qwen3-4B-Instruct-2507-HRX
-r=$(ask /v1/chat/completions '{"model":"x","messages":[{"role":"user","content":"hi"}],"max_tokens":4}')
-expect "Qwen3-4B-Instruct-2507 gets 0.7/0.8/20/0 (not the Qwen3-thinking 0.6/0.95)" "$r" 0.7 0.8 20 0
-stop_serve
-
-# 3. One representative per remaining registered family/model.
-for spec in \
-    "Qwen3.6-35B-A3B-MTP-GGUF|1.0|0.95|20|0" \
-    "Qwen3.8-27B-Gufo|1.0|0.95|20|0" \
-    "Qwen4-35B-A3B-Gufo|1.0|0.95|20|0" \
-    "Gemma-3-4b-it-GGUF|1.0|0.95|64|0" \
-    "Gemma-4-12B-it-GGUF|1.0|0.95|64|0" \
-    "GLM-5.3-Flash-Q2-DS4|1.0|0.95|0|0" \
-    "DeepSeek-V4-Flash-IQ2XXS-DS4|1.0|1.0|0|0"
-do
-    IFS='|' read -r alias t p k m <<< "$spec"
-    tag=$(echo "$alias" | tr '.-' '__')
-    start_serve "$tag" --alias "$alias"
-    r=$(ask /v1/chat/completions '{"model":"x","messages":[{"role":"user","content":"hi"}],"max_tokens":4}')
-    expect "$alias gets $t/$p/$k/$m" "$r" "$t" "$p" "$k" "$m"
+# Emit one tab-separated case per line from the source-vector fixture: label, path, alias, body, want.
+# The expected values come from the fixture's authors' sampling blocks, not from the registry or
+# from a second copy of the production resolver logic.
+while IFS=$'\x1f' read -r label path alias body want; do
+    [ -z "$label" ] && continue
+    tag=$(printf '%s' "$label" | tr -c 'A-Za-z0-9_.-' '_' | cut -c1-60)
+    if ! start_serve "$tag" --alias "$alias"; then
+        echo "FAIL $label (serve start)"
+        stop_serve
+        continue
+    fi
+    reply=$(ask "$path" "$body")
+    expect_json "$label" "$reply" "$want"
     stop_serve
-done
-
-# 4. A model name with no registered family keeps the engine's old untouched body.
-start_serve none --alias plain-model
-r=$(ask /v1/chat/completions '{"model":"x","messages":[{"role":"user","content":"hi"}],"max_tokens":4}')
-expect "an unregistered model gets no sampling defaults" "$r" NULL NULL NULL NULL
-stop_serve
+done < <(python3 - "$fixture" <<'PY'
+import json, sys
+fx = json.load(open(sys.argv[1]))
+models = fx["models"]
+def emit(label, path, alias, body, want):
+    print("\x1f".join([label, path, alias, json.dumps(body), json.dumps(want)]))
+for m in models:
+    rid = m["registry_id"]
+    alias = m["aliases"][0]
+    base = {"model": "x", "messages": [{"role": "user", "content": "hi"}], "max_tokens": 4}
+    emit(f"{rid} default sampling defaults", "/v1/chat/completions", alias, base, m["sampling"])
+    if "non_thinking" in m:
+        body = dict(base)
+        body["chat_template_kwargs"] = {"enable_thinking": False}
+        emit(f"{rid} non-thinking sampling defaults", "/v1/chat/completions", alias, body, m["non_thinking"])
+    elif rid == "qwen3-instruct-2507":
+        body = dict(base)
+        body["chat_template_kwargs"] = {"enable_thinking": False}
+        emit(f"{rid} stays on its non-thinking block", "/v1/chat/completions", alias, body, m["sampling"])
+qwen3 = next(m for m in models if m["registry_id"] == "qwen3")
+q3_alias = qwen3["aliases"][0]
+q3 = qwen3["sampling"]
+q3n = qwen3["non_thinking"]
+emit("Qwen3-8B /v1/completions gets the same defaults", "/v1/completions", q3_alias,
+     {"model": "x", "prompt": "hi", "max_tokens": 4}, q3)
+emit("Qwen3-8B /completion gets the same defaults", "/completion", q3_alias,
+     {"model": "x", "prompt": "hi", "max_tokens": 4}, q3)
+emit("Qwen3-8B explicit temperature 0 stays greedy (top_k 1; no default top_p/min_p)",
+     "/v1/chat/completions", q3_alias,
+     {"model": "x", "messages": [{"role": "user", "content": "hi"}], "max_tokens": 4, "temperature": 0},
+     {"temperature": 0, "top_p": None, "top_k": 1, "min_p": None,
+      "presence_penalty": None, "frequency_penalty": None, "repeat_penalty": None})
+explicit = {"model": "x", "messages": [{"role": "user", "content": "hi"}], "max_tokens": 4,
+            "temperature": 0.25, "top_p": 0.4, "top_k": 7, "min_p": 0.02,
+            "presence_penalty": 0.3, "frequency_penalty": 0.1, "repeat_penalty": 1.1}
+emit("explicit sampling fields always win over the defaults", "/v1/chat/completions", q3_alias,
+     explicit, {k: explicit[k] for k in ("temperature", "top_p", "top_k", "min_p",
+                                          "presence_penalty", "frequency_penalty", "repeat_penalty")})
+emit("explicit temperature 0.25 wins; omitted fields take defaults", "/v1/chat/completions", q3_alias,
+     {"model": "x", "messages": [{"role": "user", "content": "hi"}], "max_tokens": 4, "temperature": 0.25},
+     dict(q3, temperature=0.25))
+emit("explicit top_k 5 wins; omitted fields take defaults", "/v1/chat/completions", q3_alias,
+     {"model": "x", "messages": [{"role": "user", "content": "hi"}], "max_tokens": 4, "top_k": 5},
+     dict(q3, top_k=5))
+emit("explicit presence_penalty wins over non-thinking default", "/v1/chat/completions", q3_alias,
+     {"model": "x", "messages": [{"role": "user", "content": "hi"}], "max_tokens": 4,
+      "chat_template_kwargs": {"enable_thinking": False}, "presence_penalty": 0.4},
+     dict(q3n, presence_penalty=0.4))
+emit("unregistered model gets no sampling defaults", "/v1/chat/completions", "plain-model",
+     {"model": "x", "messages": [{"role": "user", "content": "hi"}], "max_tokens": 4},
+     {"temperature": None, "top_p": None, "top_k": None, "min_p": None,
+      "presence_penalty": None, "frequency_penalty": None, "repeat_penalty": None})
+PY
+)
 
 if [ "$fail" -ne 0 ]; then echo FAIL; exit 1; fi
 echo PASS

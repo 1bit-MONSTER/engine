@@ -14,9 +14,9 @@
 // limitations under the License.
 //
 // registry/sampling-defaults.json is the authors' recommended sampling defaults per model
-// (generation_config.json / model card), compiled into the binary. serve applies them only to
-// fields the request omits; an explicit request field always wins, and a request naming
-// temperature <= 0 is left greedy (the existing temperature-0 top_k=1 short-circuit).
+// family/mode (generation_config.json / model card), compiled into the binary. serve applies
+// them only to fields the request omits; an explicit request field always wins, and a request
+// naming temperature <= 0 is left greedy (the existing temperature-0 top_k=1 short-circuit).
 #pragma once
 
 #include "gguf_meta.h"
@@ -57,16 +57,16 @@ struct SamplingFacts {
     std::vector<std::string> names;  // normalized alias / file / GGUF general.name / basename
 };
 
-struct SamplingRule {
-    std::string id, source;
-    std::vector<std::string> patterns;       // normalized, matched at '-' boundaries
-    std::vector<std::string> architectures;  // exact lower-cased general.architecture fallback
-    std::optional<double> temperature, top_p, min_p;
+struct SamplingValues {
+    std::optional<double> temperature, top_p, min_p, presence_penalty, frequency_penalty, repeat_penalty;
     std::optional<long long> top_k;
 
-    std::string summary() const {
-        std::ostringstream os;
-        auto num = [&](const char* k, const std::optional<double>& v) {
+    bool empty() const {
+        return !temperature && !top_p && !top_k && !min_p && !presence_penalty && !frequency_penalty && !repeat_penalty;
+    }
+
+    void append_summary(std::ostringstream& os) const {
+        auto add = [&](const char* k, const std::optional<double>& v) {
             if (!v) return;
             if (!os.str().empty()) os << " ";
             os << k << "=" << *v;
@@ -75,15 +75,72 @@ struct SamplingRule {
             if (!os.str().empty()) os << " ";
             os << "top_k=" << *top_k;
         }
-        num("temperature", temperature);
-        num("top_p", top_p);
-        num("min_p", min_p);
+        add("temperature", temperature);
+        add("top_p", top_p);
+        add("min_p", min_p);
+        add("presence_penalty", presence_penalty);
+        add("frequency_penalty", frequency_penalty);
+        add("repeat_penalty", repeat_penalty);
+    }
+};
+
+struct SamplingRule {
+    std::string id, source;
+    std::vector<std::string> patterns;       // normalized, matched at '-' boundaries
+    std::vector<std::string> architectures;  // exact lower-cased general.architecture fallback
+    SamplingValues sampling;                 // authors' default mode (thinking where applicable)
+    std::optional<SamplingValues> non_thinking;
+
+    std::string summary() const {
+        std::ostringstream os;
+        sampling.append_summary(os);
+        if (non_thinking) {
+            os << " | non_thinking: ";
+            non_thinking->append_summary(os);
+        }
         return os.str();
     }
 };
 
 struct SamplingDefaults {
     std::vector<SamplingRule> models;
+
+    static bool parse_values(const nlohmann::json& j, const std::string& id, const char* key, SamplingValues& out,
+                             std::string& err) {
+        try {
+            if (!j.is_object()) throw std::runtime_error(std::string(key) + " is not an object");
+            for (const auto& [sk, sv] : j.items()) {
+                const bool is_num = sv.is_number() && !sv.is_boolean();
+                if (sk == "temperature") {
+                    if (!is_num || sv.get<double>() < 0.0) throw std::runtime_error("bad temperature");
+                    out.temperature = sv.get<double>();
+                } else if (sk == "top_p") {
+                    if (!is_num || !(sv.get<double>() > 0.0 && sv.get<double>() <= 1.0)) throw std::runtime_error("bad top_p");
+                    out.top_p = sv.get<double>();
+                } else if (sk == "min_p") {
+                    if (!is_num || sv.get<double>() < 0.0 || sv.get<double>() > 1.0) throw std::runtime_error("bad min_p");
+                    out.min_p = sv.get<double>();
+                } else if (sk == "top_k") {
+                    if (!sv.is_number_integer() || sv.is_boolean() || sv.get<long long>() < 0) throw std::runtime_error("bad top_k");
+                    out.top_k = sv.get<long long>();
+                } else if (sk == "presence_penalty" || sk == "frequency_penalty") {
+                    if (!is_num || sv.get<double>() < -2.0 || sv.get<double>() > 2.0)
+                        throw std::runtime_error("bad " + sk);
+                    (sk == "presence_penalty" ? out.presence_penalty : out.frequency_penalty) = sv.get<double>();
+                } else if (sk == "repeat_penalty") {
+                    if (!is_num || !(sv.get<double>() > 0.0)) throw std::runtime_error("bad repeat_penalty");
+                    out.repeat_penalty = sv.get<double>();
+                } else {
+                    throw std::runtime_error("unknown sampling key \"" + sk + "\"");
+                }
+            }
+            if (out.empty()) throw std::runtime_error(std::string(key) + " is empty");
+        } catch (const std::exception& e) {
+            err = "sampling default " + id + ": " + e.what();
+            return false;
+        }
+        return true;
+    }
 
     bool parse(const std::string& text, std::string& err) {
         models.clear();
@@ -95,8 +152,7 @@ struct SamplingDefaults {
             for (const auto& m : doc["models"]) {
                 if (!m.is_object()) throw std::runtime_error("every sampling default needs an object entry");
                 SamplingRule r;
-                if (!m.contains("id") || !m["id"].is_string())
-                    throw std::runtime_error("every sampling default needs a string \"id\"");
+                if (!m.contains("id") || !m["id"].is_string()) throw std::runtime_error("every sampling default needs a string \"id\"");
                 r.id = m["id"].get<std::string>();
                 if (!ids.insert(r.id).second) throw std::runtime_error("sampling default " + r.id + " is listed twice");
                 if (!m.contains("source") || !m["source"].is_string() || m["source"].get<std::string>().empty())
@@ -134,29 +190,13 @@ struct SamplingDefaults {
                     throw std::runtime_error("sampling default " + r.id + ": match has neither patterns nor architectures");
                 if (!m.contains("sampling") || !m["sampling"].is_object())
                     throw std::runtime_error("sampling default " + r.id + ": sampling is not an object");
-                for (const auto& [sk, sv] : m["sampling"].items()) {
-                    const bool is_num = sv.is_number() && !sv.is_boolean();
-                    if (sk == "temperature") {
-                        if (!is_num || sv.get<double>() < 0.0) throw std::runtime_error("sampling default " + r.id + ": bad temperature");
-                        r.temperature = sv.get<double>();
-                    } else if (sk == "top_p") {
-                        if (!is_num || !(sv.get<double>() > 0.0 && sv.get<double>() <= 1.0))
-                            throw std::runtime_error("sampling default " + r.id + ": bad top_p");
-                        r.top_p = sv.get<double>();
-                    } else if (sk == "min_p") {
-                        if (!is_num || sv.get<double>() < 0.0 || sv.get<double>() > 1.0)
-                            throw std::runtime_error("sampling default " + r.id + ": bad min_p");
-                        r.min_p = sv.get<double>();
-                    } else if (sk == "top_k") {
-                        if (!sv.is_number_integer() || sv.is_boolean() || sv.get<long long>() < 0)
-                            throw std::runtime_error("sampling default " + r.id + ": bad top_k");
-                        r.top_k = sv.get<long long>();
-                    } else {
-                        throw std::runtime_error("sampling default " + r.id + ": unknown sampling key \"" + sk + "\"");
-                    }
+                std::string verr;
+                if (!parse_values(m["sampling"], r.id, "sampling", r.sampling, verr)) throw std::runtime_error(verr);
+                if (m.contains("non_thinking")) {
+                    SamplingValues nt;
+                    if (!parse_values(m["non_thinking"], r.id, "non_thinking", nt, verr)) throw std::runtime_error(verr);
+                    r.non_thinking = std::move(nt);
                 }
-                if (!r.temperature && !r.top_p && !r.top_k && !r.min_p)
-                    throw std::runtime_error("sampling default " + r.id + ": sampling is empty");
                 models.push_back(std::move(r));
             }
         } catch (const std::exception& e) {
@@ -219,36 +259,83 @@ inline SamplingFacts sampling_facts(const std::string& model, const std::string&
     return f;
 }
 
+// Does the request select the authors' non-thinking mode? The Qwen templates read
+// chat_template_kwargs.enable_thinking (llama-server also accepts top-level enable_thinking in
+// some clients), and Qwen4 documents enable_thinking=false == reasoning_effort="off".
+template <typename Json>
+inline bool request_non_thinking(const Json& body) {
+    if (!body.is_object()) return false;
+    const Json* kw = nullptr;
+    if (body.contains("chat_template_kwargs") && body["chat_template_kwargs"].is_object())
+        kw = &body["chat_template_kwargs"];
+    auto bool_key = [&](const char* k) -> std::optional<bool> {
+        if (kw && kw->contains(k) && (*kw)[k].is_boolean()) return (*kw)[k].template get<bool>();
+        if (body.contains(k) && body[k].is_boolean()) return body[k].template get<bool>();
+        return std::nullopt;
+    };
+    if (const auto e = bool_key("enable_thinking")) return !*e;
+    auto effort_key = [&]() -> std::string {
+        if (kw && kw->contains("reasoning_effort") && (*kw)["reasoning_effort"].is_string())
+            return (*kw)["reasoning_effort"].template get<std::string>();
+        if (body.contains("reasoning_effort") && body["reasoning_effort"].is_string())
+            return body["reasoning_effort"].template get<std::string>();
+        return std::string();
+    };
+    return effort_key() == "off";
+}
+
+template <typename Json>
+inline const SamplingValues& effective_sampling_values(const Json& body, const SamplingRule& rule) {
+    if (rule.non_thinking && request_non_thinking(body)) return *rule.non_thinking;
+    return rule.sampling;
+}
+
 // Apply the rule to a JSON request body for fields the request omits. An explicit temperature <= 0
 // means the caller asked for greedy: leave the whole body alone so serve's top_k=1 short-circuit and
 // the caller's own fields stand. Returns true when any field was added.
-inline bool apply_sampling_defaults(nlohmann::json& body, const SamplingRule& rule) {
+template <typename Json>
+inline bool apply_sampling_defaults(Json& body, const SamplingRule& rule) {
     if (!body.is_object()) return false;
     if (body.contains("temperature") && body["temperature"].is_number() &&
-        body["temperature"].get<double>() <= 0.0)
+        body["temperature"].template get<double>() <= 0.0)
         return false;
+    const SamplingValues& v = effective_sampling_values(body, rule);
     bool changed = false;
-    if (rule.temperature && !body.contains("temperature")) {
-        body["temperature"] = *rule.temperature;
+    if (v.temperature && !body.contains("temperature")) {
+        body["temperature"] = *v.temperature;
         changed = true;
     }
-    if (rule.top_p && !body.contains("top_p")) {
-        body["top_p"] = *rule.top_p;
+    if (v.top_p && !body.contains("top_p")) {
+        body["top_p"] = *v.top_p;
         changed = true;
     }
-    if (rule.top_k && !body.contains("top_k")) {
-        body["top_k"] = *rule.top_k;
+    if (v.top_k && !body.contains("top_k")) {
+        body["top_k"] = *v.top_k;
         changed = true;
     }
-    if (rule.min_p && !body.contains("min_p")) {
-        body["min_p"] = *rule.min_p;
+    if (v.min_p && !body.contains("min_p")) {
+        body["min_p"] = *v.min_p;
+        changed = true;
+    }
+    if (v.presence_penalty && !body.contains("presence_penalty")) {
+        body["presence_penalty"] = *v.presence_penalty;
+        changed = true;
+    }
+    if (v.frequency_penalty && !body.contains("frequency_penalty")) {
+        body["frequency_penalty"] = *v.frequency_penalty;
+        changed = true;
+    }
+    if (v.repeat_penalty && !body.contains("repeat_penalty")) {
+        body["repeat_penalty"] = *v.repeat_penalty;
         changed = true;
     }
     return changed;
 }
 
 inline bool apply_sampling_defaults_to_body(std::string& body_text, const SamplingRule& rule) {
-    nlohmann::json body = nlohmann::json::parse(body_text, nullptr, /*allow_exceptions=*/false);
+    // ordered_json, not json: nlohmann::json is a std::map, so a parse/dump round trip would
+    // reorder the caller's request keys and change a template's tojson output.
+    nlohmann::ordered_json body = nlohmann::ordered_json::parse(body_text, nullptr, /*allow_exceptions=*/false);
     if (body.is_discarded() || !body.is_object()) return false;
     if (!apply_sampling_defaults(body, rule)) return false;
     body_text = body.dump();

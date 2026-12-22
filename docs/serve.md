@@ -1439,6 +1439,27 @@ Three things follow, and none of them is a guess:
 `--lean` (Lemonade's ROCmFPX rows) is a separate thing: it names the format in Lemonade's own
 recipe table, not a lever `serve` pulls.
 
+## EXL3 checkpoints (`--exl3`, off by default)
+
+An EXL3 checkpoint directory (`config.json` with `quantization_config.quant_method == "exl3"`, safetensors
+shards, `tokenizer.json`/`tokenizer_config.json`) is a Loom-native format: the weights are 16×16 trellis tiles
+(`.trellis`) plus fp16 side scales (`.suh`/`.svh`) and an optional codebook marker (`.mcg`/`.mul1`); `hf2gguf`
+must never convert it. The S4 loader slice is behind the default-off `--exl3` flag (or `ONEBIT_EXL3=1`):
+
+- `1bit serve -m <dir> --exl3 --print-backend` parses `config.json`, the safetensors index/headers and every
+  linear's EXL3 inventory (K from the trellis width, codebook from the marker, scales, biases, 128 alignment),
+  maps every tensor to graph slots through `config/exl3-graphs.json` (compiled in; `Qwen2ForCausalLM` -> `qwen2`,
+  `Qwen3_5ForConditionalGeneration` -> `qwen35` today), and prints the plan JSON (`schema` `exl3-loader-plan/1`).
+  Nothing is decoded and no device is opened; the plan records `vision`/`mtp` tensors as unsupported features.
+- Without the flag the directory is refused by name (`EXL3 loading is off by default`) and is never handed to
+  `hf_pack`/`hf2gguf`. With the flag but before native EXL3 Loom kernels are wired in this build, a plain serve
+  maps the inventory and stops with a named refusal (`native EXL3 Loom kernels are not wired`), never converting.
+- `--device cpu`/`vulkan`/`cuda`/`npu`/`--no-loom`/`--through` are refused by name: EXL3 requires the Loom route
+  and there is no CPU/llama.cpp decoder.
+- Tests: `tests/exl3_loader_test.cpp` (synthetic safetensors fixtures + named refusals) and
+  `tests/exl3_loader_oracle_test.py` (a real checkpoint from `ONEBIT_EXL3_TEST_MODEL`: independently re-reads
+  every mapped header offset and decodes two mapped tensors with `tools/exl3_oracle.py`; skips 77 when unset).
+
 ## MoE models larger than memory: not in this build
 
 `--moe-slots` is kept (the option, `--moe-subst`, `--moe-prefetch` and

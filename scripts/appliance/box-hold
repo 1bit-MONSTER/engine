@@ -278,14 +278,20 @@ update_focus() {   # uses $SCAN; sets FL (the focus lane, empty when no lane wai
             focus_log "focus$FX: $FL has had nothing queued or running for ${FOCUS_GRACE}s -> next lane"; FL=""
         fi
     fi
-    if [ -z "$FL" ] && [ -n "$_order" ]; then
-        _done=$(awk '{ print $1 }' "$D/box-focus-done$FX" 2>/dev/null)
-        FL=$(printf '%s\n' "$_order" | awk -v d="$_done" 'BEGIN { n = split(d, x, "\n"); for (i = 1; i <= n; i++) dn[x[i]] = 1 } !($0 in dn) { print; exit }')
-        if [ -z "$FL" ]; then : > "$D/box-focus-done$FX"; FL=$(printf '%s\n' "$_order" | head -1); fi   # everyone had a turn
-        FS=$_now FLAST=$_now
-        echo "$FL $FS $FLAST" > "$D/box-focus$FX" 2>/dev/null   # in place, under the lock: the dir is sticky, a rename over another user's file is refused
-        focus_log "focus$FX -> $FL"
-    elif [ -z "$_order" ] && [ -z "$FL" ]; then :
+    if [ -z "$FL" ]; then
+        if [ -n "$_order" ]; then
+            _done=$(awk '{ print $1 }' "$D/box-focus-done$FX" 2>/dev/null)
+            FL=$(printf '%s\n' "$_order" | awk -v d="$_done" 'BEGIN { n = split(d, x, "\n"); for (i = 1; i <= n; i++) dn[x[i]] = 1 } !($0 in dn) { print; exit }')
+            if [ -z "$FL" ]; then : > "$D/box-focus-done$FX"; FL=$(printf '%s\n' "$_order" | head -1); fi   # everyone had a turn
+            FS=$_now FLAST=$_now
+            echo "$FL $FS $FLAST" > "$D/box-focus$FX" 2>/dev/null   # in place, under the lock: the dir is sticky, a rename over another user's file is refused
+            focus_log "focus$FX -> $FL"
+        else
+            # No lane waits and an expired/stale focus was just cleared: persist the empty state under the lock.
+            # Without this the old focus line stayed in the file, so every poll re-read it, logged the budget/grace
+            # line again (12-17: 23,850 lines / 13 MB in a tight loop) and kept naming an idle lane.
+            : > "$D/box-focus$FX" 2>/dev/null
+        fi
     fi
     flock -u 6; exec 6>&-
 }

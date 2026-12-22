@@ -35,8 +35,13 @@ enc = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(enc)
 
 
+def read(name):
+    with open(os.path.join(here, name), encoding="utf-8") as f:
+        return f.read()
+
+
 def case(n):
-    d = json.load(open(os.path.join(here, f"test_input_{n}.json"), encoding="utf-8"))
+    d = json.loads(read(f"test_input_{n}.json"))
     if isinstance(d, dict):
         msgs = d["messages"]
         msgs[0]["tools"] = d["tools"]  # as their test does: the tools ride on the system turn
@@ -51,8 +56,8 @@ def write(name, text):
 
 for n in (1, 2):
     m = case(n)
-    assert enc.encode_messages(copy.deepcopy(m), thinking_mode="thinking") == \
-        open(os.path.join(here, f"test_output_{n}.txt"), encoding="utf-8").read(), f"vector {n}: encoder != golden"
+    if enc.encode_messages(copy.deepcopy(m), thinking_mode="thinking") != read(f"test_output_{n}.txt"):
+        sys.exit(f"vector {n}: the encoder does not reproduce test_output_{n}.txt")
     write(f"case_{n}.prompt.txt", enc.encode_messages(copy.deepcopy(m[:-1]), thinking_mode="thinking"))
 m = case(2)
 write("case_2.keep.txt", enc.encode_messages(copy.deepcopy(m), thinking_mode="thinking", drop_thinking=False))

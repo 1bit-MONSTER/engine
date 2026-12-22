@@ -1458,6 +1458,36 @@ Tests: `glm_template` (`tests/glm_template.sh`, also checks the licences and sha
 `reasoning_effort=low`/`high`/`max`/invalid); the `npu_template` row also renders
 `tests/data/templates/glm53_flash.json`.
 
+### The authors' encoding in place of a GGUF's (DeepSeek-V4)
+
+Where the authors of a model define its prompt encoding and the published GGUFs embed a template that does not
+produce it, serve hands the `llama-server` child the authors' encoding instead (`--chat-template`;
+[app/chat_template_override.h](../app/chat_template_override.h)). One architecture has a row today:
+
+| `general.architecture` | template serve uses | what it follows | why |
+|---|---|---|---|
+| `deepseek4` | [config/templates/deepseek4.jinja](../config/templates/deepseek4.jinja) (our own Jinja, compiled in) | deepseek-ai/DeepSeek-V4-Flash-DSpark@62af8fff `encoding/encoding_dsv4.py` (MIT) and its test vectors | antirez/deepseek-v4-gguf's files (both catalogue rows, template sha256 `872492071c22c8d2…`) fail two of the four vectors: a request with tools reads "help answer the user question" (the encoder: "the user's question"), and a multi-turn request keeps the reasoning of earlier turns, which the encoder drops |
+
+The load says so in one line after the template's sha256:
+
+```
+1bit serve: chat template: deepseek4 uses config/templates/deepseek4.jinja (sha256=…, follows deepseek-ai/DeepSeek-V4-Flash-DSpark@62af8fff encoding/encoding_dsv4.py) in place of the GGUF's
+```
+
+The `template sha256=` line still names the GGUF's own template, so a pin keeps checking the file it was written
+for. What a user sets wins over the row: `LLAMA_ARG_CHAT_TEMPLATE` or `LLAMA_ARG_CHAT_TEMPLATE_FILE` in serve's
+environment reach the child unchanged and serve adds nothing. A request's own fields are template variables and
+win over its defaults the same way: `chat_template_kwargs` `enable_thinking` (or `thinking`, default off),
+`drop_thinking` (default on, as in the encoder) and `reasoning_effort` (`"max"` adds the encoder's prefix).
+
+Reach: the hrx and cpu routes, child and embedded alike. Not covered: a plan taken with `--print-backend-env`
+(Lemonade's own HRX recipe starts the backend from its own command line), the served-through route (Lemonade's
+backend, [Served through Lemonade](#served-through-lemonade---native-only---through)), and the in-process route
+of a non-Linux build, which reads the GGUF's template itself. DeepSeek-V4.1's GGUFs carry no template at all and
+are not in the table. `tests/deepseek4_template_test.cpp` renders the compiled-in template against deepseek-ai's
+vectors 1 and 2 and goldens their own encoder wrote ([tests/data/deepseek4](../tests/data/deepseek4));
+`tests/deepseek4_template_route.sh` renders the template serve's plan really hands the child.
+
 ## Served through Lemonade (`--native-only`, `--through`)
 
 Owner decision 12-20 (engine#3849): a format `1bit serve` cannot yet load natively is handed to Lemonade's own

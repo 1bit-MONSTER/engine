@@ -116,7 +116,10 @@ LINE_STYLES = [
       # header is '#!' preprocessor lines, so both take '#' comments
       "*.spec", "PKGBUILD"), "#"),
 ]
-BLOCK_STYLES = [(("*.md", "*.html", "*.svg"), ("<!--", "-->")), (("*.css", "*.js"), ("/*", "*/"))]
+# A Jinja chat template (config/templates/*.jinja, app/chat_template_override.h) is source the engine ships: it carries
+# the notice in a whitespace-stripping comment block, which renders as nothing, so the prompt it produces is unchanged.
+BLOCK_STYLES = [(("*.md", "*.html", "*.svg"), ("<!--", "-->")), (("*.css", "*.js"), ("/*", "*/")),
+                (("*.jinja",), ("{#-", "-#}"))]
 
 EXEMPT = ["third_party/*", "os/licenses/*", "config/draft-vocab/*", "config/templates/*.jinja", "config/templates/*.LICENSE", "patches/*", "LICENSE", "NOTICE", "LICENSE-BINARY", "NOTICE-BINARY", "*.gguf", "tests/golden/*.bin", "tests/golden/*/*.bin", "tests/golden/*/*.f32", "*.json", "*.tsv", "tests/golden/*/tokens.txt", "*.embed", "tests/data/source_vectors/*/*.gz", "*/Cargo.lock", "*.png", "*.ico",
           # NOT "*.jsonl" and not the cases file by name either: the one-object-per-line form is where this tree puts
@@ -129,6 +132,9 @@ EXEMPT = ["third_party/*", "os/licenses/*", "config/draft-vocab/*", "config/temp
           # engine#315 evidence artefacts that cannot carry a comment: diffs must stay byte-applicable
           # and data files have no comment syntax. Matches the existing "patches/*" exemption.
           "*.patch", "*.csv", "*.cfg",
+          # deepseek-ai's expected prompts (tests/data/deepseek4: their test_output_N.txt verbatim and strings their
+          # encoder wrote): compared byte for byte, so a header would be part of the prompt. Their MIT notice is LICENSE.
+          "tests/data/deepseek4/*.txt",
           # engine#2807: the duplicate-fix exemption list is one declared pair per line, all of it data. It does
           # carry '#' comments, so a header would be *legal* -- but every line of this file is meant to be read as
           # an exemption with its reason, and a five-line copyright banner in front of a file that is usually

@@ -1,0 +1,170 @@
+{#-
+  Copyright 2026 bong-water-water-bong
+  SPDX-License-Identifier: Apache-2.0
+
+  Licensed under the Apache License, Version 2.0 (the "License");
+  you may not use this file except in compliance with the License.
+  You may obtain a copy of the License at
+
+      http://www.apache.org/licenses/LICENSE-2.0
+
+  Unless required by applicable law or agreed to in writing, software
+  distributed under the License is distributed on an "AS IS" BASIS,
+  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+  See the License for the specific language governing permissions and
+  limitations under the License.
+
+  The DeepSeek-V4 prompt encoding, as the model's authors define it. `1bit serve` hands this template to the
+  llama-server child for every general.architecture = deepseek4 GGUF in place of the one the GGUF embeds
+  (app/chat_template_override.h, docs/serve.md "Chat template"). It is our own Jinja, written to produce exactly
+  what deepseek-ai's reference encoder produces: deepseek-ai/DeepSeek-V4-Flash-DSpark@62af8fff
+  encoding/encoding_dsv4.py (MIT, Copyright (c) 2023 DeepSeek; NOTICE), and checked against that repository's
+  test vectors (tests/data/deepseek4/). Pointers below name the encoder's lines.
+
+  Variables: messages, tools, add_generation_prompt, bos_token, response_format (the server sets these), and
+  the request's chat_template_kwargs: thinking / enable_thinking (default false), drop_thinking (default true,
+  encode_messages:510), reasoning_effort ("max" adds the prefix, :262). A request value always wins over a default.
+  Tool results arrive already in call order (the llama.cpp handler sorts them, encoding_dsv4.py:460-499).
+-#}
+{%- if thinking is not defined -%}
+  {%- set thinking = enable_thinking if enable_thinking is defined else false -%}
+{%- endif -%}
+{%- if drop_thinking is not defined -%}
+  {%- set drop_thinking = true -%}
+{%- endif -%}
+{%- if add_generation_prompt is not defined -%}
+  {%- set add_generation_prompt = false -%}
+{%- endif -%}
+{%- set dsml_token = '｜DSML｜' -%}
+{%- set has_tools = tools is defined and tools is not none and tools | length > 0 -%}
+{#- encode_messages:548-551: any tool schema in the conversation turns the drop off -#}
+{%- set drop = thinking and drop_thinking and not has_tools -%}
+{%- set tools_text = '' -%}
+{%- if has_tools -%}
+  {%- set ts = namespace(schemas='') -%}
+  {%- for tool in tools -%}
+    {%- set fn = tool['function'] if tool['function'] is defined else tool -%}
+    {%- set ts.schemas = ts.schemas + ('\n' if loop.index0 > 0 else '') + (fn | tojson) -%}
+  {%- endfor -%}
+  {#- TOOLS_TEMPLATE, encoding_dsv4.py:70-95 -#}
+  {%- set tools_text = '## Tools\n\nYou have access to a set of tools to help answer the user\'s question. You can invoke tools by writing a "<' + dsml_token + 'tool_calls>" block like the following:\n\n<' + dsml_token + 'tool_calls>\n<' + dsml_token + 'invoke name="$TOOL_NAME">\n<' + dsml_token + 'parameter name="$PARAMETER_NAME" string="true|false">$PARAMETER_VALUE</' + dsml_token + 'parameter>\n...\n</' + dsml_token + 'invoke>\n<' + dsml_token + 'invoke name="$TOOL_NAME2">\n...\n</' + dsml_token + 'invoke>\n</' + dsml_token + 'tool_calls>\n\nString parameters should be specified as is and set `string="true"`. For all other types (numbers, booleans, arrays, objects), pass the value in JSON format and set `string="false"`.\n\nIf thinking_mode is enabled (triggered by <think>), you MUST output your complete reasoning inside <think>...</think> BEFORE any tool calls or final response.\n\nOtherwise, output directly after </think> with tool calls or final response.\n\n### Available Tool Schemas\n\n' + ts.schemas + '\n\nYou MUST strictly follow the above defined tool name and parameter schemas to invoke tool calls.\n' -%}
+{%- endif -%}
+{%- set rf_text = '' -%}
+{%- if response_format is defined and response_format is not none -%}
+  {#- response_format_template, encoding_dsv4.py:49-51 -#}
+  {%- set rf_text = '## Response Format:\n\nYou MUST strictly adhere to the following schema to reply:\n' + (response_format | tojson) -%}
+{%- endif -%}
+{#- find_last_user_index (:209-216) over the merged list: a tool result is a user turn (merge_tool_messages, :401-457) -#}
+{%- set st = namespace(last_user=-1, first_system=-1) -%}
+{%- for m in messages -%}
+  {%- if m['role'] in ['user', 'tool', 'developer'] -%}
+    {%- set st.last_user = loop.index0 -%}
+  {%- endif -%}
+  {%- if m['role'] == 'system' and st.first_system < 0 -%}
+    {%- set st.first_system = loop.index0 -%}
+  {%- endif -%}
+{%- endfor -%}
+{%- macro kept(i) -%}
+  {#- _drop_thinking_messages (:575-599): a developer turn before the last user turn is dropped -#}
+  {{- 'no' if (drop and messages[i]['role'] == 'developer' and i < st.last_user) else 'yes' -}}
+{%- endmacro -%}
+{%- macro next_role(i) -%}
+  {%- set nx = namespace(role='', found=false) -%}
+  {%- for j in range(i + 1, messages | length) -%}
+    {%- if not nx.found and kept(j) == 'yes' -%}
+      {%- set nx.role = messages[j]['role'] -%}
+      {%- set nx.found = true -%}
+    {%- endif -%}
+  {%- endfor -%}
+  {{- nx.role -}}
+{%- endmacro -%}
+{%- macro text_of(content) -%}
+  {%- if content is string -%}
+    {{- content -}}
+  {%- elif content is iterable and content is not mapping -%}
+    {%- for part in content -%}
+      {%- if part['type'] == 'text' -%}{{- ('\n\n' if loop.index0 > 0 else '') + part['text'] -}}{%- endif -%}
+    {%- endfor -%}
+  {%- elif content is not none -%}
+    {{- content -}}
+  {%- endif -%}
+{%- endmacro -%}
+{{- bos_token if bos_token is defined else '' -}}
+{%- if thinking and reasoning_effort is defined and reasoning_effort == 'max' and messages | length > 0 -%}
+  {#- REASONING_EFFORT_MAX, :64-68, rendered before message 0 (:262) -#}
+  {{- 'Reasoning Effort: Absolute maximum with no shortcuts permitted.\nYou MUST be very thorough in your thinking and comprehensively decompose the problem to resolve the root cause, rigorously stress-testing your logic against all potential paths, edge cases, and adversarial scenarios.\nExplicitly write out your entire deliberation process, documenting every intermediate step, considered alternative, and rejected hypothesis to ensure absolutely no assumption is left unchecked.\n\n' -}}
+{%- endif -%}
+{#- OpenAI tools travel beside the messages; the encoder renders them on the system turn (:265-270). With no
+    system turn they open the prompt on their own. -#}
+{%- if st.first_system < 0 -%}
+  {%- set lead = namespace(text=tools_text) -%}
+  {%- if rf_text -%}{%- set lead.text = lead.text + ('\n\n' if lead.text else '') + rf_text -%}{%- endif -%}
+  {{- lead.text -}}
+{%- endif -%}
+{%- set s = namespace(in_user=false) -%}
+{%- for m in messages -%}
+  {%- set i = loop.index0 -%}
+  {%- set role = m['role'] -%}
+  {%- if kept(i) == 'yes' -%}
+    {%- if role == 'system' -%}
+      {%- set s.in_user = false -%}
+      {{- text_of(m['content']) -}}
+      {%- if i == st.first_system -%}
+        {%- if tools_text -%}{{- '\n\n' + tools_text -}}{%- endif -%}
+        {%- if rf_text -%}{{- '\n\n' + rf_text -}}{%- endif -%}
+      {%- endif -%}
+    {%- elif role == 'user' or role == 'tool' -%}
+      {#- consecutive user and tool turns are one user turn, joined by a blank line (:285-311, :401-457) -#}
+      {%- if s.in_user -%}
+        {{- '\n\n' -}}
+      {%- else -%}
+        {{- '<｜User｜>' -}}
+        {%- set s.in_user = true -%}
+      {%- endif -%}
+      {%- if role == 'tool' -%}
+        {{- '<tool_result>' + text_of(m['content']) + '</tool_result>' -}}
+      {%- else -%}
+        {{- text_of(m['content']) -}}
+      {%- endif -%}
+    {%- elif role == 'developer' -%}
+      {%- set s.in_user = false -%}
+      {{- '<｜User｜>' + text_of(m['content']) -}}
+    {%- elif role == 'latest_reminder' -%}
+      {%- set s.in_user = false -%}
+      {{- '<｜latest_reminder｜>' + text_of(m['content']) -}}
+    {%- elif role == 'assistant' -%}
+      {%- set s.in_user = false -%}
+      {#- :319-361: reasoning is kept after the last user turn, or everywhere when nothing is dropped -#}
+      {%- if thinking and ((not drop) or i > st.last_user) -%}
+        {{- (m['reasoning_content'] if m['reasoning_content'] is defined and m['reasoning_content'] is not none else '') + '</think>' -}}
+      {%- endif -%}
+      {{- text_of(m['content']) -}}
+      {%- if m['tool_calls'] is defined and m['tool_calls'] -%}
+        {{- '\n\n<' + dsml_token + 'tool_calls>\n' -}}
+        {%- for tc in m['tool_calls'] -%}
+          {%- set fn = tc['function'] if tc['function'] is defined else tc -%}
+          {%- set args = fn['arguments'] if fn['arguments'] is defined else {} -%}
+          {#- llama.cpp hands the template object arguments (chat.cpp func_args_not_string); a string left here
+              is one that is not JSON, which the encoder wraps as {"arguments": raw} (:152-155) -#}
+          {%- if args is string -%}{%- set args = {'arguments': args} -%}{%- endif -%}
+          {{- ('\n' if loop.index0 > 0 else '') + '<' + dsml_token + 'invoke name="' + fn['name'] + '">\n' -}}
+          {#- encode_arguments_to_dsml, :139-166 -#}
+          {%- for k, v in args.items() -%}
+            {{- ('\n' if loop.index0 > 0 else '') + '<' + dsml_token + 'parameter name="' + k + '" string="' + ('true' if v is string else 'false') + '">' + (v if v is string else (v | tojson)) + '</' + dsml_token + 'parameter>' -}}
+          {%- endfor -%}
+          {{- '\n</' + dsml_token + 'invoke>' -}}
+        {%- endfor -%}
+        {{- '\n</' + dsml_token + 'tool_calls>' -}}
+      {%- endif -%}
+      {{- '<｜end▁of▁sentence｜>' -}}
+    {%- endif -%}
+    {#- the transition after a turn, :365-394. The last turn takes it only when a generation prompt is asked for,
+        so the server can tell the generation prompt from the conversation. -#}
+    {%- set nr = next_role(i) -%}
+    {%- set at_end = nr == '' -%}
+    {%- set ends_user_turn = (role in ['user', 'tool'] and nr not in ['user', 'tool']) or role == 'developer' -%}
+    {%- if ends_user_turn and ((at_end and add_generation_prompt) or nr in ['assistant', 'latest_reminder']) -%}
+      {{- '<｜Assistant｜>' + ('<think>' if (thinking and ((not drop) or i >= st.last_user)) else '</think>') -}}
+    {%- endif -%}
+  {%- endif -%}
+{%- endfor -%}

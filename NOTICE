@@ -63,6 +63,16 @@ Strata (https://github.com/Niko1221/Strata, https://huggingface.co/strata-engine
   attributed there and in the tool's header. Thanks to Niko1221 and the Strata contributors for
   publishing the format and the packs.
 
+DeepSeek-V4 prompt encoding (https://huggingface.co/deepseek-ai/DeepSeek-V4-Flash-DSpark)
+  Copyright (c) 2023 DeepSeek
+  License: MIT (code). config/templates/deepseek4.jinja is our own Jinja written to reproduce the
+  prompt encoding of deepseek-ai's reference encoder (encoding/encoding_dsv4.py at 62af8fff), and the
+  serve route hands it to llama-server for DeepSeek-V4 GGUFs (app/chat_template_override.h); no
+  DeepSeek code is linked or shipped in the binary. tests/data/deepseek4 carries two of their test
+  vectors verbatim (test_input_{1,2}.json, test_output_{1,2}.txt) and strings their encoder wrote
+  (tests/data/deepseek4/regen.py), with their MIT notice in full (tests/data/deepseek4/LICENSE).
+  Thanks to DeepSeek for publishing the encoder and its test vectors.
+
 libosmos (https://github.com/mrsirg97-rgb/libosmos, https://huggingface.co/mrsirg97-rgb)
   Copyright (c) 2026 mrsirg97-rgb
   License: MIT. Pack files on Hugging Face are downloaded by the user, not redistributed.

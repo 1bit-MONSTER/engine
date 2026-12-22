@@ -32,6 +32,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <cstdio>
 #include <fstream>
 #include <sstream>
@@ -56,9 +57,16 @@ void expect(const std::string& name, const std::string& got, const std::string& 
     }
     size_t at = 0;
     while (at < got.size() && at < want.size() && got[at] == want[at]) ++at;
+    // the excerpt starts and ends on whole UTF-8 characters (DeepSeek's markers are 3-byte fullwidth bars)
+    auto excerpt = [](const std::string& s, size_t from, size_t len) {
+        while (from > 0 && from < s.size() && (static_cast<unsigned char>(s[from]) & 0xC0) == 0x80) --from;
+        size_t to = std::min(s.size(), from + len);
+        while (to < s.size() && (static_cast<unsigned char>(s[to]) & 0xC0) == 0x80) ++to;
+        return s.substr(from, to - from);
+    };
     const size_t from = at > 60 ? at - 60 : 0;
     std::printf("FAIL %s: differs at byte %zu (got %zu bytes, want %zu)\n  got:  ...%s\n  want: ...%s\n", name.c_str(), at,
-                got.size(), want.size(), got.substr(from, 140).c_str(), want.substr(from, 140).c_str());
+                got.size(), want.size(), excerpt(got, from, 140).c_str(), excerpt(want, from, 140).c_str());
     ++fails;
 }
 

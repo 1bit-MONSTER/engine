@@ -25,6 +25,11 @@
 import copy, importlib.util, json, os, sys
 
 here = os.path.dirname(os.path.abspath(__file__))
+if len(sys.argv) != 2 or sys.argv[1] in ("-h", "--help"):
+    print("usage: regen.py PATH/encoding_dsv4.py\n"
+          "  rewrites the case_*.txt goldens beside this file with DeepSeek's encode_messages\n"
+          "  (deepseek-ai/DeepSeek-V4-Flash-0731@7872f01b encoding/encoding_dsv4.py; see provenance.json)")
+    sys.exit(0 if len(sys.argv) == 2 else 2)
 spec = importlib.util.spec_from_file_location("encoding_dsv4", sys.argv[1])
 enc = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(enc)

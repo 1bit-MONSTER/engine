@@ -53,7 +53,13 @@ cleanup() {
         "$MEMCAP" --cleanup > /dev/null 2>&1 || true
         if [ -d /sys/fs/cgroup/1bit-lemond ]; then
             for p in $(cat /sys/fs/cgroup/1bit-lemond/cgroup.procs 2> /dev/null); do kill -KILL "$p" 2> /dev/null || true; done
-            sleep 0.2 2> /dev/null || true
+            # event: retry rmdir while the killed processes are reaped (no fixed settle sleep)
+            _i=0
+            while [ -d /sys/fs/cgroup/1bit-lemond ] && [ "$_i" -lt 100 ]; do
+                rmdir /sys/fs/cgroup/1bit-lemond 2> /dev/null && break
+                sleep 0.05 2> /dev/null || sleep 1
+                _i=$((_i + 1))
+            done
             rmdir /sys/fs/cgroup/1bit-lemond 2> /dev/null || true
         fi
     fi
@@ -327,7 +333,19 @@ PY
     sup_pid=$!
     wait_for sh -c "test -f '$RW/ready' && test \"\$(cat '$RW/starts' 2>/dev/null)\" = 2"; ready=$?
     check $ready "rig: ballooning lemond tree was OOM-killed and the supervisor restarted it (2 starts)"
-    sleep 0.4
+    # event: wait until the cgroup counters and supervisor log show the OOM-group kill and the restarted 16 MiB
+    # tree (no fixed settle sleep). A slow/loaded host only stretches the bounded poll.
+    rig_settled() {
+        _ev=$(cat /sys/fs/cgroup/1bit-lemond/memory.events 2> /dev/null | tr '\n' ' ')
+        _og=$(printf '%s\n' "$_ev" | sed -n 's/.*oom_group_kill \([0-9]*\).*/\1/p')
+        _okg=$(printf '%s\n' "$_ev" | sed -n 's/.*oom_kill \([0-9]*\).*/\1/p')
+        _cur=$(cat /sys/fs/cgroup/1bit-lemond/memory.current 2> /dev/null)
+        _swp=$(cat /sys/fs/cgroup/1bit-lemond/memory.swap.current 2> /dev/null)
+        [ "${_og:-0}" -ge 1 ] && [ "${_okg:-0}" -ge 2 ] && [ -n "$_cur" ] &&
+            [ "$_cur" -gt 16777216 ] && [ "$_cur" -le 67108864 ] && [ "$_swp" = 0 ] &&
+            grep -q 'child exited rc=137 .*restart 1/5' "$RW/sup.log"
+    }
+    wait_for rig_settled
     ev=$(cat /sys/fs/cgroup/1bit-lemond/memory.events 2> /dev/null | tr '\n' ' ')
     og=$(printf '%s\n' "$ev" | sed -n 's/.*oom_group_kill \([0-9]*\).*/\1/p')
     okg=$(printf '%s\n' "$ev" | sed -n 's/.*oom_kill \([0-9]*\).*/\1/p')

@@ -152,8 +152,11 @@ for _ in $(seq 1 120); do grep -q "ready on http" "$scratch/env-child.log" && br
 check "the child sees the same LLAMA_ARG_THREADS=3" 'grep -q "llama threadpool init, n_threads = 3" "$scratch/env-child.log"'
 kill -9 $pe2 2>/dev/null; wait $pe2 2>/dev/null; pe2=
 
-# a flag nobody can find is a flag that does not exist: the help has to name it, next to the default it replaces
-check "--help documents --llama-child" '"$bin" serve --help 2>&1 | grep -q -- "--llama-child"'
+# a flag nobody can find is a flag that does not exist: the help has to name it, next to the default it replaces.
+# Capture the help first: under `set -o pipefail`, `serve --help | grep -q` lets grep exit at the matching line
+# while serve still writes the rest, so serve dies of SIGPIPE (141) and pipefail turns a successful match into FAIL.
+help_text=$("$bin" serve --help 2>&1)
+check "--help documents --llama-child" 'case "$help_text" in *"--llama-child"*) true;; *) false;; esac'
 
 # "the child is the fallback" has to mean a load the in-process path cannot do, not just a flag it cannot honour: a
 # header-only GGUF is the case that found it in build (`smoke_serve`, 12-13). The route must fall back, print why, and

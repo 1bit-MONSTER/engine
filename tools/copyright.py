@@ -118,7 +118,7 @@ LINE_STYLES = [
 ]
 BLOCK_STYLES = [(("*.md", "*.html", "*.svg"), ("<!--", "-->")), (("*.css", "*.js"), ("/*", "*/"))]
 
-EXEMPT = ["third_party/*", "os/licenses/*", "config/draft-vocab/*", "patches/*", "LICENSE", "NOTICE", "LICENSE-BINARY", "NOTICE-BINARY", "*.gguf", "tests/golden/*.bin", "tests/golden/*/*.bin", "tests/golden/*/*.f32", "*.json", "*.tsv", "tests/golden/*/tokens.txt", "*.embed", "*/Cargo.lock", "*.png", "*.ico",
+EXEMPT = ["third_party/*", "os/licenses/*", "config/draft-vocab/*", "config/templates/*.jinja", "config/templates/*.LICENSE", "patches/*", "LICENSE", "NOTICE", "LICENSE-BINARY", "NOTICE-BINARY", "*.gguf", "tests/golden/*.bin", "tests/golden/*/*.bin", "tests/golden/*/*.f32", "*.json", "*.tsv", "tests/golden/*/tokens.txt", "*.embed", "tests/data/source_vectors/*/*.gz", "*/Cargo.lock", "*.png", "*.ico",
           # NOT "*.jsonl" and not the cases file by name either: the one-object-per-line form is where this tree puts
           # RUN OUTPUT (decisions.jsonl, a harness's per-case dump), and `tests/copyright_*` pin the two halves of what
           # an unknown style means - untracked is debris and skipped, tracked would ship without a notice and is an

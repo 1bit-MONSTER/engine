@@ -1389,6 +1389,42 @@ sha256 and where it came from, `SHA256SUMS` covers it, and the pull path checks 
 served ([template-publishing.md](template-publishing.md)). `tests/template_pin.sh` covers all of the
 above without a GPU.
 
+### GLM-5.3 and GLM-5.3-Flash: authors' templates shipped verbatim
+
+`1bit serve` ships the authors' own `chat_template.jinja` for both GLM architectures in
+`config/templates/` and passes it to `llama-server` (`--chat-template`, after `--jinja`) whenever the
+GGUF's embedded template differs from the authors' digest. The third-party GLM-5.3-Flash GGUF we serve
+embeds an older revision (it drops prior assistant reasoning by default where the authors keep it, and
+has no media tokens), so without this the prompt is not the one the authors' model was trained on.
+
+| architecture | authors' file (shipped byte-identical) | sha256 | licence |
+|---|---|---|---|
+| `glm5-next` (GLM-5.3-Flash) | `config/templates/glm-5.3-flash.chat_template.jinja` — `zai-org/GLM-5.3-Flash` @ `83c03d31…` `chat_template.jinja` | `2614a3c8…` | **MIT**, Copyright (c) 2026 Z.AI Co., Ltd (`GLM-5.3-Flash.LICENSE`) |
+| `glm-dsa` (GLM-5.3) | `config/templates/glm-5.3.chat_template.jinja` — `zai-org/GLM-5.3` @ `ba32f8c1…` `chat_template.jinja` | `0e2b6268…` | **GLM-5.3 License**, Copyright (c) 2026 Z.AI (`GLM-5.3.LICENSE`; copy/distribute with the notice, security review only for a >US$10B-revenue Model-as-a-Service) |
+
+The override follows the authors' file line for line (`clear_thinking` default `false` at line 4 of
+both files, the `<|assistant|><think>` generation prompt, `reasoning_effort` `low`/`high`/`max` default
+`max`, the tool-call XML and Flash media tokens). A GGUF already carrying the authors' exact bytes is
+left alone; other architectures are untouched. The load names the served digest and the override:
+
+```
+1bit serve: chat template override: glm5-next -> authors' zai-org/GLM-5.3-Flash @ 83c03d31… chat_template.jinja sha256=2614a3c8… (embedded sha256=41cff9af…)
+1bit serve: template sha256=2614a3c8… (GLM-5.3-Flash-Q2)
+```
+
+The template-pin line and `--template-pin-strict` compare the served digest (the authors' one). Explicit
+request fields in `chat_template_kwargs` (`clear_thinking`, `reasoning_effort`) are handed to the
+template unchanged and win over its defaults; the engine injects no template variables of its own.
+The override applies to the native HRX/CPU `llama-server` child and embedded routes (the routes
+`1bit serve` uses for these architectures); `--through` hands the file to Lemonade's own child, which
+does not receive this flag and keeps the file's embedded template.
+Tests: `glm_template` (`tests/glm_template.sh`, also checks the licences and sha256s) and
+`glm_template_render` (`tests/data/source_vectors/glm/glm-5.3-flash.json`, `glm-5.3.json` + the official
+`tokenizer.json.gz`: prompt bytes, prompt sha256 and exact official token ids through
+`unified::build_chat_prompt` + `npu::Tokenizer`, including explicit `clear_thinking=true/false` and
+`reasoning_effort=low`/`high`/`max`/invalid); the `npu_template` row also renders
+`tests/data/templates/glm53_flash.json`.
+
 ## Served through Lemonade (`--native-only`, `--through`)
 
 Owner decision 12-20 (engine#3849): a format `1bit serve` cannot yet load natively is handed to Lemonade's own

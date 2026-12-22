@@ -787,7 +787,8 @@ add_test(NAME exl3_tile_selftest COMMAND python3 ${CMAKE_SOURCE_DIR}/tools/exl3_
          WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 # S0/S3-prep EXL3 CPU reference decoder / kernel test oracle: every codebook (3INST/MCG/MUL1) across every
 # bitrate (K=1..8 and half 1.5..7.5 -- 45 codebook x K pairs), shapes (rotated 1x1/1x4/4x1/8x8/5x7 tile
-# grids, dense non-square 128x256 and multi-block 256x384/256x128, legacy su/sv across codebooks), suh/svh
+# grids, dense non-square 128x256 and multi-block 256x384/256x128, legacy su/sv across codebooks), a
+# dedicated Qwen3.8-27B lm_head K=6 MUL1 slice (5120x256, 40x2 128-blocks, T=4), suh/svh
 # + 128-block Sylvester Hadamard, tile permutation and SWAP16 ring windows. `dequant(trellis, suh, svh, K, codebook)` is
 # the numpy oracle; its self-test pins codebook, window and rotated-decoded digests against the ExLlamaV3
 # CPU reference and dense samples within 1e-11 (the reference float64 agreement is ~4e-16 relative). Real

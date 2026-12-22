@@ -42,7 +42,7 @@ trap 'kill $(jobs -p) 2> /dev/null; rm -rf "${T:?}"' EXIT
 unset GITHUB_ACTIONS BOX_HOLD_WAIT
 export BOX_HOLD_DIR=$T/locks BOX_HOLD_POLL=0.2 BOX_HOLD_FOCUS_GRACE=1 BOX_HOLD_SPLIT_FILE=$T/no-split   # v7: switch off
 fail=0; ok() { echo "ok   $*"; }; bad() { echo "FAIL $*"; fail=1; }
-job() { printf 'if [ -e %q/busy ]; then echo overlap >> %q/overlap; fi; touch %q/busy; echo %s >> %q/order; sleep %s; rm -f %q/busy\n' "$T" "$T" "$T" "$1" "$T" "$2" "$T"; }
+job() { printf 'if [ -e %q/busy ]; then echo overlap >> %q/overlap; fi; touch %q/busy; echo %s >> %q/order; date +%%s.%%N > %q/start.%s; sleep %s; date +%%s.%%N > %q/end.%s; rm -f %q/busy\n' "$T" "$T" "$T" "$1" "$T" "$T" "$1" "$2" "$T" "$1" "$T"; }
 cp "$(command -v bash)" "$T/Runner.Worker"
 ci() { GITHUB_ACTIONS=true BOX_HOLD_PRIORITY=ci "$T/Runner.Worker" -c 'sh "$0" "$@"; exit $?' "$BH" "$@"; }
 reset() { : > "$T/order"; rm -f "$T/overlap"; mkdir -p "$T/locks"; for f in box-focus box-running box-focus-done box-last; do : > "$T/locks/$f"; done; rm -rf "${T:?}/locks/box-ages" 2> /dev/null; }
@@ -111,12 +111,21 @@ fi
 export BOX_HOLD_FOCUS_GRACE=1
 
 # 4. the focus passes after the grace
-reset; s=$(date +%s); _s=1
+reset; _s=1
 L cl-a A1 0.3 & started A1 || _s=0                               # A1 runs (and has the focus) before B queues
 [ "$_s" = 1 ] || bad "pass-on-idle SETUP: A1 never started within 10 s (a slow box, not a scheduling result)"
-L cl-b B1 & wait; d=$(( $(date +%s) - s ))
+L cl-b B1 & wait
 if [ "$_s" = 1 ]; then
-[ "$(order)" = "A1 B1 " ] && [ "$d" -le 4 ] && ok "with nothing queued for the grace, the focus passes (A1 B1, ${d}s)" || bad "pass on idle: $(order) ${d}s"
+# Time the event itself: the gap from A1's job END stamp to B1's job START stamp, not the whole arm (A1's
+# box-hold startup and the `started` poll up to 10 s on a loaded box belong to neither). B1 must start within
+# grace (1 s) + slack (5 s; the 2-3 s these runs show); a hand-over that waits 10x the grace (~10 s) still fails.
+_a1e=$(cat "$T/end.A1" 2> /dev/null || echo 0); _b1s=$(cat "$T/start.B1" 2> /dev/null || echo 0)
+gap=$(awk -v a="$_a1e" -v b="$_b1s" 'BEGIN { printf "%.2f", b - a }')
+if [ "$(order)" = "A1 B1 " ] && awk -v g="$gap" 'BEGIN { exit !(g >= 0 && g <= 6.0) }'; then
+    ok "with nothing queued for the grace, the focus passes after the grace (A1 B1, gap ${gap}s <= 1s grace + 5s slack)"
+else
+    bad "pass on idle: $(order) gap ${gap}s (want A1 B1 and gap <= 6 s: 1 s grace + 5 s slack)"
+fi
 grep -q "focus: cl-a has had nothing queued" "$T/locks/box-hold.log" && ok "  ... and the hand-over is logged" || bad "no hand-over line"
 fi
 

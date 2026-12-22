@@ -41,6 +41,10 @@ export FAKE_DIR=$T FAKE_TAG=$$ ONEBIT_BIN=$T/1bit BOX_HOLD=$T/box-hold CODER_LLM
   CODER_LLM_LOGDIR=$T/log CODER_LLM_RUNDIR=$T/run MIN_FREE_GB=0 POLL_S=1 WATCH_S=1 STOP_WAIT_S=3 DEMAND_FRESH_S=3 IDLE_S=4
 log=$T/log/window.log
 alive() { pgrep -f "fake-llama-server-$FAKE_TAG" > /dev/null; }
+gone() {  # event wait (up to 10 s): the fake server chain is gone; a one-shot `sleep 1; alive` raced the teardown
+    for _ in $(seq 1 40); do alive || return 0; sleep 0.25; done
+    ! alive
+}
 
 # 1. no demand: the watcher takes no ticket
 bash "$WIN" watch & echo $! > "$T/watch.pid"; sleep 4
@@ -54,7 +58,7 @@ grep -q -- "--port $PORT" "$T/serve.calls" && grep -q -- "--alias qwen3-coder" "
   && ok "serve line: hrx, alias qwen3-coder, port" || bad "serve line: $(cat "$T/serve.calls")"
 for i in $(seq 30); do grep -q "closed.*idle" "$log" && break; sleep 0.5; done
 grep -q "closed.*idle" "$log" && ok "idle -> window closed" || bad "window did not close on idle: $(tail -3 "$log")"
-sleep 1; alive && bad "grandchild (llama-server) survived the window" || ok "whole serve chain gone after close"
+gone && ok "whole serve chain gone after close" || bad "grandchild (llama-server) survived the window"
 [ "$(wc -l < "$T/tickets")" -eq 1 ] && ok "one ticket for one burst of demand" || bad "tickets: $(cat "$T/tickets")"
 kill "$(cat "$T/watch.pid")"; wait 2>/dev/null; rm -f "$T/watch.pid"
 
@@ -62,7 +66,7 @@ kill "$(cat "$T/watch.pid")"; wait 2>/dev/null; rm -f "$T/watch.pid"
 : > "$log"; ( while :; do touch "$T/demand"; sleep 1; done ) & echo $! > "$T/toucher.pid"
 MAX_HOLD_S=3 bash "$WIN" window
 grep -q "closed.*max hold" "$log" && ok "max hold -> window closed while demand is fresh" || bad "max hold: $(tail -3 "$log")"
-sleep 1; alive && bad "grandchild survived max hold" || ok "chain gone after max hold"
+gone && ok "chain gone after max hold" || bad "grandchild survived max hold"
 kill "$(cat "$T/toucher.pid")"; rm -f "$T/toucher.pid"
 
 # 4. demand went stale while queued: no server

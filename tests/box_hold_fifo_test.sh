@@ -51,6 +51,10 @@ T=$(mktemp -d); trap 'kill $(jobs -p) 2>/dev/null; rm -rf "$T"' EXIT
 export BOX_HOLD_DIR=$T/locks BOX_HOLD_POLL=0.2 BOX_HOLD_FOCUS_GRACE=1 BOX_HOLD_SPLIT_FILE=$T/no-split   # v7: switch off whatever the box has; v6: a 1 s focus grace (300 s on the box) so lanes hand over fast
 unset GITHUB_ACTIONS   # this test runs under a real Runner.Worker in CI: only ci() below may look like CI
 fail=0; ok() { echo "ok   $*"; }; bad() { echo "FAIL $*"; fail=1; }
+pid_running() {  # a pid that exists and is not a zombie (a finished background child stays until wait)
+    [ -r "/proc/$1/stat" ] || return 1
+    [ "$(sed 's/.*) //' "/proc/$1/stat" 2>/dev/null | cut -d' ' -f1)" != Z ]
+}
 cp "$(command -v bash)" "$T/Runner.Worker"   # a process's comm is its executable's name: this is what box-hold looks for
 # ci <box-hold args...>: a ticket from "real CI" (GITHUB_ACTIONS=true, under a Runner.Worker); the trailing `exit $?`
 # keeps bash from exec-ing the last command (so Runner.Worker stays box-hold's ancestor) and passes its rc on
@@ -237,15 +241,19 @@ wait
 # 22. no stall on an older copy's lane waiter
 rm -f "$T/locks/box-last"; : > "$T/order"; rm -rf "${T:?}/locks/box-ages"; : > "$T/locks/box-focus"; : > "$T/locks/box-running"; : > "$T/locks/box-focus-done"   # each ordering arm: no ages, no focus (v5/v6)
 ci gpu sh -c "$(job C0 1)" & sleep 0.3
-# The old waiter lives 30 s and the bound is 20 s: a stall can only end when that waiter dies, so a stalled C1 takes
-# ~30 s and a free one a few. With `sleep 6` and `-le 4` the two were 2 s apart, and under load a free C1 took 5-6 s
-# (BACKLOG cl-review 12-11; with the waiter kept 30 s, C1 measured 3.4-3.7 s at load ~20: no stall, just latency).
-sleep 30 & old=$!; st=$(sed 's/.*) //' "/proc/$old/stat" | cut -d' ' -f20)
+# The old waiter lives 60 s: a stall can only end when that waiter dies, so the no-stall proof is the event
+# "C1 completed while the old waiter is still running", not a wall-clock bound (with `sleep 6` and `-le 4` the two
+# were 2 s apart and under load a free C1 took 5-6 s, then 3.4-3.7 s at load ~20 with the waiter at 30 s; BACKLOG
+# cl-review 12-11). A stalled C1 waits for the waiter to die (60 s) and fails on the event, never on a timer.
+sleep 60 & old=$!; st=$(sed 's/.*) //' "/proc/$old/stat" | cut -d' ' -f20)
 echo "cl-old-lane $(date -u +%FT%TZ) x" > "$T/locks/queue/1-$(printf '%012d' 2).$old.$st"   # live, no marker line
 ci gpu sh -c "$(job C1 0.2)" & c1=$!
-s=$(date +%s); wait "$c1"; d=$(( $(date +%s) - s ))
-[ "$(tr '\n' ' ' < "$T/order")" = "C0 C1 " ] && [ "$d" -le 20 ] && ok "an older copy's lane waiter is not preferred: the next CI ticket ran after ${d}s (no stall)" \
-  || bad "stall on an unmarked lane waiter: $(tr '\n' ' ' < "$T/order") after ${d}s"
+wait "$c1"
+if [ "$(tr '\n' ' ' < "$T/order")" = "C0 C1 " ] && pid_running "$old"; then
+    ok "an older copy's lane waiter is not preferred: the next CI ticket ran while the 60s waiter was still alive (no stall)"
+else
+    bad "stall on an unmarked lane waiter: order $(tr '\n' ' ' < "$T/order"), old waiter running=$(pid_running "$old" && echo yes || echo no)"
+fi
 kill "$old" 2> /dev/null; wait 2> /dev/null
 
 # 23. older copies' lane tickets are skipped by v6 (2026-11-28 05:10Z: waiting on one left the box idle 36 min): the

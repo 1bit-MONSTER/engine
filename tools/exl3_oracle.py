@@ -45,7 +45,8 @@ Public oracle API (numpy):
 Coverage of the self-test: all 3 codebook x 15 bitrate pairs (K=1..8 and half 1.5..7.5) are pinned as
 rotated fp16 digests and dense samples against ExLlamaV3's independent CPU reference, plus shape coverage
 (rotated 1x1/1x4/4x1/8x8/5x7 tile grids; dense 128x256 for every pair and 256x384/256x128 for K=4/2.5;
-legacy su/sv across all codebooks at 128x256). Real-tensor
+legacy su/sv across all codebooks at 128x256), plus a dedicated Qwen3.8-27B lm_head K=6 MUL1 slice
+(in=5120/out=256, trellis (320,16,96), T=4 matvec) for the bandwidth pair. Real-tensor
 verification is separate and uses a checkpoint only when it is on disk (the current ZR1 checkpoint is
 mul1 K=4/K=6; real tensors of other codebooks/rates are not pulled without sizes first).
 
@@ -387,6 +388,28 @@ def _dense_fixture_shape(codebook: str, k, rows: int, cols: int):
     return t, su, sv
 
 
+def _h128_rows(v):
+    """Normalised 128-point Hadamard on each contiguous 128-block along the last axis."""
+    a = np.asarray(v, dtype=np.float64)
+    return np.matmul(a.reshape(-1, a.shape[-1] // 128, 128), _H128).reshape(a.shape)
+
+
+def _lm_head_slice_fixture():
+    """Synthetic K=6 MUL1 head slice at the Qwen3.8-27B lm_head geometry.
+
+    Qwen3.8-27B 4.00bpw's lm_head is (in=5120, out=248320, K=6, mul1): 320 tile rows,
+    15520 tile cols, 40 input 128-blocks, 1940 output 128-blocks. This fixture exercises a
+    representative slice of the same K/codebook/in geometry: in=5120 (40 blocks), out=256
+    (2 blocks), trellis (320, 16, 96), with a T=4 f32 activation vector. It is synthetic
+    (no checkpoint pulled) and deterministic.
+    """
+    tr, su, sv = _dense_fixture_shape("mul1", 6, 320, 16)
+    seed = (zlib.crc32(b"lmhead-slice:qwen38:mul1:k6:5120x256") ^ 0x4C4D) & 0xFFFFFFFF
+    rng = np.random.default_rng(seed)
+    x = (rng.standard_normal((4, 5120)) * 0.5).astype(np.float32)
+    return tr, su, sv, x
+
+
 def _golden_self_test() -> int:
     """Self-test: structure checks + golden digests pinned against the ExLlamaV3 CPU reference."""
     ok = 0
@@ -531,6 +554,40 @@ def _golden_self_test() -> int:
                 for (r, c), exp in want.items():
                     one(f"dense oracle {cb} K={k:g} shape {rows * 16}x{cols * 16}: sample ({r},{c}) matches reference within 1e-11",
                         abs(float(got[r, c]) - exp) <= 1e-11 * max(1.0, abs(exp)))
+
+    # 8d. K=6 MUL1 Qwen3.8-27B lm_head geometry: in=5120 (40 128-blocks), out=256 (2 blocks),
+    #     trellis (320,16,96), T=4 matvec. Covers the head rate/codebook + multi-block input axis
+    #     that the generic 128x128/128x256 cases did not exercise at this geometry.
+    tr, su, sv, x = _lm_head_slice_fixture()
+    one("lm_head fixture shape: (320,16,96) K6 MUL1, in=5120/out=256, x=(4,5120)",
+        tr.shape == (320, 16, 96) and su.shape == (5120,) and sv.shape == (256,)
+        and x.shape == (4, 5120) and k_words(6) == 96)
+    rot = dequant_rotated(tr, 6, "mul1")
+    one("lm_head K=6 MUL1 rotated fp16 digest matches the reference",
+        _sha16(rot.view(np.uint16)) == _GOLDEN_LMHEAD_ROTATED_SHA256)
+    dense = dequant(tr, su, sv, 6, "mul1")
+    for (r, c), exp in _GOLDEN_LMHEAD_DENSE_SAMPLES.items():
+        one(f"lm_head K=6 MUL1 dense ({r},{c}) matches reference within 1e-11",
+            abs(float(dense[r, c]) - exp) <= 1e-11 * max(1.0, abs(exp)))
+    x64 = x.astype(np.float64)
+    su64 = su.astype(np.float64)
+    sv64 = sv.astype(np.float64)
+    xrot = _h128_rows(x64 * su64[None, :])
+    z = xrot @ rot.astype(np.float64)
+    y = _h128_rows(z) * sv64[None, :]
+    one("lm_head K=6 MUL1 matvec: x_rot/z/y shapes are (4,5120)/(4,256)/(4,256)",
+        xrot.shape == (4, 5120) and z.shape == (4, 256) and y.shape == (4, 256))
+    one("lm_head K=6 MUL1 matvec: y matches x@dense within 1e-9 relative",
+        np.allclose(y, x64 @ dense, rtol=1e-9, atol=1e-9))
+    for (r, c), exp in _GOLDEN_LMHEAD_XROT_SAMPLES.items():
+        one(f"lm_head K=6 MUL1 x_rot ({r},{c}) matches reference within 1e-9",
+            abs(float(xrot[r, c]) - exp) <= 1e-9 * max(1.0, abs(exp)))
+    for (r, c), exp in _GOLDEN_LMHEAD_Z_SAMPLES.items():
+        one(f"lm_head K=6 MUL1 z ({r},{c}) matches reference within 1e-9",
+            abs(float(z[r, c]) - exp) <= 1e-9 * max(1.0, abs(exp)))
+    for (r, c), exp in _GOLDEN_LMHEAD_Y_SAMPLES.items():
+        one(f"lm_head K=6 MUL1 y ({r},{c}) matches reference within 1e-9",
+            abs(float(y[r, c]) - exp) <= 1e-9 * max(1.0, abs(exp)))
 
     # 9. Error paths: bad codebook, wrong word count, non-128 dims, both markers, bad half step.
     def refuses(fn, what):
@@ -815,6 +872,31 @@ _GOLDEN_DENSE_SHAPE_SAMPLES = {
     'mul1:7.5:8x16': {(0, 0): -0.0975870085010513, (127, 255): 0.0051270050472624765},
     'mul1:7:8x16': {(0, 0): -0.04641721554287414, (127, 255): 0.05143366500102786},
     'mul1:8:8x16': {(0, 0): -0.04340468620388549, (127, 255): 0.032063451033716106},
+}
+# Qwen3.8-27B 4.00bpw lm_head geometry slice: K=6, MUL1, in=5120, out=256, trellis (320,16,96), T=4.
+_GOLDEN_LMHEAD_ROTATED_SHA256 = "321a425d8df19d3e890c2e2d03b18808097e34554243dc9d783e531fcbbc3f93"
+_GOLDEN_LMHEAD_DENSE_SAMPLES = {
+    (0, 0): 0.01349427205732034,
+    (127, 128): 0.03832246366002322,
+    (5119, 255): -0.034271204718454115,
+    (4096, 129): 0.031013023814523394,
+}
+_GOLDEN_LMHEAD_XROT_SAMPLES = {
+    (0, 0): -0.06308563717940824,
+    (1, 2048): -0.08243700412953046,
+    (3, 5119): 0.008611018282920994,
+}
+_GOLDEN_LMHEAD_Z_SAMPLES = {
+    (0, 0): 2.101195093954139,
+    (1, 255): 1.9933953722113422,
+    (2, 129): 5.822863695691664,
+    (3, 128): -4.9844364242057715,
+}
+_GOLDEN_LMHEAD_Y_SAMPLES = {
+    (0, 0): 0.38604020133002026,
+    (1, 255): 2.6925132489693677,
+    (2, 129): -1.8535889035864346,
+    (3, 128): 2.8258875558186674,
 }
 
 def main(argv):

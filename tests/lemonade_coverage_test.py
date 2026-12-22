@@ -30,7 +30,9 @@ only worth having if it fires, so this drives it the way a reviewer would want i
   5. a missing baseline is rc 2 -- a gate that cannot look must not look green;
   6. `--check` does not touch the network (it runs behind a dead proxy and still answers);
   7. the 81 `loom` + `llamacpp-hrx` entries are all resolved to a file, and the per-recipe counts are the
-     catalogue's -- a claim about Lemonade that would otherwise drift silently.
+     catalogue's -- a claim about Lemonade that would otherwise drift silently;
+  8. every measured below-bar Qwen4-35B/ZAYA catalogue row keeps its warning note, and removing one note
+     makes the same predicate fail (engine#3847).
 
 The tool's own arms (`--self-test`) are arm 0: GGUF parsing, file picking, card resolution and the diff are
 ours to get wrong, and they are unit-testable without the network.
@@ -120,6 +122,24 @@ def main():
                                f"(unresolved: {unresolved[:3]})")
     check_that(all(entries[k].get("arch") for k in loom + hrx if entries[k].get("status") == "supported"),
                "arm 7: every supported loom/hrx entry carries the arch the header declared")
+
+    # arm 8: measured below-bar rows keep their warning note (engine#3847); a note-loss mutation fails
+    below_bar = {
+        "Qwen4-35B-A3B-Halogen": ("88.0 %", "0.086"),
+        "Qwen4-35B-A3B-GGUF": ("91.8 %", "0.0407"),
+        "Qwen4-35B-A3B-Gufo": ("91.8 %", "0.0407"),
+        "Qwen4-35B-A3B-UD-Q4_K_XL-Loom": ("91.8 %", "0.0407"),
+        "ZAYA1-8B-1bit": ("69.3 %", "0.5722"),
+        "ZAYA1-8B-PM-1bit": ("69.3 %", "0.5722"),
+    }
+    def keeps_note(detail, figures):
+        return "below the 95 % same-top-1 bar" in (detail or "") and all(f in detail for f in figures)
+    for mid, figures in below_bar.items():
+        row = entries.get(mid) or {}
+        check_that(keeps_note(row.get("detail"), figures),
+                   f"arm 8: {mid} keeps its measured below-bar note")
+        mutated = (row.get("detail") or "").replace("below the 95 % same-top-1 bar", "")
+        check_that(not keeps_note(mutated, figures), f"arm 8: {mid} note-loss mutation is caught")
 
     # arm 2: one regression is rc 1 and is named
     with tempfile.TemporaryDirectory() as tmp:

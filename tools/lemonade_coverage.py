@@ -146,7 +146,34 @@ ENTRY_QUALITY_NOTES = {
     "Qwen4-35B-A3B-Halogen": "below the 95 % same-top-1 bar: 88.0 % (16 x 512 wikitext-2, KLD 0.086, PPL 7.94 vs "
                              "7.86) against unsloth/Qwen4-35B-A3B-GGUF UD-Q4_K_M, converted with tools/hgn_to_gguf.py "
                              "(engine#4170)",
+    # engine#3847 owner decision (22 Dec 2026): Qwen4-35B-A3B and ZAYA rows below the 95 % bar carry the
+    # measured same-top-1 and the warning wherever the row is offered. Only rows measured on the file they
+    # resolve to are listed; the unmeasured Qwen4 Loom rows (Q4_K_M @900d7047, UD-Q6_K_XL and UD-Q8_K_XL
+    # @85a51187) are not labelled.
+    "Qwen4-35B-A3B-GGUF": "below the 95 % same-top-1 bar: 91.8 % (16 x 512 wikitext-2, mean KLD 0.0407) "
+                           "against the F32-activation reference built from the BF16 unsloth/Qwen4-35B-A3B-GGUF; "
+                           "93.9 % against upstream llama.cpp (engine#3847)",
+    "Qwen4-35B-A3B-Gufo": "below the 95 % same-top-1 bar: 91.8 % (16 x 512 wikitext-2, mean KLD 0.0407) "
+                           "against the F32-activation reference built from the BF16 unsloth/Qwen4-35B-A3B-GGUF; "
+                           "93.9 % against gufo's own llama.cpp reference (engine#3847)",
+    "Qwen4-35B-A3B-UD-Q4_K_XL-Loom": "below the 95 % same-top-1 bar: 91.8 % (16 x 512 wikitext-2, mean KLD 0.0407) "
+                                      "against the F32-activation reference built from the BF16 "
+                                      "unsloth/Qwen4-35B-A3B-GGUF; 93.9 % against upstream llama.cpp (engine#3847)",
+    "ZAYA1-8B-1bit": "below the 95 % same-top-1 bar: 69.3 % (16 x 512 wikitext-2, mean KLD 0.5722) for "
+                     "1bit-MONSTER/ZAYA1-8B-GGUF:zaya1-8b-Q4_K_M.gguf against 1bit-MONSTER/ZAYA1-8B-GGUF:"
+                     "zaya1-8b-f16.gguf (engine#3847)",
+    "ZAYA1-8B-PM-1bit": "below the 95 % same-top-1 bar: 69.3 % (16 x 512 wikitext-2, mean KLD 0.5722) for "
+                        "1bit-MONSTER/ZAYA1-8B-GGUF:zaya1-8b-Q4_K_M.gguf against 1bit-MONSTER/ZAYA1-8B-GGUF:"
+                        "zaya1-8b-f16.gguf (engine#3847)",
 }
+
+def apply_quality_note(entry, model_id):
+    """Append a catalogue row's below-bar warning once, on every recipe (not only non-text rows)."""
+    note = ENTRY_QUALITY_NOTES.get(model_id)
+    if note and note not in (entry.get("detail") or ""):
+        entry["detail"] = f"{entry['detail']}; {note}" if entry.get("detail") else note
+    return entry
+
 
 STATUSES = ("supported", "arch-not-accepted", "no-gguf", "non-text", "fetch-failed")
 
@@ -700,9 +727,7 @@ def resolve_entry(model_id, spec, fetcher, refresh=False):
         entry["status"] = "non-text"
         note = NON_TEXT_NOTES.get(recipe)
         entry["detail"] = f"recipe {recipe} {note}" if note else f"recipe {recipe} does not serve a GGUF"
-        if model_id in ENTRY_QUALITY_NOTES:
-            entry["detail"] += f"; {ENTRY_QUALITY_NOTES[model_id]}"
-        return entry
+        return apply_quality_note(entry, model_id)
     checkpoint = spec.get("checkpoint") or ""
     if recipe == "loom" and checkpoint:
         # the catalogue's `checkpoint` for a Loom entry IS the card (`loom-fun/<owner>-<model>-loom`), and the
@@ -806,6 +831,7 @@ def run(models, fetcher, accepted, gguf_of, only=None, recipes=None, refresh=Fal
         entry = resolve_entry(model_id, spec, fetcher, refresh=refresh)
         if entry["status"] == "":
             entry = classify(entry, accepted, gguf_of)
+        entry = apply_quality_note(entry, model_id)
         out.append(entry)
     return out
 
@@ -1294,6 +1320,34 @@ def self_test():
         if "whisper_transcribe" not in e["detail"]:
             raise AssertionError(f"the whispercpp note must name the tool that runs the pair: {e['detail']}")
 
+    def arm_quality_notes():
+        # Every measured below-bar catalogue row keeps its warning through apply_quality_note, including
+        # supported GGUF rows (engine#3847). The mutation arm proves the predicate fails if a note is lost.
+        required = {
+            "Qwen4-35B-A3B-Halogen": ("below the 95 % same-top-1 bar", "88.0 %"),
+            "Qwen4-35B-A3B-GGUF": ("below the 95 % same-top-1 bar", "91.8 %", "0.0407"),
+            "Qwen4-35B-A3B-Gufo": ("below the 95 % same-top-1 bar", "91.8 %", "0.0407"),
+            "Qwen4-35B-A3B-UD-Q4_K_XL-Loom": ("below the 95 % same-top-1 bar", "91.8 %", "0.0407"),
+            "ZAYA1-8B-1bit": ("below the 95 % same-top-1 bar", "69.3 %", "0.5722"),
+            "ZAYA1-8B-PM-1bit": ("below the 95 % same-top-1 bar", "69.3 %", "0.5722"),
+        }
+        def has_note(detail, needles):
+            return all(n in (detail or "") for n in needles)
+        for mid, needles in required.items():
+            note = ENTRY_QUALITY_NOTES.get(mid)
+            if not note or not has_note(note, needles):
+                raise AssertionError(f"{mid}: ENTRY_QUALITY_NOTES lost its warning: {note!r}")
+            entry = apply_quality_note({"detail": "base detail"}, mid)
+            if not has_note(entry["detail"], needles):
+                raise AssertionError(f"{mid}: apply_quality_note dropped the warning: {entry['detail']!r}")
+            again = apply_quality_note({"detail": entry["detail"]}, mid)
+            if again["detail"] != entry["detail"]:
+                raise AssertionError(f"{mid}: apply_quality_note duplicated the warning: {again['detail']!r}")
+            if has_note(entry["detail"].replace(note, ""), needles):
+                raise AssertionError(f"{mid}: the note predicate accepts a row with its warning removed")
+        e = resolve_entry("ZAYA1-8B-1bit", {"recipe": "onebit"}, None)
+        eq(e["detail"].count(ENTRY_QUALITY_NOTES["ZAYA1-8B-1bit"]), 1, "non-text note is applied once")
+
     def arm_supported_rows_are_resolvable():
         # the committed snapshot is what the report claims: a row cannot stand as `supported` through a recipe the
         # resolver refuses by name (rocmfpx sat there until it was measured and added, engine#3849)
@@ -1370,7 +1424,7 @@ def self_test():
         eq(loom_gates("/nonexistent/loom.json"), {}, "a missing registry labels nothing gated")
 
     arm_scratch = [arm_arch, arm_truncated, arm_not_gguf, arm_pick, arm_split, arm_classify,
-                   arm_loom_model_json, arm_non_text_note, arm_supported_rows_are_resolvable, arm_diff,
+                   arm_loom_model_json, arm_non_text_note, arm_quality_notes, arm_supported_rows_are_resolvable, arm_diff,
                    arm_accepted_self_expiring, arm_cache_roundtrip, arm_status_label]
     for fn in arm_scratch:
         arm(fn.__name__.replace("arm_", ""), fn)

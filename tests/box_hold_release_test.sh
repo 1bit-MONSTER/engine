@@ -92,12 +92,15 @@ touch "$T/go4"; wait
 # 5. no expiry + focus
 reset; rm -f "$T/go5"
 hold cl-h H "$T/go5" & until_true 'grep -qx H "$T/order"' || bad "SETUP: holder H did not start"
-REL "cl-hrxtest #3580 wait" W 0.1 & pw=$!
+s=$(date +%s); REL "cl-hrxtest #3580 wait" W 0.1 & pw=$!
 until_true '[ "$(klass 0-r-)" -ge 1 ]' || bad "SETUP: release ticket W did not queue"
 out=$(sh "$BH" focus); echo "$out" | grep -q "^release tickets waiting: 1 " && ok "box-hold focus counts the waiting release ticket" || bad "focus: $out"
+# the 2 s is a minimum hold on the gated holder, not a race: a release ticket wrongly given a finite expiry (a 1 s
+# mutant) exits 4 during it, while a slow/frozen host only stretches the elapsed time (the assertion is d >= 2).
+sleep 2
 touch "$T/go5"
-wait "$pw"; rc=$?
-[ "$rc" = 0 ] && ok "a release ticket with no BOX_HOLD_WAIT waited it out against the gate holder (rc 0)" || bad "expiry: rc $rc"
+wait "$pw"; rc=$?; d=$(( $(date +%s) - s ))
+[ "$rc" = 0 ] && [ "$d" -ge 2 ] && ok "a release ticket with no BOX_HOLD_WAIT waited it out (rc 0 after ${d}s)" || bad "expiry: rc $rc ${d}s"
 wait
 
 # 6. split

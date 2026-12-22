@@ -55,6 +55,7 @@
 #include <cstring>
 #include <dirent.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <stdexcept>
 #include <string>
 #include <sys/file.h>
@@ -276,10 +277,20 @@ inline bool npu_fd_target_is(const std::string& target, const std::string& dev_p
 // The pids under `proc_root` (a real /proc, or a fixture holding <pid>/fd/<n> symlinks) that have something under
 // `dev_prefix` open, ascending. `self_pid` is left out: naming the process that has just failed is the engine#2434 bug,
 // not a diagnostic.
+inline std::string npu_realpath_or_self(const std::string& p) {
+    char buf[4096];
+    const char* r = ::realpath(p.c_str(), buf);
+    return r != nullptr ? std::string(r) : p;
+}
+
 inline std::vector<long> npu_device_users_in(const std::string& proc_root, const std::string& dev_prefix,
                                             long self_pid = -1) {
     std::vector<long> pids;
     if (proc_root.empty() || dev_prefix.empty()) return pids;
+    // a prefix spelled through a symlink (e.g. /tmp on some hosts) and the kernel's physical /proc fd target name
+    // the same directory: resolve the prefix once per scan and each target once (literal fallback keeps a deleted
+    // node's " (deleted)" suffix matching against the resolved prefix).
+    const std::string phys_prefix = npu_realpath_or_self(dev_prefix);
     DIR* d = ::opendir(proc_root.c_str());
     if (d == nullptr) return pids;
     while (const dirent* e = ::readdir(d)) {
@@ -295,7 +306,16 @@ inline std::vector<long> npu_device_users_in(const std::string& proc_root, const
             char buf[4096];
             const ssize_t n = ::readlink(link.c_str(), buf, sizeof buf - 1);
             if (n <= 0) continue;
-            if (npu_fd_target_is(std::string(buf, size_t(n)), dev_prefix)) {
+            std::string target(buf, size_t(n));
+            std::string phys_target = npu_realpath_or_self(target);
+            if (phys_target == target) {
+                static const std::string kDeleted = " (deleted)";
+                if (target.size() > kDeleted.size() &&
+                    target.compare(target.size() - kDeleted.size(), kDeleted.size(), kDeleted) == 0) {
+                    phys_target = npu_realpath_or_self(target.substr(0, target.size() - kDeleted.size())) + kDeleted;
+                }
+            }
+            if (npu_fd_target_is(phys_target, phys_prefix)) {
                 holds = true;
                 break;
             }

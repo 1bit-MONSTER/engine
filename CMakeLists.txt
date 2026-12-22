@@ -2259,7 +2259,6 @@ add_dependencies(npu_sampling_test mtp_draft_test)
 add_executable(npu_device_lock_test tests/npu_device_lock_test.cpp)
 target_include_directories(npu_device_lock_test PRIVATE app)
 add_test(NAME npu_device_lock COMMAND npu_device_lock_test)
-set_tests_properties(npu_device_lock PROPERTIES SKIP_RETURN_CODE 77)   # 77 when /tmp is a symlink (named reason)
 # The snapshot's two kinds of plane (npu/forward/include/q4nx_state_planes.h): the KV cut to the positions being
 # snapshotted, and the GDN conv window and recurrent state carried whole, since those are one fixed block per layer
 # that every position updates rather than appends to. Header only, no device, runs in CI. Regression it pins: the

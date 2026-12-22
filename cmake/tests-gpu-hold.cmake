@@ -141,7 +141,6 @@ add_test(NAME exit_code_table COMMAND python3 -I ${CMAKE_SOURCE_DIR}/tests/exit_
 # whole serve chain, stale demand or a low memory floor start no server. No device.
 add_test(NAME coder_llm_window COMMAND bash ${CMAKE_SOURCE_DIR}/tests/coder_llm_window_test.sh
          ${CMAKE_SOURCE_DIR}/scripts/appliance/coder-llm-window)
-set_tests_properties(coder_llm_window PROPERTIES SKIP_RETURN_CODE 77)   # 77 on a host with coder-llm.conf / busybox sleep
 
 # scripts/appliance/box-hold (orchestrator-approved 2026-11-27): the appliance's device lock serves waiters IN ORDER (a
 # bare flock let five later tickets overtake the coder-llm window in an hour). Stub jobs on a private BOX_HOLD_DIR:

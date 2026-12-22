@@ -23,4 +23,3 @@
 # reboot is never reached) and against the hooked file, under dash and busybox ash. It is the no-reboot half of the
 # fix; the reboot half needs the board.
 add_test(NAME rc_shutdown_stray COMMAND sh ${CMAKE_SOURCE_DIR}/tests/rc_shutdown_stray_test.sh)
-set_tests_properties(rc_shutdown_stray PROPERTIES SKIP_RETURN_CODE 77)   # 77 when /tmp is a symlink (named reason)

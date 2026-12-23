@@ -218,6 +218,13 @@ file(WRITE ${CMAKE_BINARY_DIR}/generated/sampling_defaults_default.h
      "// generated from registry/sampling-defaults.json by CMakeLists.txt\n#pragma once\n"
      "static const char kDefaultSamplingDefaultsJson[] = R\"ONEBITSAMPLING(${ONEBIT_SAMPLING_DEFAULTS_JSON})ONEBITSAMPLING\";\n")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/registry/sampling-defaults.json)
+# config/templates/deepseek4.jinja (the DeepSeek-V4 encoding as its authors define it, app/chat_template_override.h)
+# is compiled in the same way: serve hands it to the llama-server child in place of a deepseek4 GGUF's own template.
+file(READ ${CMAKE_SOURCE_DIR}/config/templates/deepseek4.jinja ONEBIT_TEMPLATE_DEEPSEEK4)
+file(WRITE ${CMAKE_BINARY_DIR}/generated/official_templates_default.h
+     "// generated from config/templates/*.jinja by CMakeLists.txt\n#pragma once\n"
+     "static const char kOfficialTemplateDeepseek4[] = R\"ONEBITDSV4TPL(${ONEBIT_TEMPLATE_DEEPSEEK4})ONEBITDSV4TPL\";\n")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/config/templates/deepseek4.jinja)
 # config/loom-routes.json (model -> Loom card for the GPU route, docs/loom-route.md) is compiled in the same way;
 # `serve --loom-routes FILE` replaces it. Shipped empty: every model takes the llama.cpp route until it passes the gate.
 file(READ ${CMAKE_SOURCE_DIR}/config/loom-routes.json ONEBIT_LOOM_ROUTES_JSON)
@@ -3431,6 +3438,34 @@ add_test(NAME sampling_source_vectors
          COMMAND sampling_source_vectors_test ${CMAKE_SOURCE_DIR}/tests/data/source_vectors/sampling-defaults/families.json)
 set_tests_properties(sampling_source_vectors PROPERTIES SKIP_RETURN_CODE 77)
 add_dependencies(onebit sampling_source_vectors_test)
+# The DeepSeek-V4 prompt encoding against deepseek-ai's own test vectors (app/chat_template_override.h): the template
+# serve compiles in, rendered by the fork's Jinja engine, against their vectors 1 and 2 and goldens their encoder wrote
+# (tests/data/deepseek4, regen.py). The route row renders the template serve's plan really hands the child for a
+# deepseek4 GGUF, so it is red wherever the child would still get the GGUF's own. Device-free.
+# deepseek-ai's tokenizer.json for the token-id half of the deepseek4 rows, kept packed in the tree
+# (tests/data/deepseek4/tokenizer.tar.xz, 1.3 MB for 6.4 MB) and unpacked into the build tree here
+set(ONEBIT_DS4_TOKENIZER_DIR ${CMAKE_BINARY_DIR}/test-data/deepseek4)
+file(ARCHIVE_EXTRACT INPUT ${CMAKE_SOURCE_DIR}/tests/data/deepseek4/tokenizer.tar.xz DESTINATION ${ONEBIT_DS4_TOKENIZER_DIR})
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/tests/data/deepseek4/tokenizer.tar.xz)
+add_executable(deepseek4_template_test tests/deepseek4_template_test.cpp)
+target_include_directories(deepseek4_template_test PRIVATE ${CMAKE_SOURCE_DIR}/app ${CMAKE_SOURCE_DIR}/npu
+                            ${CMAKE_BINARY_DIR}/generated)
+target_link_libraries(deepseek4_template_test PRIVATE onebit_npu nlohmann_json::nlohmann_json)
+if(ONEBIT_JINJA)
+    target_link_libraries(deepseek4_template_test PRIVATE onebit_jinja)
+    target_compile_definitions(deepseek4_template_test PRIVATE ONEBIT_JINJA=1)
+    add_test(NAME deepseek4_template
+             COMMAND deepseek4_template_test --builtin --data ${CMAKE_SOURCE_DIR}/tests/data/deepseek4
+                     --tokenizer ${ONEBIT_DS4_TOKENIZER_DIR}/tokenizer.json)
+    add_test(NAME deepseek4_template_route
+             COMMAND ${CMAKE_SOURCE_DIR}/tests/deepseek4_template_route.sh $<TARGET_FILE:onebit>
+                     $<TARGET_FILE:deepseek4_template_test> ${CMAKE_SOURCE_DIR}/tests/data/deepseek4
+                     ${ONEBIT_DS4_TOKENIZER_DIR}/tokenizer.json)
+    set_tests_properties(deepseek4_template_route PROPERTIES SKIP_RETURN_CODE 77)
+else()
+    add_test(NAME deepseek4_template COMMAND deepseek4_template_test --no-renderer)
+    set_tests_properties(deepseek4_template PROPERTIES SKIP_RETURN_CODE 77)
+endif()
 
 # `1bit unified`'s wait for the single NPU (app/npu_queue.h, engine#1024): bounded, and a queued request says so
 # instead of leaving a stream silent past the proxy's no-data timer. Device-free.

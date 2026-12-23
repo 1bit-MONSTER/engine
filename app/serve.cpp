@@ -118,6 +118,7 @@
 #include "serve_watchdog.h"
 #include "serve_hybrid.h"
 #include "sysinfo.h"
+#include "chat_template_override.h"
 #include "template_pin.h"
 #include "glm_chat_template.h"
 #include "sampling_defaults.h"
@@ -2451,6 +2452,16 @@ Launch launch_for(const Options& o, const std::string& device, int child_port) {
             // after --jinja: llama-server accepts a custom Jinja template with --jinja in effect
             argv.push_back("--chat-template");
             argv.push_back(gt->text);
+        }
+        // The authors' prompt encoding where the GGUF's own template does not produce it (app/chat_template_override.h):
+        // DeepSeek-V4's published GGUFs fail deepseek-ai's test vectors, our config/templates/deepseek4.jinja passes
+        // them. A template the user named for the child (LLAMA_ARG_CHAT_TEMPLATE[_FILE]) wins, so serve stays out.
+        if (const auto* tpl = official_chat_template(gguf_architecture(o.model)); tpl && !user_sets_chat_template()) {
+            argv.insert(argv.end(), {"--chat-template", tpl->text});
+            if (!o.print_backend)  // the print modes stay quiet (the template-pin row counts their lines); argv shows it
+                std::fprintf(stderr, "1bit serve: chat template: %s uses %s (sha256=%s, follows %s) in place of the GGUF's "
+                                 "(docs/serve.md \"Chat template\")\n",
+                         tpl->arch, tpl->source, tpl->sha256().c_str(), tpl->follows);
         }
         if (o.reasoning_budget >= 0)
             argv.insert(argv.end(), {"--reasoning-budget", std::to_string(o.reasoning_budget)});

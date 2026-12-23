@@ -2107,7 +2107,7 @@
   },
   "Qwen3-1.7B-NPU": {
    "arch": "",
-   "detail": "recipe ryzenai-llm does not serve a GGUF",
+   "detail": "recipe ryzenai-llm does not serve a GGUF; below the 95 % same-top-1 bar: 92.485 % same top-1 (teacher-forced, 1,344 positions) against AMD's own 1.9 runtime (engine#3847)",
    "file": "",
    "file_type": null,
    "recipe": "ryzenai-llm",

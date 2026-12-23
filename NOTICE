@@ -407,4 +407,7 @@ meta-models/Muse-Glimmer-30B chat template (config/templates/muse-glimmer.jinja)
   License: Apache License 2.0 (the model card credits Meta Superintelligence Lab). Complete notice:
   config/templates/Muse-Glimmer.LICENSE. The engine hands this template to the llama-server child for
   general.architecture = muse-glimmer GGUFs in place of the stale templates embedded in the published
-  third-party GGUFs (app/chat_template_override.h).
+  third-party GGUFs (app/chat_template_override.h). tests/data/muse-glimmer/other_templates.json also
+  carries meta-models/Muse-Glimmer-1.5-30B@4bc2b4050e6e7ea0d989131dbe55d7eb5b1a72aa chat_template.jinja
+  (17,034 B, sha256 ea996e9c9830d740c1527fbd51a3dd88ef2633bbfce9a6e969b2d617af5f5be3) as a test fixture
+  under the same Apache-2.0 licence (same LICENSE sha256).

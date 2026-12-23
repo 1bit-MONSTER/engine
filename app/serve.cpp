@@ -2469,8 +2469,12 @@ Launch launch_for(const Options& o, const std::string& device, int child_port) {
         }
         // The authors' prompt encoding where the GGUF's own template does not produce it (app/chat_template_override.h):
         // DeepSeek-V4's published GGUFs fail deepseek-ai's test vectors, our config/templates/deepseek4.jinja passes
-        // them. A template the user named for the child (LLAMA_ARG_CHAT_TEMPLATE[_FILE]) wins, so serve stays out.
-        if (const auto* tpl = official_chat_template(gguf_architecture(o.model)); tpl && !user_sets_chat_template()) {
+        // them; Muse-Glimmer's two stale 30B row digests get the authors' 30B template but Muse-Glimmer-1.5-30B (same
+        // arch, its own template) keeps its own. A template the user named for the child (LLAMA_ARG_CHAT_TEMPLATE[_FILE])
+        // wins, so serve stays out.
+        if (const auto* tpl = official_chat_template(gguf_architecture(o.model));
+            tpl && !user_sets_chat_template() &&
+            official_template_replaces_embedded(tpl, gguf_chat_template_sha(o.model))) {
             argv.insert(argv.end(), {"--chat-template", tpl->text});
             if (!o.print_backend)  // the print modes stay quiet (the template-pin row counts their lines); argv shows it
                 std::fprintf(stderr, "1bit serve: chat template: %s uses %s (sha256=%s, follows %s) in place of the GGUF's "

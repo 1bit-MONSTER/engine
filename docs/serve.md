@@ -1467,7 +1467,7 @@ produce it, serve hands the `llama-server` child the authors' encoding instead (
 | `general.architecture` | template serve uses | what it follows | why |
 |---|---|---|---|
 | `deepseek4` | [config/templates/deepseek4.jinja](../config/templates/deepseek4.jinja) (our own Jinja, compiled in) | deepseek-ai/DeepSeek-V4-Flash-0731@7872f01b `encoding/encoding_dsv4.py` (MIT) and its test vectors | antirez/deepseek-v4-gguf's files (both catalogue rows, template sha256 `872492071c22c8d2…`) fail two of the four vectors: a request with tools reads "help answer the user question" (the encoder: "the user's question"), and a multi-turn request keeps the reasoning of earlier turns, which the encoder drops |
-| `muse-glimmer` | [config/templates/muse-glimmer.jinja](../config/templates/muse-glimmer.jinja) (the authors' 10,621 B `chat_template.jinja`, Apache-2.0, verbatim) | `meta-models/Muse-Glimmer-30B@1b461a26` `chat_template.jinja` (sha256 `a76e1758…`) | both published catalogue GGUFs embed stale templates: unsloth's 7,167 B `114f55eb…` lacks `response_format` and the `Reasoning effort` → `Reasoning strength` normalization; ggml-org's 9,992 B `cfc67e5f…` lacks `response_format` |
+| `muse-glimmer` (only the two stale 30B row digests `114f55eb…`, `cfc67e5f…`) | [config/templates/muse-glimmer.jinja](../config/templates/muse-glimmer.jinja) (the authors' 10,621 B `chat_template.jinja`, Apache-2.0, verbatim) | `meta-models/Muse-Glimmer-30B@1b461a26` `chat_template.jinja` (sha256 `a76e1758…`) | both published 30B catalogue GGUFs embed stale templates: unsloth's 7,167 B `114f55eb…` lacks `response_format` and the `Reasoning effort` → `Reasoning strength` normalization; ggml-org's 9,992 B `cfc67e5f…` lacks `response_format`. Muse-Glimmer-1.5-30B shares the architecture with its own 17,034 B template (`ea996e9c…`) and is left alone |
 
 The load says so in one line after the template's sha256:
 
@@ -1484,6 +1484,9 @@ encoder's two prefixes; `"low"`, its default, adds none). For Muse-Glimmer the r
 `response_format` (a `json_schema` emits the authors' JSON-schema instruction) and `reasoning_strength`
 (default `high`) are template variables; the system directive normalizes the four realistic `Reasoning effort`
 casings to `Reasoning strength` and does not append a second line when the prompt already carries one. The
+Muse-Glimmer override only applies when the GGUF's embedded template digest is one of the two stale 30B row
+digests (`114f55eb…`, `cfc67e5f…`); `Muse-Glimmer-1.5-30B` (same architecture, its own 17,034 B template
+`ea996e9c…`) and any future official re-upload keep their own template. The
 DeepSeek-V4 encoder is the 0731 release's, the one the published `...-0731.gguf` files are built from; it differs
 from the preview's only in those effort levels. The Muse-Glimmer template is the authors' file verbatim
 (`config/templates/muse-glimmer.jinja`, Apache-2.0, `Muse-Glimmer.LICENSE`, NOTICE).
@@ -1503,7 +1506,8 @@ renders of the authors' file for eight vectors (simple, system, `Reasoning effor
 `response_format`, tools, tool history, assistant reasoning, image; [tests/data/muse-glimmer](../tests/data/muse-glimmer)),
 and `tests/muse_glimmer_template_route.sh` renders the template serve's plan hands the child for both catalogue
 rows' actual stale templates and checks the authors' sha256; the same renderer fails on the stale unsloth
-(`system_effort_directive`, `response_format`) and ggml-org (`response_format`) templates.
+(`system_effort_directive`, `response_format`) and ggml-org (`response_format`) templates. It also embeds the
+Muse-Glimmer-1.5-30B template (`ea996e9c…`) and asserts serve adds no `--chat-template` for it.
 
 ### Llama 4's end tokens (`<|eom|>` as well as `<|eot|>` and `<|end_of_text|>`)
 

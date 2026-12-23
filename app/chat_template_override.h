@@ -24,9 +24,11 @@
 //     config/templates/muse-glimmer.jinja verbatim) defines the ATEM protocol, response_format JSON-schema instruction
 //     and Reasoning effort -> Reasoning strength system normalisation. Both published catalogue GGUFs embed stale
 //     templates: unsloth's (7,167 B, sha256 114f55eb...) lacks response_format and the directive normalisation;
-//     ggml-org's older revision (9,992 B, sha256 cfc67e5f...) lacks response_format.
-// serve hands the authors' template to the llama-server child (`--chat-template`) for every matching GGUF regardless
-// of the embedded digest.
+//     ggml-org's older revision (9,992 B, sha256 cfc67e5f...) lacks response_format. The override is gated on exactly
+//     those two embedded digests, because Muse-Glimmer-1.5-30B shares general.architecture = muse-glimmer with its own
+//     correct 17,034 B template (sha256 ea996e9c...) and must keep it.
+// serve hands the authors' template to the llama-server child (`--chat-template`) for a matching GGUF when the
+// registry row applies to its embedded digest.
 //
 // What the user set wins: LLAMA_ARG_CHAT_TEMPLATE or LLAMA_ARG_CHAT_TEMPLATE_FILE in serve's environment reach the
 // child unchanged and the override stays off. A request's own fields (chat_template_kwargs thinking /
@@ -48,6 +50,10 @@ struct OfficialTemplate {
     const char* text = nullptr;    // the Jinja source, verbatim
     const char* source = nullptr;  // where it lives in this repository
     const char* follows = nullptr; // the authors' definition it reproduces
+    // null: replace the template for every GGUF of this architecture (DeepSeek-V4). Otherwise only when the
+    // GGUF's embedded tokenizer.chat_template sha256 is one of these null-terminated digests (Muse-Glimmer:
+    // the two stale 30B row templates; Muse-Glimmer-1.5-30B has the same arch and keeps its own template).
+    const char* const* stale_embedded_sha256 = nullptr;
     std::string sha256() const {
         const std::string t = text ? text : "";
         return sha256_hex(reinterpret_cast<const uint8_t*>(t.data()), t.size());
@@ -59,12 +65,29 @@ inline const OfficialTemplate* official_chat_template(const std::string& arch) {
     static const OfficialTemplate kDeepseek4{
         "deepseek4", kOfficialTemplateDeepseek4, "config/templates/deepseek4.jinja",
         "deepseek-ai/DeepSeek-V4-Flash-0731@7872f01b encoding/encoding_dsv4.py"};
+    // The two stale 30B row templates: unsloth (7,167 B) and ggml-org (9,992 B). Only these get the 30B authors'
+    // template; Muse-Glimmer-1.5-30B's own 17,034 B template (sha256 ea996e9c...) shares the arch and is left alone.
+    static const char* const kMuseGlimmerStaleEmbedded[] = {
+        "114f55ebdc1804c1af371197b9fdf2d6bb925966c9dfe46b73782a71bc07965e",
+        "cfc67e5f349f37690dfd31ed1f18bc4442a9dd32fe39a648f993cb4eb3cae678",
+        nullptr};
     static const OfficialTemplate kMuseGlimmer{
         "muse-glimmer", kOfficialTemplateMuseGlimmer, "config/templates/muse-glimmer.jinja",
-        "meta-models/Muse-Glimmer-30B@1b461a261934254dc8f8a1cdce71687c72498b50 chat_template.jinja (Apache-2.0)"};
+        "meta-models/Muse-Glimmer-30B@1b461a261934254dc8f8a1cdce71687c72498b50 chat_template.jinja (Apache-2.0)",
+        kMuseGlimmerStaleEmbedded};
     if (arch == kDeepseek4.arch) return &kDeepseek4;
     if (arch == kMuseGlimmer.arch) return &kMuseGlimmer;
     return nullptr;
+}
+
+// Does this registry row apply to a GGUF whose embedded tokenizer.chat_template has this sha256? Empty when the
+// file carries no template: a digest-gated row then leaves it alone.
+inline bool official_template_replaces_embedded(const OfficialTemplate* t, const std::string& embedded_sha256) {
+    if (!t) return false;
+    if (!t->stale_embedded_sha256) return true;
+    for (const char* const* p = t->stale_embedded_sha256; *p; ++p)
+        if (embedded_sha256 == *p) return true;
+    return false;
 }
 
 // The user named a template for the child: then the override is not serve's to make.

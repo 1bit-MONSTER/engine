@@ -27,6 +27,11 @@ limitations under the License.
   their metadata only (no weights): `Muse-Glimmer-30B-GGUF` (unsloth, 7,167 B `114f55eb…`) and
   `Muse-Glimmer-30B-Loom` (ggml-org, 9,992 B `cfc67e5f…`). The render test uses them to show the two
   stale rows fail `response_format` (and unsloth also the `Reasoning effort` normalization) while the
-  authors' template passes all eight vectors.
+  authors' template passes all eight vectors. The override is gated on exactly these two embedded
+  digests.
+- `other_templates.json` — `meta-models/Muse-Glimmer-1.5-30B@4bc2b4050e6e7ea0d989131dbe55d7eb5b1a72aa`
+  `chat_template.jinja` (17,034 B sha256 `ea996e9c…`, Apache-2.0, same LICENSE sha256 as 30B). 1.5 shares
+  `general.architecture = muse-glimmer`; the route test embeds it in a header-only GGUF and asserts serve
+  adds no `--chat-template` for it.
 - Tests: `tests/muse_glimmer_template_test.cpp` (`--builtin` / `--template FILE`) and
   `tests/muse_glimmer_template_route.sh` (serve's `--print-backend` plan for both row GGUFs).

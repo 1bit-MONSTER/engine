@@ -50,7 +50,7 @@ check "Apache-2.0 licence shipped in full (sha256 $want_lic_sha)" \
     '[ -f "$root/config/templates/Muse-Glimmer.LICENSE" ] && [ "$(sha256sum "$root/config/templates/Muse-Glimmer.LICENSE" | cut -d" " -f1)" = "$want_lic_sha" ] && grep -q "Apache License" "$root/config/templates/Muse-Glimmer.LICENSE" && grep -q "Version 2.0" "$root/config/templates/Muse-Glimmer.LICENSE"'
 
 # Header-only GGUFs for both catalogue rows, carrying each row's actual stale template, plus a non-Muse architecture.
-python3 - "$scratch" "$data/stale_templates.json" <<'PY'
+python3 - "$scratch" "$data/stale_templates.json" "$data/other_templates.json" <<'PY'
 import json, struct, sys
 def s(x): b = x.encode(); return struct.pack("<Q", len(b)) + b
 def st(k, v): return s(k) + struct.pack("<I", 8) + s(v)
@@ -61,16 +61,20 @@ def write(path, arch, tpl):
 stale = json.load(open(sys.argv[2]))
 for name, row in stale.items():
     write(f"{sys.argv[1]}/{name}.gguf", "muse-glimmer", row["template"])
-    open(f"{sys.argv[1]}/{name}.stale.jinja", "w", encoding="utf-8", newline="").write(row["template"])
+    open(f"{sys.argv[1]}/{name}.embedded.jinja", "w", encoding="utf-8", newline="").write(row["template"])
+other = json.load(open(sys.argv[3]))
+for name, row in other.items():
+    write(f"{sys.argv[1]}/{name}.gguf", "muse-glimmer", row["template"])
+    open(f"{sys.argv[1]}/{name}.embedded.jinja", "w", encoding="utf-8", newline="").write(row["template"])
 stand_in = "{% for m in messages %}{{ m.role }}: {{ m.content }}\n{% endfor %}"
 write(f"{sys.argv[1]}/qwen3.gguf", "qwen3", stand_in)
-open(f"{sys.argv[1]}/qwen3.stale.jinja", "w", encoding="utf-8", newline="").write(stand_in)
+open(f"{sys.argv[1]}/qwen3.embedded.jinja", "w", encoding="utf-8", newline="").write(stand_in)
 PY
 
 plan() { local model=$1; shift; env "$@" "$bin" serve -m "$scratch/$model.gguf" --device cpu \
     --llama-server "$here/fake_backend.py" --no-mem-check --port 43197 --print-backend \
     >"$scratch/plan.json" 2>"$scratch/err"; }
-child_template() { python3 - "$scratch/plan.json" "$scratch/$1.stale.jinja" "$scratch/child.jinja" <<'PY'
+child_template() { python3 - "$scratch/plan.json" "$scratch/$1.embedded.jinja" "$scratch/child.jinja" <<'PY'
 import json, sys
 argv = json.load(open(sys.argv[1]))["argv"]
 hits = [argv[i + 1] for i, a in enumerate(argv[:-1]) if a == "--chat-template"]
@@ -93,6 +97,14 @@ for row in Muse-Glimmer-30B-GGUF Muse-Glimmer-30B-Loom; do
     if [ "$rc" = 0 ]; then echo "ok   $row: the child template passes the official Muse-Glimmer vectors"; else echo "FAIL $row: the child template fails the official Muse-Glimmer vectors (rc=$rc)"; sed 's/^/    /' "$scratch/render" | head -20; fail=1; fi
     check "$row: the print path stays quiet about it (the plan's argv says it)" '! grep -q "chat template:" "$scratch/err"'
 done
+
+# Muse-Glimmer-1.5-30B shares general.architecture = muse-glimmer but ships a different, correct 17,034 B template
+# (sha256 ea996e9c...). The override is gated on the two known stale 30B row digests, so 1.5 must keep its own template.
+plan Muse-Glimmer-1.5-30B; rc=$?
+check "Muse-Glimmer-1.5-30B: serve plans a child (exit $rc)" '[ "$rc" = 0 ]'
+check "Muse-Glimmer-1.5-30B: shares arch but gets no --chat-template override" '! has_override'
+child_template Muse-Glimmer-1.5-30B; trc=$?
+check "Muse-Glimmer-1.5-30B: the child keeps its embedded 1.5 template (sha256 ea996e9c...)"     '[ "$trc" = 0 ] && [ "$(sha256sum <"$scratch/child.jinja" | cut -d" " -f1)" = "ea996e9c9830d740c1527fbd51a3dd88ef2633bbfce9a6e969b2d617af5f5be3" ]'
 
 echo '{{ "user template" }}' >"$scratch/user.jinja"
 plan Muse-Glimmer-30B-GGUF LLAMA_ARG_CHAT_TEMPLATE_FILE="$scratch/user.jinja"; rc=$?

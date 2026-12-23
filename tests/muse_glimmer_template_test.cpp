@@ -128,6 +128,33 @@ int main(int argc, char** argv) {
             } else {
                 std::printf("ok   the muse-glimmer row is registered without reaching qwen3 or muse-glimmer-assistant\n");
             }
+            bool stale_ok = true;
+            for (const auto& [row, info] : prov.at("row_templates").items()) {
+                if (!onebit::official_template_replaces_embedded(t, info.at("sha256").get<std::string>())) {
+                    std::printf("FAIL the muse-glimmer row does not replace stale row digest %s\n",
+                                info.at("sha256").get<std::string>().c_str());
+                    stale_ok = false;
+                }
+            }
+            const std::string one_five_sha = prov.at("other_templates").at("Muse-Glimmer-1.5-30B").at("sha256").get<std::string>();
+            if (onebit::official_template_replaces_embedded(t, one_five_sha) ||
+                onebit::official_template_replaces_embedded(t, want_sha) ||
+                onebit::official_template_replaces_embedded(t, std::string())) {
+                std::printf("FAIL the muse-glimmer override reaches a non-stale template (1.5 %s, official 30B or empty)\n",
+                            one_five_sha.c_str());
+                stale_ok = false;
+            }
+            const auto* ds4 = onebit::official_chat_template("deepseek4");
+            if (!ds4 || !onebit::official_template_replaces_embedded(ds4, std::string("anything"))) {
+                std::printf("FAIL the existing deepseek4 row is no longer unconditional\n");
+                stale_ok = false;
+            }
+            if (stale_ok) {
+                std::printf("ok   the muse-glimmer override is gated to the two stale 30B row digests; 1.5 (%s...), official 30B and empty keep their own; deepseek4 stays unconditional\n",
+                            one_five_sha.substr(0, 12).c_str());
+            } else {
+                ++fails;
+            }
         } else {
             tmpl.text = slurp(file);
             tmpl.sha256 = onebit::sha256_hex(reinterpret_cast<const uint8_t*>(tmpl.text.data()), tmpl.text.size());

@@ -47,6 +47,9 @@ older or altered template revisions (GLM-5.3-Flash, DeepSeek-V4, and both Muse-G
   under Apache-2.0. Both published catalogue GGUFs embed stale templates: unsloth's 7,167 B
   (sha256 `114f55eb…`) lacks `render_response_format` and the `Reasoning effort` → `Reasoning strength`
   system normalization; ggml-org's 9,992 B (sha256 `cfc67e5f…`) lacks `render_response_format`.
+  The override is gated on exactly those two stale embedded digests, so Muse-Glimmer-1.5-30B (same
+  `muse-glimmer` architecture, its own 17,034 B `chat_template.jinja` at
+  `meta-models/Muse-Glimmer-1.5-30B@4bc2b405`) keeps its own template.
 
 ## Which engine behaviour this follows
 The override follows the authors' template control flow, specifically the default that the

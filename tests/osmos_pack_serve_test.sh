@@ -91,9 +91,13 @@ run() {
 argval() { python3 -c 'import json,sys; a=json.load(open(sys.argv[1]))["argv"]; k=sys.argv[2]; print(a[a.index(k)+1] if k in a else "")' "$1" "$2"; }
 
 run "$work/r1.json" "$work/stock"
-check "stock pack is accepted (not refused by structure)" '! grep -q "is a libosmos pack" "$work/r1.json.log" && grep -q "libosmos pack stock" "$work/r1.json.log"'
+check "stock pack is accepted (not refused by structure)" '! grep -q "is a libosmos pack whose model is a GGUF" "$work/r1.json.log" && grep -q "libosmos pack stock" "$work/r1.json.log"'
+check "  stock pack warns at load with its measured number (engine#3855)" \
+      'grep -q "1bit serve: warning: .* is a libosmos pack (osmos.json): below this engine" "$work/r1.json.log" && grep -q "95 % same-top-1 bar: 91.667 % against F32" "$work/r1.json.log"'
 check "  child gets the stock GGUF" '[ "$(argval "$work/r1.json" -m)" = "$work/stock/base.gguf" ]'
 check "  engram table is passed as --ple" '[ "$(argval "$work/r1.json" --ple)" = "$work/stock/engram.gguf" ]'
+check "  the --ple table warns at load with the PLE split's measured number (engine#3852)" \
+      'grep -q "1bit serve: warning: .* carries its PLE (engram) table in a separate GGUF (--ple .*engram.gguf): this family is below this engine" "$work/r1.json.log" && grep -q "95 % same-top-1 bar: 90.662 % against F32" "$work/r1.json.log"'
 check "  libosmos-only picks is named in the log" 'grep -q "picks file present" "$work/r1.json.log"'
 
 run "$work/r2.json" "$work/delta"

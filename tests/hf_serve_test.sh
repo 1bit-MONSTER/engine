@@ -83,6 +83,8 @@ g1=$(model_arg "$work/r1.json")
 check "the llama-server child is given a cached GGUF under hf-checkpoints/" \
       'case "$g1" in *.gguf) true ;; *) false ;; esac && case "$g1" in *"/hf-checkpoints/"*) true ;; *) false ;; esac'
 check "  and that file exists (and no manual convert-hf was run)" 'test -f "$g1"'
+check "a dense (bf16) checkpoint prints no below-bar warning" \
+      '! grep -q "is a Hugging Face quantised safetensors checkpoint" "$work/r1.json.log"'
 
 run "$work/r2.json" "$work/ck" --device cpu
 check "second start reuses the cache (no conversion)" \
@@ -107,9 +109,13 @@ gq=$(model_arg "$work/q1.json")
 check "  and the child is given its cached GGUF under hf-checkpoints/" \
       'test -f "$gq" && case "$gq" in *"/hf-checkpoints/"*.gguf) true ;; *) false ;; esac'
 check "  and it is not the BF16 fixture's cache entry" '[ "$gq" != "$g1" ]'
+check "a quantised checkpoint warns at load with its measured number (engine#3858)" \
+      'grep -q "1bit serve: warning: .* is a Hugging Face quantised safetensors checkpoint: below this engine" "$work/q1.json.log" && grep -q "95 % same-top-1 bar against the F32 parent: 69.4-84.8 % for the 4-bit families, 93.824 % for Quark FP8" "$work/q1.json.log" && grep -q "engine#3858, engine#3847, docs/serve.md" "$work/q1.json.log"'
 run "$work/q2.json" "$work/ck-q" --device cpu
 check "  a second start of the quantised checkpoint reuses the same entry" \
       'grep -q "already converted" "$work/q2.json.log" && [ "$(model_arg "$work/q2.json")" = "$gq" ]'
+check "  and the warning is printed again on the reused start" \
+      'grep -q "is a Hugging Face quantised safetensors checkpoint" "$work/q2.json.log"'
 
 # --device npu on a checkpoint dir: refused by name, nothing converted
 out=$(ONEBIT_Q4NX_CACHE="$work/cache-npu" timeout 20 "$bin" serve -m "$work/ck" --device npu --port 1 2>&1); rc=$?

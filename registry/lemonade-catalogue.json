@@ -3108,7 +3108,7 @@
   },
   "Qwen4-35B-A3B-GGUF": {
    "arch": "qwen4exp",
-   "detail": "qwen4exp (Qwen4ExpForCausalLM, +5)",
+   "detail": "qwen4exp (Qwen4ExpForCausalLM, +5); below the 95 % same-top-1 bar: 91.8 % (16 x 512 wikitext-2, mean KLD 0.0407) against the F32-activation reference built from the BF16 unsloth/Qwen4-35B-A3B-GGUF; 93.9 % against upstream llama.cpp (engine#3847)",
    "file": "unsloth/Qwen4-35B-A3B-GGUF@3260a77d:UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf",
    "file_type": null,
    "recipe": "llamacpp-hrx",
@@ -3116,7 +3116,7 @@
   },
   "Qwen4-35B-A3B-Gufo": {
    "arch": "qwen4exp",
-   "detail": "qwen4exp (Qwen4ExpForCausalLM, +5)",
+   "detail": "qwen4exp (Qwen4ExpForCausalLM, +5); below the 95 % same-top-1 bar: 91.8 % (16 x 512 wikitext-2, mean KLD 0.0407) against the F32-activation reference built from the BF16 unsloth/Qwen4-35B-A3B-GGUF; 93.9 % against gufo's own llama.cpp reference (engine#3847)",
    "file": "unsloth/Qwen4-35B-A3B-GGUF@3260a77d:UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf",
    "file_type": null,
    "recipe": "gufo",
@@ -3142,7 +3142,7 @@
   "Qwen4-35B-A3B-UD-Q4_K_XL-Loom": {
    "arch": "qwen4exp",
    "card": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
-   "detail": "qwen4exp (Qwen4ExpForCausalLM, +5)",
+   "detail": "qwen4exp (Qwen4ExpForCausalLM, +5); below the 95 % same-top-1 bar: 91.8 % (16 x 512 wikitext-2, mean KLD 0.0407) against the F32-activation reference built from the BF16 unsloth/Qwen4-35B-A3B-GGUF; 93.9 % against upstream llama.cpp (engine#3847)",
    "file": "unsloth/Qwen4-35B-A3B-GGUF@400b9113:UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf",
    "file_type": null,
    "recipe": "loom",
@@ -3483,7 +3483,7 @@
   },
   "ZAYA1-8B-1bit": {
    "arch": "",
-   "detail": "recipe onebit does not serve a GGUF",
+   "detail": "recipe onebit does not serve a GGUF; below the 95 % same-top-1 bar: 69.3 % (16 x 512 wikitext-2, mean KLD 0.5722) for 1bit-MONSTER/ZAYA1-8B-GGUF:zaya1-8b-Q4_K_M.gguf against 1bit-MONSTER/ZAYA1-8B-GGUF:zaya1-8b-f16.gguf (engine#3847)",
    "file": "",
    "file_type": null,
    "recipe": "onebit",
@@ -3491,7 +3491,7 @@
   },
   "ZAYA1-8B-PM-1bit": {
    "arch": "",
-   "detail": "recipe onebit does not serve a GGUF",
+   "detail": "recipe onebit does not serve a GGUF; below the 95 % same-top-1 bar: 69.3 % (16 x 512 wikitext-2, mean KLD 0.5722) for 1bit-MONSTER/ZAYA1-8B-GGUF:zaya1-8b-Q4_K_M.gguf against 1bit-MONSTER/ZAYA1-8B-GGUF:zaya1-8b-f16.gguf (engine#3847)",
    "file": "",
    "file_type": null,
    "recipe": "onebit",

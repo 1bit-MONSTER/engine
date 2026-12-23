@@ -31,8 +31,8 @@ only worth having if it fires, so this drives it the way a reviewer would want i
   6. `--check` does not touch the network (it runs behind a dead proxy and still answers);
   7. the 81 `loom` + `llamacpp-hrx` entries are all resolved to a file, and the per-recipe counts are the
      catalogue's -- a claim about Lemonade that would otherwise drift silently;
-  8. every measured below-bar Qwen4-35B/ZAYA catalogue row keeps its warning note, and removing one note
-     makes the same predicate fail (engine#3847).
+  8. every measured below-bar catalogue row (Qwen4-35B, Qwen3.6-35B-A3B-Strata, ZAYA1-8B) keeps its warning
+     note, and removing one note makes the same predicate fail (engine#3847).
 
 The tool's own arms (`--self-test`) are arm 0: GGUF parsing, file picking, card resolution and the diff are
 ours to get wrong, and they are unit-testable without the network.
@@ -132,6 +132,7 @@ def main():
         "Qwen4-35B-A3B-Loom": ("87.9 %", "0.0856"),
         "Qwen4-35B-A3B-UD-Q6_K_XL-Loom": ("93.4 %", "0.0292"),
         "Qwen4-35B-A3B-UD-Q8_K_XL-Loom": ("93.7 %", "0.0180"),
+        "Qwen3.6-35B-A3B-Strata": ("94.8 %", "0.0146"),
         "ZAYA1-8B-1bit": ("69.3 %", "0.5722"),
         "ZAYA1-8B-PM-1bit": ("69.3 %", "0.5722"),
     }

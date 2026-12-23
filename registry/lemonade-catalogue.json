@@ -2850,7 +2850,7 @@
   },
   "Qwen3.6-35B-A3B-Strata": {
    "arch": "",
-   "detail": "recipe strata does not serve a GGUF",
+   "detail": "recipe strata does not serve a GGUF; below the 95 % same-top-1 bar: 94.8 % (8 x 512 wikitext-2, mean KLD 0.0146) against the full-precision BF16 base from unsloth/Qwen3.6-35B-A3B-GGUF@a483e9e6 (engine#3847)",
    "file": "",
    "file_type": null,
    "recipe": "strata",

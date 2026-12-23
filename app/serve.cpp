@@ -994,6 +994,17 @@ public:
             std::thread([fd = err[0], tail = tail_, on_line = std::move(on_line), learned = learned_port_,
                          last_line = last_line_ns_, foreign = foreign_ready_, own = own_line_, drained = drained_] {
                 char buf[4096];
+                auto handle = [&](const std::string& line) {
+                    if (on_line) on_line(line);
+                    // engine#3130 part 2: the port only this thread can see -- the child's own readiness line.
+                    last_line->store(std::chrono::steady_clock::now().time_since_epoch().count(),
+                                     std::memory_order_relaxed);
+                    int parsed_port = 0;
+                    if (is_own_line(line)) own->store(true, std::memory_order_relaxed);
+                    if (parse_backend_ready_port(line, parsed_port)) learned->store(parsed_port);
+                    // engine#3130 follow-up: a child that is talking is not the mistake the grace is for.
+                    else if (looks_like_foreign_ready(line)) foreign->store(true, std::memory_order_relaxed);
+                };
                 for (;;) {
                     const ssize_t n = ::read(fd, buf, sizeof buf);
                     if (n < 0 && errno == EINTR) continue;
@@ -1004,18 +1015,10 @@ public:
                         if (w <= 0) break;
                         done += w;
                     }
-                    for (const std::string& line : tail->feed(buf, size_t(n))) {
-                        if (on_line) on_line(line);
-                        // engine#3130 part 2: the port only this thread can see -- the child's own readiness line.
-                        last_line->store(std::chrono::steady_clock::now().time_since_epoch().count(),
-                                         std::memory_order_relaxed);
-                        int parsed_port = 0;
-                        if (is_own_line(line)) own->store(true, std::memory_order_relaxed);
-                        if (parse_backend_ready_port(line, parsed_port)) learned->store(parsed_port);
-                        // engine#3130 follow-up: a child that is talking is not the mistake the grace is for.
-                        else if (looks_like_foreign_ready(line)) foreign->store(true, std::memory_order_relaxed);
-                    }
+                    for (const std::string& line : tail->feed(buf, size_t(n))) handle(line);
                 }
+                // a last line the child wrote with no newline is still a line once its stderr ends
+                for (const std::string& line : tail->finish()) handle(line);
                 drained->store(true);   // every line has been through the tail and on_line (#4814)
                 ::close(fd);
             }).detach();

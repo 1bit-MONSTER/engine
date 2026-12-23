@@ -598,6 +598,17 @@ timeout 60 "$bin" serve -m "$scratch/plain.gguf" --device cpu --llama-server "$s
     >"$scratch/oom-late.log" 2>&1; rc=$?
 check "...and when its lines arrive after serve saw the child exit, serve still says out of memory (rc $rc)" \
     '[ "$rc" = 1 ] && grep -q "backend 0 did not become ready: out of memory loading the model at ctx 65536 (llama.cpp: E ggml_gallocr_reserve_n_impl" "$scratch/oom-late.log"'
+# ...and when the backend's last line has no newline: it is still read once the backend's stderr ends (cl-review on #4817)
+cat >"$scratch/oom-nonl.sh" <<'EOF'
+#!/bin/sh
+printf '%s' "E ggml_gallocr_reserve_n_impl: failed to allocate HRX0_HOST buffer of size 161198686720" >&2
+exit 1
+EOF
+chmod +x "$scratch/oom-nonl.sh"
+timeout 60 "$bin" serve -m "$scratch/plain.gguf" --device cpu --llama-server "$scratch/oom-nonl.sh" --ctx-size 65536 --port 0 \
+    >"$scratch/oom-nonl.log" 2>&1; rc=$?
+check "...and when that line has no trailing newline, serve still says out of memory (rc $rc)" \
+    '[ "$rc" = 1 ] && grep -q "backend 0 did not become ready: out of memory loading the model at ctx 65536 (llama.cpp: E ggml_gallocr_reserve_n_impl" "$scratch/oom-nonl.log"'
 
 if [ $fail -ne 0 ]; then
     for f in "$scratch"/*.log; do echo "--- $f"; cat "$f"; done

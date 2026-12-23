@@ -224,6 +224,17 @@ public:
         }
         return done;
     }
+    // at the end of the backend's output: the last line it wrote without a newline, completed (empty when there is none)
+    std::vector<std::string> finish() {
+        std::lock_guard<std::mutex> lock(mu_);
+        if (!partial_.empty() && partial_.back() == '\r') partial_.pop_back();
+        if (partial_.empty()) return {};
+        std::vector<std::string> done{partial_};
+        lines_.push_back(std::move(partial_));
+        partial_.clear();
+        if (lines_.size() > keep_) lines_.pop_front();
+        return done;
+    }
     std::vector<std::string> last(size_t n) const {
         std::lock_guard<std::mutex> lock(mu_);
         const size_t from = lines_.size() > n ? lines_.size() - n : 0;

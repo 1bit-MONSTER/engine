@@ -103,6 +103,28 @@ int main() {
         ++failures; std::printf("FAIL gpu_reset_in_klog on an empty / unstamped log\n");
     }
 
+    // LineTail: a backend's last line with no newline is still a line once its stderr ends (cl-review on #4817):
+    // finish() hands it back, and once only
+    {
+        onebit::LineTail t;
+        const char a[] = "first\nE graph_reserve: failed to allocate compute buffers";
+        const auto got = t.feed(a, sizeof a - 1);
+        if (got.size() != 1 || got[0] != "first") { ++failures; std::printf("FAIL LineTail.feed returns completed lines only\n"); }
+        const auto tail = t.finish();
+        if (tail.size() != 1 || tail[0] != "E graph_reserve: failed to allocate compute buffers") {
+            ++failures; std::printf("FAIL LineTail.finish returns the unterminated last line\n");
+        }
+        const auto last = t.last(2);
+        if (last.size() != 2 || last[1] != "E graph_reserve: failed to allocate compute buffers") {
+            ++failures; std::printf("FAIL LineTail.finish keeps the line in last()\n");
+        }
+        if (!t.finish().empty()) { ++failures; std::printf("FAIL LineTail.finish twice returns nothing the second time\n"); }
+        onebit::LineTail e;
+        const char b[] = "done\r\n";
+        e.feed(b, sizeof b - 1);
+        if (!e.finish().empty()) { ++failures; std::printf("FAIL LineTail.finish after a newline adds no empty line\n"); }
+    }
+
     if (failures) {
         std::printf("%d failure(s)\n", failures);
         return 1;

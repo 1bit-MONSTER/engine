@@ -1,0 +1,46 @@
+{
+ "schema": 1,
+ "model": "meta-models/Muse-Glimmer-30B",
+ "hf_repo": "meta-models/Muse-Glimmer-30B",
+ "hf_revision": "1b461a261934254dc8f8a1cdce71687c72498b50",
+ "license": "Apache-2.0 (meta-models/Muse-Glimmer-30B LICENSE; full copy at config/templates/Muse-Glimmer.LICENSE; model card credits Meta Superintelligence Lab)",
+ "official_files": {
+  "chat_template.jinja": "a76e17585a2ec4f00a4a398a17c9cdf9b9d8a870d5939e21c7ea0b234b92df99",
+  "LICENSE": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+ },
+ "template_file": "config/templates/muse-glimmer.jinja",
+ "template_bytes": 10621,
+ "template_sha256": "a76e17585a2ec4f00a4a398a17c9cdf9b9d8a870d5939e21c7ea0b234b92df99",
+ "bos_token": "<|begin_of_text|>",
+ "eos_token": "<|end_of_text|>",
+ "expected_from": "Jinja2 3.1.6 rendering the authors' chat_template.jinja with the same request objects; current_date fixed to 2026-12-23 in every vector",
+ "row_templates": {
+  "Muse-Glimmer-30B-GGUF": {
+   "repo": "unsloth/Muse-Glimmer-30B-GGUF",
+   "revision": "faa5b025c584459c13febfa5c59883516710ae39",
+   "file": "Muse-Glimmer-30B-UD-Q4_K_XL.gguf",
+   "sha256": "114f55ebdc1804c1af371197b9fdf2d6bb925966c9dfe46b73782a71bc07965e",
+   "bytes": 7167,
+   "why_stale": "missing render_response_format and Reasoning effort -> Reasoning strength normalization"
+  },
+  "Muse-Glimmer-30B-Loom": {
+   "repo": "ggml-org/Muse-Glimmer-30B-GGUF",
+   "revision": "5da9c17514ceb04baf73445648d215272275b114",
+   "file": "Muse-Glimmer-30B-Q4_K_M.gguf",
+   "sha256": "cfc67e5f349f37690dfd31ed1f18bc4442a9dd32fe39a648f993cb4eb3cae678",
+   "bytes": 9992,
+   "why_stale": "older revision missing render_response_format"
+  }
+ },
+ "other_templates": {
+  "Muse-Glimmer-1.5-30B": {
+   "repo": "meta-models/Muse-Glimmer-1.5-30B",
+   "revision": "4bc2b4050e6e7ea0d989131dbe55d7eb5b1a72aa",
+   "file": "chat_template.jinja",
+   "bytes": 17034,
+   "sha256": "ea996e9c9830d740c1527fbd51a3dd88ef2633bbfce9a6e969b2d617af5f5be3",
+   "license": "Apache-2.0 (LICENSE sha256 cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30, same as 30B)",
+   "why_shared_arch": "same general.architecture = muse-glimmer; the override is digest-gated to the two stale 30B row templates so 1.5 keeps its own template"
+  }
+ }
+}

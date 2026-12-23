@@ -27,6 +27,7 @@ embed_serve
 http_guard
 lemond_onebit
 loom_companions
+muse_glimmer_template_route
 model_get
 npu_serve_smoke_self
 npu_window11_wait

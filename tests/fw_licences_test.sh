@@ -241,5 +241,43 @@ grep -q 'linux-firmware WHENCE at fixture' "$ld6/WHENCE" && ok "the header names
     { no "WHENCE.uncovered does not declare the three files"; sed 's/^/       /' "$ld6/WHENCE.uncovered"; }
 rc_is 0 "check accepts a layer whose firmware is all uncovered and declared" -- sh "$src" --check "$work/stage" "$work/l6"
 
+# ---- 12. downloads retry transient failures (BACKLOG line 515): both curls carry --retry ------------------------
+mkdir -p "$work/bin"
+cat > "$work/bin/curl" <<'STUB'
+#!/bin/sh
+out=""; url=""; has_retry=0
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --retry) has_retry=1; shift 2 ;;
+        --retry-delay|--retry-max-time|-A|-H) shift 2 ;;
+        --retry-connrefused|--retry-all-errors) shift ;;
+        --retry-delay=*|--retry-max-time=*) shift ;;
+        -o) out=$2; shift 2 ;;
+        -*) shift ;;
+        *) url=$1; shift ;;
+    esac
+done
+[ "$has_retry" = 1 ] || { echo "stub curl: no --retry in invocation (url=$url)" >&2; exit 22; }
+[ -n "$out" ] || { echo "stub curl: no -o argument" >&2; exit 2; }
+printf '%s\n' "$url" >> "${FWLIC_STUB_LOG:?}"
+case "$url" in
+    */WHENCE?id=*) cp "${FWLIC_STUB_WHENCE:?}" "$out" ;;
+    */LICENSES/*) printf 'Fixture downloaded licence text\n' > "$out" ;;
+    *) echo "stub curl: unexpected url $url" >&2; exit 22 ;;
+esac
+STUB
+chmod +x "$work/bin/curl"
+pin2 x "$work/src/WHENCE" > "$work/pin.3"
+rm -rf "$work/dl-stage" "$work/l7" && mkdir -p "$work/l7/usr/lib/firmware/amdgpu"
+: > "$work/l7/usr/lib/firmware/amdgpu/gc_11_5_1_mes_2.bin"
+: > "$work/curl.log"
+rc_is 0 "stage downloads WHENCE through curl with retries" -- env PATH="$work/bin:$PATH" FWLIC_STUB_WHENCE="$work/src/WHENCE" FWLIC_STUB_LOG="$work/curl.log" ONEBIT_FWLIC_PIN="$work/pin.3" sh "$src" --stage "$work/dl-stage"
+have "$work/dl-stage/WHENCE" "stage wrote the downloaded WHENCE"
+grep -q 'WHENCE?id=fixture' "$work/curl.log" && ok "stage requested WHENCE" || no "stage did not request WHENCE"
+rc_is 0 "apply downloads missing LICENSES file through curl with retries" -- env PATH="$work/bin:$PATH" FWLIC_STUB_WHENCE="$work/src/WHENCE" FWLIC_STUB_LOG="$work/curl.log" ONEBIT_FWLIC_PIN="$work/pin.3" sh "$src" --apply "$work/dl-stage" "$work/l7"
+have "$work/l7/usr/share/licenses/linux-firmware/LICENSES/LICENSE.amdgpu" "apply installed the downloaded LICENSE.amdgpu"
+grep -qxF 'Fixture downloaded licence text' "$work/l7/usr/share/licenses/linux-firmware/LICENSES/LICENSE.amdgpu" &&
+    ok "apply installed the curl-downloaded licence text" || no "apply installed the wrong licence text"
+
 if [ "$fails" != 0 ]; then printf '\n%d check(s) failed\n' "$fails" >&2; exit 1; fi
 printf '\nall checks passed\n'

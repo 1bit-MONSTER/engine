@@ -177,6 +177,14 @@ ENTRY_QUALITY_NOTES = {
     "Qwen4-35B-A3B-UD-Q8_K_XL-Loom": "below the 95 % same-top-1 bar: 93.7 % (16 x 512 wikitext-2, mean KLD 0.0180) "
                                       "against the F32-activation reference built from the BF16 "
                                       "unsloth/Qwen4-35B-A3B-GGUF (engine#3847)",
+    # engine#3847 row measured 2026-12-23 on unsloth/Qwen3.6-35B-A3B-MTP-GGUF@5bc3e238
+    # Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf (22,853,663,008 B, sha256 55983c5a...): frozen lp345 345dbad3c
+    # instrument, 8 x 512 wikitext-2, CPU; same top-1 94.804 % (1934/2040; binomial SE 0.491, clustered
+    # SE 0.831), mean KLD 0.014584, PPL 6.2222 vs 6.1918 against the full-precision BF16 base from
+    # unsloth/Qwen3.6-35B-A3B-GGUF@a483e9e6.
+    "Qwen3.6-35B-A3B-Strata": "below the 95 % same-top-1 bar: 94.8 % (8 x 512 wikitext-2, mean KLD 0.0146) "
+                               "against the full-precision BF16 base from unsloth/Qwen3.6-35B-A3B-GGUF@a483e9e6 "
+                               "(engine#3847)",
     "ZAYA1-8B-1bit": "below the 95 % same-top-1 bar: 69.3 % (16 x 512 wikitext-2, mean KLD 0.5722) for "
                      "1bit-MONSTER/ZAYA1-8B-GGUF:zaya1-8b-Q4_K_M.gguf against 1bit-MONSTER/ZAYA1-8B-GGUF:"
                      "zaya1-8b-f16.gguf (engine#3847)",
@@ -1346,6 +1354,7 @@ def self_test():
             "Qwen4-35B-A3B-GGUF": ("below the 95 % same-top-1 bar", "91.8 %", "0.0407"),
             "Qwen4-35B-A3B-Gufo": ("below the 95 % same-top-1 bar", "91.8 %", "0.0407"),
             "Qwen4-35B-A3B-UD-Q4_K_XL-Loom": ("below the 95 % same-top-1 bar", "91.8 %", "0.0407"),
+            "Qwen3.6-35B-A3B-Strata": ("below the 95 % same-top-1 bar", "94.8 %", "0.0146"),
             "ZAYA1-8B-1bit": ("below the 95 % same-top-1 bar", "69.3 %", "0.5722"),
             "ZAYA1-8B-PM-1bit": ("below the 95 % same-top-1 bar", "69.3 %", "0.5722"),
         }

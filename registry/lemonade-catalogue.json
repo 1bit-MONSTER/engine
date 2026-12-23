@@ -3133,7 +3133,7 @@
   "Qwen4-35B-A3B-Loom": {
    "arch": "qwen4exp",
    "card": "loom-fun/Qwen-Qwen4-35B-A3B-loom",
-   "detail": "qwen4exp (Qwen4ExpForCausalLM, +5)",
+   "detail": "qwen4exp (Qwen4ExpForCausalLM, +5); below the 95 % same-top-1 bar: 87.9 % (16 x 512 wikitext-2, mean KLD 0.0856) against the F32-activation reference built from the BF16 unsloth/Qwen4-35B-A3B-GGUF (engine#3847)",
    "file": "loom-fun/Qwen4-35B-A3B-GGUF@900d7047:Qwen4-35B-A3B-Q4_K_M.gguf",
    "file_type": null,
    "recipe": "loom",

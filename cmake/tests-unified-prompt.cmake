@@ -24,3 +24,19 @@ if(ONEBIT_JINJA)
 endif()
 add_test(NAME unified_prompt COMMAND unified_prompt_test ${CMAKE_SOURCE_DIR}/tests/data/templates/qwen3_flm.json)
 add_dependencies(onebit unified_prompt_test)
+
+# engine#4807 follow-up: the Gemma 4 prompt bytes are checked against exact official token ids.  The route
+# helper renders the request; npu::Tokenizer tokenizes; the checked-in 10,885 B fixture is pruned from the
+# official google/gemma-4-26B-A4B-it tokenizer.json (sha256 cc8d3a0c..., 32,169,626 B) for these three vectors.
+add_executable(gemma4_token_vectors_test tests/gemma4_token_vectors_test.cpp)
+target_include_directories(gemma4_token_vectors_test PRIVATE ${CMAKE_SOURCE_DIR}/app ${CMAKE_SOURCE_DIR}/npu
+                            ${CMAKE_BINARY_DIR}/generated)
+target_link_libraries(gemma4_token_vectors_test PRIVATE onebit_npu nlohmann_json::nlohmann_json)
+if(ONEBIT_JINJA)
+    target_link_libraries(gemma4_token_vectors_test PRIVATE onebit_jinja)
+endif()
+add_test(NAME gemma4_token_vectors COMMAND gemma4_token_vectors_test
+         ${CMAKE_SOURCE_DIR}/tests/data/templates/gemma4.json
+         ${CMAKE_SOURCE_DIR}/tests/data/templates/gemma4-tokenizer-pruned.json)
+set_tests_properties(gemma4_token_vectors PROPERTIES SKIP_RETURN_CODE 77)
+add_dependencies(onebit gemma4_token_vectors_test)

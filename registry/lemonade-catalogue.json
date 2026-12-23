@@ -459,7 +459,7 @@
   },
   "Gemma-4-26B-A4B-it-ROCmFP4": {
    "arch": "gemma4",
-   "detail": "gemma4 (Gemma4ForCausalLM, +1)",
+   "detail": "gemma4 (Gemma4ForCausalLM, +1); below the 95 % same-top-1 bar: 86.3 % (4 x 512 rendered chat corpus, mean KLD 0.1870) against the method-B F32-activation reference built from the BF16 unsloth/gemma-4-26B-A4B-it-GGUF with build-mb-parse (eaa35a3bc + parse_special) (engine#3847)",
    "file": "kingjones777/Gemma-4-26B-A4B-it-ROCmFP4-GGUF@48f2f3b2:gemma-4-26B-A4B-it-Q4_0_ROCMFP4_FAST_COHERENT.gguf",
    "file_type": null,
    "recipe": "rocmfpx",

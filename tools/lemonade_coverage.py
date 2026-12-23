@@ -207,6 +207,15 @@ ENTRY_QUALITY_NOTES = {
     "Qwen3.6-35B-A3B-ROCmFP4-MTP": "below the 95 % same-top-1 bar: 89.9 % (16 x 512 wikitext-2, mean KLD 0.0585) "
                                     "against the F32-activation reference built from the BF16 "
                                     "unsloth/Qwen3.6-35B-A3B-GGUF (engine#3847)",
+    # engine#3847 row measured 2026-12-23 on kingjones777/Gemma-4-26B-A4B-it-ROCmFP4-GGUF@48f2f3b2
+    # gemma-4-26B-A4B-it-Q4_0_ROCMFP4_FAST_COHERENT.gguf (13,674,256,864 B, sha256 df4ae1be...):
+    # build-mb-parse (llama.cpp fork eaa35a3bc + tokenization-only parse_special/add_bos=false patch),
+    # template-aware 4 x 512 rendered chat corpus (1,020 positions), CPU; same top-1 86.275 % +- 1.078,
+    # mean KLD 0.186969, target PPL 30.6695 vs 28.1287 (ratio 1.090328) vs the 99.020 % BF16-default control.
+    "Gemma-4-26B-A4B-it-ROCmFP4": "below the 95 % same-top-1 bar: 86.3 % (4 x 512 rendered chat corpus, "
+                                  "mean KLD 0.1870) against the method-B F32-activation reference built from "
+                                  "the BF16 unsloth/gemma-4-26B-A4B-it-GGUF with build-mb-parse (eaa35a3bc + "
+                                  "parse_special) (engine#3847)",
     "Qwen3.6-35B-A3B-Strata": "below the 95 % same-top-1 bar: 94.8 % (8 x 512 wikitext-2, mean KLD 0.0146) "
                                "against the full-precision BF16 base from unsloth/Qwen3.6-35B-A3B-GGUF@a483e9e6 "
                                "(engine#3847)",

@@ -210,6 +210,15 @@ ENTRY_QUALITY_NOTES = {
     "Qwen3.6-35B-A3B-Strata": "below the 95 % same-top-1 bar: 94.8 % (8 x 512 wikitext-2, mean KLD 0.0146) "
                                "against the full-precision BF16 base from unsloth/Qwen3.6-35B-A3B-GGUF@a483e9e6 "
                                "(engine#3847)",
+    # engine#3847 row measured 2026-12-23 on kingjones777/Qwen3.8-27B-ROCmFP4-STRIX-MTP-GGUF@e3a9e48d
+    # Qwen3.8-27B-Q4_0_ROCMFP4_STRIX.gguf (14,760,069,472 B, sha256 675010e9...):
+    # build-mb-parse (llama.cpp fork eaa35a3bc + parse_special=true), template-aware 4 x 512 rendered
+    # chat corpus (1,020 positions), CPU; same top-1 89.706 % +- 0.952, mean KLD 0.049091 +- 0.003253,
+    # PPL(Q)/PPL(base) 1.040809 +- 0.013233 vs the 99.902 % BF16-default-activations control.
+    "Qwen3.8-27B-ROCmFP4-STRIX-MTP": "below the 95 % same-top-1 bar: 89.7 % (4 x 512 rendered chat corpus, "
+                                     "mean KLD 0.0491) against the method-B F32-activation reference built from "
+                                     "the BF16 unsloth/Qwen3.8-27B-GGUF with build-mb-parse (eaa35a3bc + "
+                                     "parse_special) (engine#3847)",
     "ZAYA1-8B-1bit": "below the 95 % same-top-1 bar: 69.3 % (16 x 512 wikitext-2, mean KLD 0.5722) for "
                      "1bit-MONSTER/ZAYA1-8B-GGUF:zaya1-8b-Q4_K_M.gguf against 1bit-MONSTER/ZAYA1-8B-GGUF:"
                      "zaya1-8b-f16.gguf (engine#3847)",

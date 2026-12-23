@@ -1,0 +1,409 @@
+{
+  "schema": 1,
+  "provenance": {
+    "source": "Authors' generation_config.json and model-card README sampling sections; Qwen3-8B tokenizer_config.json chat_template and official tokenizer.json",
+    "expected_from": "sampling: copied from authors' generation_config.json / README sampling sections; prompt: Jinja2 3.1.6 rendering of Qwen/Qwen3-8B@b968826d9c46dd6066d109eabc6255188de91218 tokenizer_config.json chat_template (the HF transformers apply_chat_template convention); tokens: tokenizers 0.23.3 on the official tokenizer.json (sha aeb13307a71a), recorded verbatim",
+    "jinja_or_encoder": "Jinja2 3.1.6; tokenizers 0.23.3",
+    "official_files": {
+      "Qwen/Qwen3-8B@b968826d9c46dd6066d109eabc6255188de91218/generation_config.json": "2325da0f15bb848e018c5ae071b7943332e9f871d6b60e2ed22ca97d4cb993d2",
+      "Qwen/Qwen3-8B@b968826d9c46dd6066d109eabc6255188de91218/README.md": "0f36caaff9c2516411a7738db384606263ba653c1e63e61d72f511606164d5a6",
+      "Qwen/Qwen3-4B-Instruct-2507@cdbee75f17c01a7cc42f958dc650907174af0554/generation_config.json": "835fffe355c9438e7a25be099b3fccaa98350b83451f9fd2d99512e74f1ade48",
+      "Qwen/Qwen3-4B-Instruct-2507@cdbee75f17c01a7cc42f958dc650907174af0554/README.md": "8e3dd0c3b5b11897cc71092ccfe517bb7a9783479baa3665aad73c8d1a2041cd",
+      "Qwen/Qwen3.6-27B@1cda14dd71a3f47115850eb790f416f165da1cb5/generation_config.json": "e70c136c1b78ddc1fb0905bac8e733a4dc448d4f852a5dd75143fffc70be550e",
+      "Qwen/Qwen3.6-27B@1cda14dd71a3f47115850eb790f416f165da1cb5/README.md": "5497f016ac0abbc4be8349cf6d7d893f159dca0ff845b9d5cb4303b2b3ce04b8",
+      "Qwen/Qwen3.6-35B-A3B@345d467b117d1fd5eda9b879a5988de9ae5f47a7/generation_config.json": "e70c136c1b78ddc1fb0905bac8e733a4dc448d4f852a5dd75143fffc70be550e",
+      "Qwen/Qwen3.6-35B-A3B@345d467b117d1fd5eda9b879a5988de9ae5f47a7/README.md": "c4ddaa065649ff6352648f64747a16eda31726f3e34add94ce04abb461c77b75",
+      "Qwen/Qwen3.8-27B@37561816e66b5b9153b1b64c10968c18c1e6f4a0/generation_config.json": "e70c136c1b78ddc1fb0905bac8e733a4dc448d4f852a5dd75143fffc70be550e",
+      "Qwen/Qwen3.8-27B@37561816e66b5b9153b1b64c10968c18c1e6f4a0/README.md": "7c24f46af1e0024e6ce9b799df6f4865f9200acf3b6f92b6530c37248cc9e821",
+      "Qwen/Qwen3.8-Flash-Next@812d96e10a0dd82b69d749e68693698cf6c36daa/generation_config.json": "e70c136c1b78ddc1fb0905bac8e733a4dc448d4f852a5dd75143fffc70be550e",
+      "Qwen/Qwen3.8-Flash-Next@812d96e10a0dd82b69d749e68693698cf6c36daa/README.md": "5c151489c5de6ba51318e5e03d9ffb80622f118b37e7af550a6c174c5a9fe104",
+      "Qwen/Qwen4-35B-A3B@c93e56b88723044caa5fb44d752795e41f7a0cc8/generation_config.json": "fd7aeda4b1c5c23c80381ab32a06bde66a1da9a0266a3ae75eff7395c83a09fc",
+      "Qwen/Qwen4-35B-A3B@c93e56b88723044caa5fb44d752795e41f7a0cc8/README.md": "eed00fb5a379276532f6441312e56ef0d80d1c51d429e72a1438cec40048db42",
+      "Qwen/Qwen3-8B@b968826d9c46dd6066d109eabc6255188de91218/tokenizer_config.json": "d5d09f07b48c3086c508b30d1c9114bd1189145b74e982a265350c923acd8101",
+      "Qwen/Qwen3-8B@b968826d9c46dd6066d109eabc6255188de91218/tokenizer_config.json#chat_template": "a55ee1b1660128b7098723e0abcd92caa0788061051c62d51cbe87d9cf1974d8",
+      "Qwen/Qwen3-8B@b968826d9c46dd6066d109eabc6255188de91218/tokenizer.json": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+      "google/gemma-3-4b-it@093f9f388b31de276ce2de164bdc2081324b9767/generation_config.json": "fd9324becc53c4be610db39e13a613006f09fd6ef71a95fb6320dc33157490a3",
+      "google/gemma-3-4b-it@093f9f388b31de276ce2de164bdc2081324b9767/README.md": "eb6df732fd79f239d46a2bbc75302795cf293acd5b75fcc01995344da02aa0bf",
+      "google/gemma-4-12B-it@43c9d014b231474fa7212dbb48a762566c2b255d/generation_config.json": "a8349d9bd64cc5841297fcb5002f0fdc4749c473c8f1b10ea337f9ce4ee7014e",
+      "google/gemma-4-12B-it@43c9d014b231474fa7212dbb48a762566c2b255d/README.md": "04a06469e3d83b941eaa776a3647b8690b5a7cc5c833af2381e5345bb1bb45c0",
+      "zai-org/GLM-5.3-Flash@83c03d317378f86f0a012f7c4cd48b6243c7e69b/generation_config.json": "230c30609ecbbb9e6583bedde8e7bdda0c6eb8fe5fad0eaeb3d1b293d751cb4f",
+      "zai-org/GLM-5.3-Flash@83c03d317378f86f0a012f7c4cd48b6243c7e69b/README.md": "e6c5d41400e28f5a89418a0d15b09b9c113314a7553d40d7d4a8a72fcdb87d02",
+      "zai-org/GLM-5.3-Flash@83c03d317378f86f0a012f7c4cd48b6243c7e69b/chat_template.jinja": "2614a3c896d53e265f564c23701173c0049f985dacfbae79fc4bcd9f5ba083f4",
+      "zai-org/GLM-5.3@ba32f8c19c8738e2c57c71798c601d477a7bf844/generation_config.json": "ac76b43d8683d3b930126870fc8be73d8679308fe752fa1f381096d8354f6a55",
+      "zai-org/GLM-5.3@ba32f8c19c8738e2c57c71798c601d477a7bf844/README.md": "ed1c0a4563c437a32f8953d637a1db9bd831de1b24bd3062a5ace9e04340b1cf",
+      "zai-org/GLM-5.3@ba32f8c19c8738e2c57c71798c601d477a7bf844/chat_template.jinja": "0e2b6268ac54f04d2bc1157e8cfb896cb66f25c0b5e319ea12e56014c3914f24",
+      "deepseek-ai/DeepSeek-V4-Flash-DSpark@62af8fffb2f7030cac4de2f0169f5b8d1101b646/generation_config.json": "5fccff80f55a4d455bbe516bdd552edf3e9623df95e99fbf2a3c3389fdf91af0",
+      "deepseek-ai/DeepSeek-V4-Flash-DSpark@62af8fffb2f7030cac4de2f0169f5b8d1101b646/README.md": "3a9459303c2a1eed8f1cf6315c86400f1ae96a42cda9144fecb8750a25ca1068",
+      "deepseek-ai/DeepSeek-V4.1-Flash-1214@1589ebaad349c28fa53ee02584ff0b48c1728522/README.md": "7bbd2351cfab0b658fa449b00d7a8c6b776484cf4dcd7cafc08924a972945263",
+      "deepseek-ai/DeepSeek-V4.1-Flash-1214@1589ebaad349c28fa53ee02584ff0b48c1728522/chat_template.jinja": "fdcec095c496ddd4f7bf5272d906814a2f59c781a9a5075feefa6eae337b9910",
+      "deepseek-ai/DeepSeek-V4.1-Flash-1214@1589ebaad349c28fa53ee02584ff0b48c1728522/config.json": "8be45ce0476004a3f529fd896115a4a2e800a129ad2d3ec05b16050f52e21879"
+    },
+    "notes": "Official Qwen3-8B tokenizer.json is 11,422,654 B (sha aeb13307a71a) and too large for a checked-in fixture; qwen3-8b-tokenizer.json is a 6,290 B pruned extract of that file preserving all 26 added_tokens (with official ids), all 256 GPT-2 byte-alphabet vocab entries and the BPE merge closure for the two vector prompts, with the official token ids preserved. Expected tokens were produced by tokenizers 0.23.3 on the full official tokenizer.json; the production onebit::npu::Tokenizer loads this extract and must return the same exact ids. Third-party GGUF templates/tokenizers were NOT used as reference.",
+    "tokenizer_fixture": "qwen3-8b-tokenizer.json",
+    "tokenizer_fixture_sha256": "fff4bb7fb37b021e2efbc3cac24944119849ae3629dce3628db642c3d8a5845e"
+  },
+  "template": "{%- if tools %}\n    {{- '<|im_start|>system\\n' }}\n    {%- if messages[0].role == 'system' %}\n        {{- messages[0].content + '\\n\\n' }}\n    {%- endif %}\n    {{- \"# Tools\\n\\nYou may call one or more functions to assist with the user query.\\n\\nYou are provided with function signatures within <tools></tools> XML tags:\\n<tools>\" }}\n    {%- for tool in tools %}\n        {{- \"\\n\" }}\n        {{- tool | tojson }}\n    {%- endfor %}\n    {{- \"\\n</tools>\\n\\nFor each function call, return a json object with function name and arguments within <tool_call></tool_call> XML tags:\\n<tool_call>\\n{\\\"name\\\": <function-name>, \\\"arguments\\\": <args-json-object>}\\n</tool_call><|im_end|>\\n\" }}\n{%- else %}\n    {%- if messages[0].role == 'system' %}\n        {{- '<|im_start|>system\\n' + messages[0].content + '<|im_end|>\\n' }}\n    {%- endif %}\n{%- endif %}\n{%- set ns = namespace(multi_step_tool=true, last_query_index=messages|length - 1) %}\n{%- for message in messages[::-1] %}\n    {%- set index = (messages|length - 1) - loop.index0 %}\n    {%- if ns.multi_step_tool and message.role == \"user\" and message.content is string and not(message.content.startswith('<tool_response>') and message.content.endswith('</tool_response>')) %}\n        {%- set ns.multi_step_tool = false %}\n        {%- set ns.last_query_index = index %}\n    {%- endif %}\n{%- endfor %}\n{%- for message in messages %}\n    {%- if message.content is string %}\n        {%- set content = message.content %}\n    {%- else %}\n        {%- set content = '' %}\n    {%- endif %}\n    {%- if (message.role == \"user\") or (message.role == \"system\" and not loop.first) %}\n        {{- '<|im_start|>' + message.role + '\\n' + content + '<|im_end|>' + '\\n' }}\n    {%- elif message.role == \"assistant\" %}\n        {%- set reasoning_content = '' %}\n        {%- if message.reasoning_content is string %}\n            {%- set reasoning_content = message.reasoning_content %}\n        {%- else %}\n            {%- if '</think>' in content %}\n                {%- set reasoning_content = content.split('</think>')[0].rstrip('\\n').split('<think>')[-1].lstrip('\\n') %}\n                {%- set content = content.split('</think>')[-1].lstrip('\\n') %}\n            {%- endif %}\n        {%- endif %}\n        {%- if loop.index0 > ns.last_query_index %}\n            {%- if loop.last or (not loop.last and reasoning_content) %}\n                {{- '<|im_start|>' + message.role + '\\n<think>\\n' + reasoning_content.strip('\\n') + '\\n</think>\\n\\n' + content.lstrip('\\n') }}\n            {%- else %}\n                {{- '<|im_start|>' + message.role + '\\n' + content }}\n            {%- endif %}\n        {%- else %}\n            {{- '<|im_start|>' + message.role + '\\n' + content }}\n        {%- endif %}\n        {%- if message.tool_calls %}\n            {%- for tool_call in message.tool_calls %}\n                {%- if (loop.first and content) or (not loop.first) %}\n                    {{- '\\n' }}\n                {%- endif %}\n                {%- if tool_call.function %}\n                    {%- set tool_call = tool_call.function %}\n                {%- endif %}\n                {{- '<tool_call>\\n{\"name\": \"' }}\n                {{- tool_call.name }}\n                {{- '\", \"arguments\": ' }}\n                {%- if tool_call.arguments is string %}\n                    {{- tool_call.arguments }}\n                {%- else %}\n                    {{- tool_call.arguments | tojson }}\n                {%- endif %}\n                {{- '}\\n</tool_call>' }}\n            {%- endfor %}\n        {%- endif %}\n        {{- '<|im_end|>\\n' }}\n    {%- elif message.role == \"tool\" %}\n        {%- if loop.first or (messages[loop.index0 - 1].role != \"tool\") %}\n            {{- '<|im_start|>user' }}\n        {%- endif %}\n        {{- '\\n<tool_response>\\n' }}\n        {{- content }}\n        {{- '\\n</tool_response>' }}\n        {%- if loop.last or (messages[loop.index0 + 1].role != \"tool\") %}\n            {{- '<|im_end|>\\n' }}\n        {%- endif %}\n    {%- endif %}\n{%- endfor %}\n{%- if add_generation_prompt %}\n    {{- '<|im_start|>assistant\\n' }}\n    {%- if enable_thinking is defined and enable_thinking is false %}\n        {{- '<think>\\n\\n</think>\\n\\n' }}\n    {%- endif %}\n{%- endif %}",
+  "template_sha256": "a55ee1b1660128b7098723e0abcd92caa0788061051c62d51cbe87d9cf1974d8",
+  "bos_token": "",
+  "eos_token": "<|im_end|>",
+  "models": [
+    {
+      "registry_id": "qwen3",
+      "model": "Qwen/Qwen3-8B",
+      "hf_repo": "Qwen/Qwen3-8B",
+      "hf_revision": "b968826d9c46dd6066d109eabc6255188de91218",
+      "aliases": [
+        "Qwen3-8B"
+      ],
+      "sampling": {
+        "temperature": 0.6,
+        "top_p": 0.95,
+        "top_k": 20,
+        "min_p": 0.0,
+        "presence_penalty": 0.0,
+        "frequency_penalty": 0.0,
+        "repeat_penalty": 1.0
+      },
+      "source": "Qwen/Qwen3-8B@b968826d9c46dd6066d109eabc6255188de91218 generation_config.json:9-11 (temperature 0.6, top_k 20, top_p 0.95); README.md:129,148,327-329 (thinking 0.6/0.95/20/0; non-thinking 0.7/0.8/20/0; presence_penalty 0-2 tunable default 0.0); same generation_config values in Qwen3-0.6B/1.7B/4B/14B/32B/30B-A3B",
+      "non_thinking": {
+        "temperature": 0.7,
+        "top_p": 0.8,
+        "top_k": 20,
+        "min_p": 0.0,
+        "presence_penalty": 0.0,
+        "frequency_penalty": 0.0,
+        "repeat_penalty": 1.0
+      }
+    },
+    {
+      "registry_id": "qwen3-instruct-2507",
+      "model": "Qwen/Qwen3-4B-Instruct-2507",
+      "hf_repo": "Qwen/Qwen3-4B-Instruct-2507",
+      "hf_revision": "cdbee75f17c01a7cc42f958dc650907174af0554",
+      "aliases": [
+        "Qwen3-4B-Instruct-2507-HRX"
+      ],
+      "sampling": {
+        "temperature": 0.7,
+        "top_p": 0.8,
+        "top_k": 20,
+        "min_p": 0.0,
+        "presence_penalty": 0.0,
+        "frequency_penalty": 0.0,
+        "repeat_penalty": 1.0
+      },
+      "source": "Qwen/Qwen3-4B-Instruct-2507@cdbee75f17c01a7cc42f958dc650907174af0554 generation_config.json:9-11 (temperature 0.7, top_k 20, top_p 0.8); README.md:35,188-189 (non-thinking only; presence_penalty 0-2 tunable default 0.0)"
+    },
+    {
+      "registry_id": "qwen3.6-27b",
+      "model": "Qwen/Qwen3.6-27B",
+      "hf_repo": "Qwen/Qwen3.6-27B",
+      "hf_revision": "1cda14dd71a3f47115850eb790f416f165da1cb5",
+      "aliases": [
+        "Qwen3.6-27B"
+      ],
+      "sampling": {
+        "temperature": 1.0,
+        "top_p": 0.95,
+        "top_k": 20,
+        "min_p": 0.0,
+        "presence_penalty": 0.0,
+        "frequency_penalty": 0.0,
+        "repeat_penalty": 1.0
+      },
+      "source": "Qwen/Qwen3.6-27B@1cda14dd71a3f47115850eb790f416f165da1cb5 generation_config.json:9-11 (temperature 1.0, top_k 20, top_p 0.95) and README.md:636-638,795-800,977-981 (thinking general 1.0/0.95/20/0 presence 0.0 repetition 1.0; non-thinking 0.7/0.8/20/0 presence 1.5 repetition 1.0; precise-coding 0.6/0.95/20/0 is a task recommendation, not a request mode)",
+      "non_thinking": {
+        "temperature": 0.7,
+        "top_p": 0.8,
+        "top_k": 20,
+        "min_p": 0.0,
+        "presence_penalty": 1.5,
+        "frequency_penalty": 0.0,
+        "repeat_penalty": 1.0
+      }
+    },
+    {
+      "registry_id": "qwen3.6-35b-a3b",
+      "model": "Qwen/Qwen3.6-35B-A3B",
+      "hf_repo": "Qwen/Qwen3.6-35B-A3B",
+      "hf_revision": "345d467b117d1fd5eda9b879a5988de9ae5f47a7",
+      "aliases": [
+        "Qwen3.6-35B-A3B-MTP-GGUF"
+      ],
+      "sampling": {
+        "temperature": 1.0,
+        "top_p": 0.95,
+        "top_k": 20,
+        "min_p": 0.0,
+        "presence_penalty": 1.5,
+        "frequency_penalty": 0.0,
+        "repeat_penalty": 1.0
+      },
+      "source": "Qwen/Qwen3.6-35B-A3B@345d467b117d1fd5eda9b879a5988de9ae5f47a7 generation_config.json:9-11 (temperature 1.0, top_k 20, top_p 0.95) and README.md:663-665,822-827,1004-1008 (thinking general 1.0/0.95/20/0 presence 1.5 repetition 1.0; non-thinking 0.7/0.8/20/0 presence 1.5 repetition 1.0; precise-coding 0.6/0.95/20/0 presence 0.0 is a task recommendation, not a request mode)",
+      "non_thinking": {
+        "temperature": 0.7,
+        "top_p": 0.8,
+        "top_k": 20,
+        "min_p": 0.0,
+        "presence_penalty": 1.5,
+        "frequency_penalty": 0.0,
+        "repeat_penalty": 1.0
+      }
+    },
+    {
+      "registry_id": "qwen3.6",
+      "model": "Qwen/Qwen3.6-27B",
+      "hf_repo": "Qwen/Qwen3.6-27B",
+      "hf_revision": "1cda14dd71a3f47115850eb790f416f165da1cb5",
+      "aliases": [
+        "Qwen3.6-other"
+      ],
+      "sampling": {
+        "temperature": 1.0,
+        "top_p": 0.95,
+        "top_k": 20,
+        "min_p": 0.0,
+        "presence_penalty": 0.0,
+        "frequency_penalty": 0.0,
+        "repeat_penalty": 1.0
+      },
+      "source": "Qwen/Qwen3.6-27B@1cda14dd71a3f47115850eb790f416f165da1cb5 and Qwen/Qwen3.6-35B-A3B@345d467b117d1fd5eda9b879a5988de9ae5f47a7 generation_config.json:9-11 (temperature 1.0, top_k 20, top_p 0.95); README.md:636-638,663-665 (fallback for other Qwen3.6 names; specific 27B/35B-A3B rows win on longer pattern)",
+      "non_thinking": {
+        "temperature": 0.7,
+        "top_p": 0.8,
+        "top_k": 20,
+        "min_p": 0.0,
+        "presence_penalty": 1.5,
+        "frequency_penalty": 0.0,
+        "repeat_penalty": 1.0
+      }
+    },
+    {
+      "registry_id": "qwen3.8",
+      "model": "Qwen/Qwen3.8-27B",
+      "hf_repo": "Qwen/Qwen3.8-27B",
+      "hf_revision": "37561816e66b5b9153b1b64c10968c18c1e6f4a0",
+      "aliases": [
+        "Qwen3.8-27B-Gufo"
+      ],
+      "sampling": {
+        "temperature": 1.0,
+        "top_p": 0.95,
+        "top_k": 20,
+        "min_p": 0.0,
+        "presence_penalty": 0.0,
+        "frequency_penalty": 0.0,
+        "repeat_penalty": 1.0
+      },
+      "source": "Qwen/Qwen3.8-27B@37561816e66b5b9153b1b64c10968c18c1e6f4a0 and Qwen/Qwen3.8-Flash-Next@812d96e10a0dd82b69d749e68693698cf6c36daa generation_config.json:9-11 (temperature 1.0, top_k 20, top_p 0.95); README.md:252-253,502-505 and Flash-Next README.md:340-341,584-587 (thinking 1.0/0.95/20/0 presence 0.0 repetition 1.0; non-thinking 0.7/0.8/20/0 presence 1.5 repetition 1.0)",
+      "non_thinking": {
+        "temperature": 0.7,
+        "top_p": 0.8,
+        "top_k": 20,
+        "min_p": 0.0,
+        "presence_penalty": 1.5,
+        "frequency_penalty": 0.0,
+        "repeat_penalty": 1.0
+      }
+    },
+    {
+      "registry_id": "qwen4",
+      "model": "Qwen/Qwen4-35B-A3B",
+      "hf_repo": "Qwen/Qwen4-35B-A3B",
+      "hf_revision": "c93e56b88723044caa5fb44d752795e41f7a0cc8",
+      "aliases": [
+        "Qwen4-35B-A3B-Gufo"
+      ],
+      "sampling": {
+        "temperature": 1.0,
+        "top_p": 0.95,
+        "top_k": 20,
+        "min_p": 0.0,
+        "presence_penalty": 0.0,
+        "frequency_penalty": 0.0,
+        "repeat_penalty": 1.0
+      },
+      "source": "Qwen/Qwen4-35B-A3B@c93e56b88723044caa5fb44d752795e41f7a0cc8 generation_config.json:9-11 (temperature 1.0, top_k 20, top_p 0.95); README.md:116-117,131,257-260 (thinking 1.0/0.95/20/0 presence 0.0 repetition 1.0; non-thinking 0.7/0.8/20/0 presence 1.5 repetition 1.0; enable_thinking=false equivalent reasoning_effort=off)",
+      "non_thinking": {
+        "temperature": 0.7,
+        "top_p": 0.8,
+        "top_k": 20,
+        "min_p": 0.0,
+        "presence_penalty": 1.5,
+        "frequency_penalty": 0.0,
+        "repeat_penalty": 1.0
+      }
+    },
+    {
+      "registry_id": "gemma3",
+      "model": "google/gemma-3-4b-it",
+      "hf_repo": "google/gemma-3-4b-it",
+      "hf_revision": "093f9f388b31de276ce2de164bdc2081324b9767",
+      "aliases": [
+        "Gemma-3-4b-it-GGUF"
+      ],
+      "sampling": {
+        "temperature": 1.0,
+        "top_p": 0.95,
+        "top_k": 64,
+        "min_p": 0.0,
+        "presence_penalty": 0.0,
+        "frequency_penalty": 0.0,
+        "repeat_penalty": 1.0
+      },
+      "source": "google/gemma-3-4b-it@093f9f388b31de276ce2de164bdc2081324b9767 generation_config.json:10-11 (top_k 64, top_p 0.95; temperature absent -> HF default 1.0; no presence/frequency/repeat penalty fields -> defaults 0/0/1.0); google/gemma-3-1b-it and gemma-3-270m-it same top_k/top_p"
+    },
+    {
+      "registry_id": "gemma4",
+      "model": "google/gemma-4-12B-it",
+      "hf_repo": "google/gemma-4-12B-it",
+      "hf_revision": "43c9d014b231474fa7212dbb48a762566c2b255d",
+      "aliases": [
+        "Gemma-4-12B-it-GGUF"
+      ],
+      "sampling": {
+        "temperature": 1.0,
+        "top_p": 0.95,
+        "top_k": 64,
+        "min_p": 0.0,
+        "presence_penalty": 0.0,
+        "frequency_penalty": 0.0,
+        "repeat_penalty": 1.0
+      },
+      "source": "google/gemma-4-12B-it@43c9d014b231474fa7212dbb48a762566c2b255d generation_config.json:14-16 (temperature 1.0, top_k 64, top_p 0.95; no presence/frequency/repeat penalty fields -> defaults 0/0/1.0) and README.md:364-368 (standardized sampling); 26B-A4B/31B/E2B/E4B generation_config.json same"
+    },
+    {
+      "registry_id": "glm5.3",
+      "model": "zai-org/GLM-5.3-Flash",
+      "hf_repo": "zai-org/GLM-5.3-Flash",
+      "hf_revision": "83c03d317378f86f0a012f7c4cd48b6243c7e69b",
+      "aliases": [
+        "GLM-5.3-Flash-Q2-DS4"
+      ],
+      "sampling": {
+        "temperature": 1.0,
+        "top_p": 0.95,
+        "top_k": 0,
+        "min_p": 0.0,
+        "presence_penalty": 0.0,
+        "frequency_penalty": 0.0,
+        "repeat_penalty": 1.0
+      },
+      "source": "zai-org/GLM-5.3-Flash@83c03d317378f86f0a012f7c4cd48b6243c7e69b and zai-org/GLM-5.3@ba32f8c19c8738e2c57c71798c601d477a7bf844 generation_config.json:9-10 (temperature 1.0, top_p 0.95; top_k/min_p absent -> off/0; no presence/frequency/repeat penalty fields -> defaults 0/0/1.0)"
+    },
+    {
+      "registry_id": "deepseek-v4",
+      "model": "deepseek-ai/DeepSeek-V4-Flash-DSpark",
+      "hf_repo": "deepseek-ai/DeepSeek-V4-Flash-DSpark",
+      "hf_revision": "62af8fffb2f7030cac4de2f0169f5b8d1101b646",
+      "aliases": [
+        "DeepSeek-V4-Flash-IQ2XXS-DS4"
+      ],
+      "sampling": {
+        "temperature": 1.0,
+        "top_p": 1.0,
+        "top_k": 0,
+        "min_p": 0.0,
+        "presence_penalty": 0.0,
+        "frequency_penalty": 0.0,
+        "repeat_penalty": 1.0
+      },
+      "source": "deepseek-ai/DeepSeek-V4-Flash-DSpark@62af8fffb2f7030cac4de2f0169f5b8d1101b646 generation_config.json:6-7 (temperature 1.0, top_p 1.0; top_k/min_p absent -> off/0; no presence/frequency/repeat penalty fields -> defaults 0/0/1.0); deepseek-ai/DeepSeek-V4.1-Flash-1214@1589ebaad349c28fa53ee02584ff0b48c1728522 README.md:75-80,242 (temperature 1.0, top_p 1.0; no generation_config.json in that repo)"
+    }
+  ],
+  "vectors": [
+    {
+      "name": "qwen3-8b-plain-default-thinking-on",
+      "model": "Qwen/Qwen3-8B",
+      "mode": "thinking",
+      "request": {
+        "messages": [
+          {
+            "role": "user",
+            "content": "hi"
+          }
+        ],
+        "add_generation_prompt": true
+      },
+      "sampling": {
+        "temperature": 0.6,
+        "top_p": 0.95,
+        "top_k": 20,
+        "min_p": 0.0,
+        "presence_penalty": 0.0,
+        "frequency_penalty": 0.0,
+        "repeat_penalty": 1.0
+      },
+      "expect": {
+        "prompt": "<|im_start|>user\nhi<|im_end|>\n<|im_start|>assistant\n",
+        "prompt_sha256": "b257d9a2189729d9eeb90d16adf1244aef07b64e6c4d9e38beb98bc1e4fd0529",
+        "tokens": [
+          151644,
+          872,
+          198,
+          6023,
+          151645,
+          198,
+          151644,
+          77091,
+          198
+        ]
+      }
+    },
+    {
+      "name": "qwen3-8b-explicit-enable-thinking-false",
+      "model": "Qwen/Qwen3-8B",
+      "mode": "non-thinking",
+      "request": {
+        "messages": [
+          {
+            "role": "user",
+            "content": "hi"
+          }
+        ],
+        "add_generation_prompt": true,
+        "chat_template_kwargs": {
+          "enable_thinking": false
+        }
+      },
+      "sampling": {
+        "temperature": 0.7,
+        "top_p": 0.8,
+        "top_k": 20,
+        "min_p": 0.0,
+        "presence_penalty": 0.0,
+        "frequency_penalty": 0.0,
+        "repeat_penalty": 1.0
+      },
+      "expect": {
+        "prompt": "<|im_start|>user\nhi<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n",
+        "prompt_sha256": "9f81e9d717249bef5fc543518009ba0e427864fbe56fe8c3e43db5a5a1fb8092",
+        "tokens": [
+          151644,
+          872,
+          198,
+          6023,
+          151645,
+          198,
+          151644,
+          77091,
+          198,
+          151667,
+          271,
+          151668,
+          271
+        ]
+      }
+    }
+  ],
+  "out_of_scope_vectors": [
+    {
+      "name": "qwen3.6 precise-coding-thinking",
+      "reason": "README recommends temperature=0.6/ top_p=0.95/ top_k=20/ min_p=0/ presence=0/ repetition=1 for 'Thinking mode for precise coding tasks (e.g. WebDev)' (Qwen3.6 README.md:637,664,980,1007); this is task intent, not a request field, so no automatic mode selects it."
+    },
+    {
+      "name": "qwen3-8b/qwen3-4b presence_penalty tuning",
+      "reason": "READMEs say presence_penalty may be tuned 0-2 (Qwen3-8B README.md:329, Qwen3-4B-Instruct-2507 README.md:189); no fixed value is recommended, so the registry records 0.0 (engine default) and explicit request presence_penalty wins."
+    }
+  ]
+}

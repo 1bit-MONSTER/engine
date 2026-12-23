@@ -210,6 +210,14 @@ file(WRITE ${CMAKE_BINARY_DIR}/generated/glm_templates_default.h
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
      ${CMAKE_SOURCE_DIR}/config/templates/glm-5.3-flash.chat_template.jinja
      ${CMAKE_SOURCE_DIR}/config/templates/glm-5.3.chat_template.jinja)
+# registry/sampling-defaults.json (the authors' recommended sampling defaults per model family,
+# applied by serve only to fields the request omits; docs/serve.md "Sampling defaults") is compiled in
+# the same way; an explicit request field always wins and temperature <= 0 stays greedy.
+file(READ ${CMAKE_SOURCE_DIR}/registry/sampling-defaults.json ONEBIT_SAMPLING_DEFAULTS_JSON)
+file(WRITE ${CMAKE_BINARY_DIR}/generated/sampling_defaults_default.h
+     "// generated from registry/sampling-defaults.json by CMakeLists.txt\n#pragma once\n"
+     "static const char kDefaultSamplingDefaultsJson[] = R\"ONEBITSAMPLING(${ONEBIT_SAMPLING_DEFAULTS_JSON})ONEBITSAMPLING\";\n")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/registry/sampling-defaults.json)
 # config/loom-routes.json (model -> Loom card for the GPU route, docs/loom-route.md) is compiled in the same way;
 # `serve --loom-routes FILE` replaces it. Shipped empty: every model takes the llama.cpp route until it passes the gate.
 file(READ ${CMAKE_SOURCE_DIR}/config/loom-routes.json ONEBIT_LOOM_ROUTES_JSON)
@@ -1081,6 +1089,7 @@ add_test(NAME base_modes COMMAND bash ${CMAKE_SOURCE_DIR}/tests/base_modes_test.
 add_test(NAME puppy_init_commands COMMAND bash ${CMAKE_SOURCE_DIR}/tests/puppy_init_commands_test.sh)
 add_test(NAME template_pin COMMAND ${CMAKE_SOURCE_DIR}/tests/template_pin.sh $<TARGET_FILE:onebit>)
 add_test(NAME greedy_shortcut COMMAND ${CMAKE_SOURCE_DIR}/tests/greedy_shortcut.sh $<TARGET_FILE:onebit>)
+add_test(NAME sampling_defaults COMMAND ${CMAKE_SOURCE_DIR}/tests/sampling_defaults.sh $<TARGET_FILE:onebit>)
 add_test(NAME device_route COMMAND ${CMAKE_SOURCE_DIR}/tests/device_route.sh $<TARGET_FILE:onebit>)
 add_test(NAME hf_serve COMMAND ${CMAKE_SOURCE_DIR}/tests/hf_serve_test.sh $<TARGET_FILE:onebit>)
 set_tests_properties(hf_serve PROPERTIES ENVIRONMENT "ONEBIT_BIN=$<TARGET_FILE:onebit>")
@@ -3404,6 +3413,24 @@ else()
     add_test(NAME npu_template COMMAND npu_template_test --no-renderer)
     set_tests_properties(npu_template PROPERTIES SKIP_RETURN_CODE 77)
 endif()
+
+# registry/sampling-defaults.json source vectors (shared source-fix spec
+# ~/briefs/SOURCE-FIX-TESTS.md §3C): the authors' sampling blocks are asserted through the
+# production resolver and the official Qwen3-8B template prompt is rendered through
+# app/npu_template.h. Device-free; ONEBIT_JINJA=OFF reports skip 77 (the prompt render is the
+# only part needing the renderer).
+add_executable(sampling_source_vectors_test tests/sampling_source_vectors_test.cpp)
+target_include_directories(sampling_source_vectors_test PRIVATE ${CMAKE_SOURCE_DIR}/app ${CMAKE_SOURCE_DIR}/npu
+                            ${CMAKE_SOURCE_DIR}/npu/forward/include ${CMAKE_BINARY_DIR}/generated)
+target_link_libraries(sampling_source_vectors_test PRIVATE onebit_npu nlohmann_json::nlohmann_json)
+if(ONEBIT_JINJA)
+    target_link_libraries(sampling_source_vectors_test PRIVATE onebit_jinja)
+    target_compile_definitions(sampling_source_vectors_test PRIVATE ONEBIT_JINJA=1)
+endif()
+add_test(NAME sampling_source_vectors
+         COMMAND sampling_source_vectors_test ${CMAKE_SOURCE_DIR}/tests/data/source_vectors/sampling-defaults/families.json)
+set_tests_properties(sampling_source_vectors PROPERTIES SKIP_RETURN_CODE 77)
+add_dependencies(onebit sampling_source_vectors_test)
 
 # `1bit unified`'s wait for the single NPU (app/npu_queue.h, engine#1024): bounded, and a queued request says so
 # instead of leaving a stream silent past the proxy's no-data timer. Device-free.

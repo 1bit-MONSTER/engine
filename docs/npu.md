@@ -3445,15 +3445,19 @@ Measured 2026-11-10 with `--flash`, same pack and kernels, one `npu-hold` ticket
 ### Sampling and structured output
 
 `1bit serve -m <NPU model dir> --device npu` serves through `1bit forward-serve`
-(app/forward_serve.cpp) in the same process. Every field below is optional, and the answer is
-**greedy when none of them is sent**, so a client written before them gets the same text it
-got before.
+(app/forward_serve.cpp) in the same process. Every field below is optional. A request naming
+`temperature <= 0` decodes greedily; a request that omits sampling fields on a model family in
+`registry/sampling-defaults.json` gets the authors' recommended defaults for the selected mode
+(`temperature`, `top_p`, `top_k`, `min_p`, `presence_penalty`, `frequency_penalty`, `repeat_penalty`),
+exactly as `1bit serve` does on the llama.cpp route (docs/serve.md "Sampling defaults"). Explicit
+request fields always win; a model with no registry entry keeps the previous greedy-when-none-sent
+behaviour, so a client written before these fields gets the same text it got before.
 
 | Request field | Meaning |
 |---|---|
-| `temperature` | `0` or absent decodes greedily (argmax); above `0` divides the logits before the draw |
-| `top_k` | keep the `k` highest logits; `0` or absent keeps all of them |
-| `top_p` | nucleus sampling, `1` or absent keeps all of them (`min_keep` candidates always stay) |
+| `temperature` | `0` or negative decodes greedily (argmax); above `0` divides the logits before the draw; absent takes the registry default for a matched family, else greedy |
+| `top_k` | keep the `k` highest logits; `0` or absent keeps all of them (or the registry default for a matched family) |
+| `top_p` | nucleus sampling, `1` or absent keeps all of them (`min_keep` candidates always stay), or the registry default for a matched family |
 | `seed` | the same seed and the same request give the same text; absent or `-1` seeds from the clock |
 | `logprobs` | `true` reports each generated token's log-probability on `/v1/chat/completions` (streamed or not); the values are the raw distribution, before `top_k`/`top_p`/`temperature` and before any grammar mask, as OpenAI and vLLM report them; normalised over the tokenizer's ids only, so a head padded past the vocabulary (Qwen3: 151,936 rows against 151,669 ids) neither shifts them nor puts a padding id in `top_logprobs` (engine#2272) |
 | `top_logprobs` | `0`-`100` alternatives per token, highest raw logit first; needs `logprobs: true` |

@@ -120,6 +120,7 @@
 #include "sysinfo.h"
 #include "template_pin.h"
 #include "glm_chat_template.h"
+#include "sampling_defaults.h"
 #include "reasoning_budget_field.h"
 
 #ifdef ONEBIT_MOE
@@ -4680,6 +4681,17 @@ int serve_child(const Options& given) {
     auto stem = [](const std::string& m) { return fs::path(m).stem().string(); };
 
     const std::string id = model_id(o);
+    onebit::SamplingDefaults sampling_defaults;
+    {
+        std::string err;
+        if (!sampling_defaults.parse(onebit::default_sampling_defaults_json(), err))
+            throw std::runtime_error("built-in sampling defaults (registry/sampling-defaults.json): " + err);
+    }
+    const onebit::SamplingRule* sampling_rule =
+        sampling_defaults.find(onebit::sampling_facts(o.model, o.alias));
+    if (sampling_rule)
+        std::fprintf(stderr, "1bit serve: sampling defaults %s: %s\n", sampling_rule->id.c_str(),
+                     sampling_rule->summary().c_str());
 
     // Memory admission (app/mem_admit.h): before any llama-server starts, refuse a load the box
     // has no room for, in one line with the numbers, so Lemonade shows why instead of an
@@ -4998,7 +5010,7 @@ int serve_child(const Options& given) {
     std::unordered_map<size_t, onebit::laya::RequestClass> class_cache;  // conversation -> class
     std::deque<size_t> class_order;
 #endif
-    auto post = [&](const httplib::Request& q, httplib::Response& r) {
+    auto post_impl = [&](const httplib::Request& q, httplib::Response& r) {
         if (!ready) {
             r.status = 503;
             r.set_content(R"({"error":{"message":"model is loading"}})", "application/json");
@@ -5235,6 +5247,20 @@ int serve_child(const Options& given) {
         // would be exactly the kind of claim that reads as evidence. llama-server's own line (visible at log_level=debug)
         // carries the prefill/decode split, which is the finer-grained figure for the same request.
         log_request_line(q.path, backends[pick], r, t_req, "direct", req_stream);
+    };
+    auto post = [&](const httplib::Request& q_in, httplib::Response& r) {
+        if (!sampling_rule) {
+            post_impl(q_in, r);
+            return;
+        }
+        std::string body = q_in.body;
+        if (!onebit::apply_sampling_defaults_to_body(body, *sampling_rule)) {
+            post_impl(q_in, r);
+            return;
+        }
+        httplib::Request q_mod = q_in;
+        q_mod.body = std::move(body);
+        post_impl(q_mod, r);
     };
     srv.Post("/v1/chat/completions", post);
     srv.Post("/v1/completions", post);

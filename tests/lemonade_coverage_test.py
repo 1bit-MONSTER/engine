@@ -32,9 +32,9 @@ only worth having if it fires, so this drives it the way a reviewer would want i
   7. the 81 `loom` + `llamacpp-hrx` entries are all resolved to a file, and the per-recipe counts are the
      catalogue's -- a claim about Lemonade that would otherwise drift silently;
   8. every measured below-bar catalogue row (Qwen3-1.7B-NPU, Qwen4-35B, Qwen3.8-Flash-Next-Halogen,
-     Qwen3.6-35B-A3B-Strata, ZAYA1-8B, nomic-embed-text-v1, jina-reranker-v1-tiny-en) keeps its warning
-     note, and removing one note
-     makes the same predicate fail (engine#3847);
+     Qwen3.6-35B-A3B-Strata, ZAYA1-8B, nomic-embed-text-v1, jina-reranker-v1-tiny-en, and the
+     ryzenai-llm NPU rows from the #3860 sweep) keeps its warning note, and removing one note
+     makes the same predicate fail (engine#3847); AT-THE-BAR rows stay separate;
   9. Flint-Loom keeps its model labels without `dflash`: the official RecursiveSI/flint release has no
      drafter/DFlash companion, and the row file is main-only.
 
@@ -152,6 +152,33 @@ def main():
         "nomic-embed-text-v1-HRX": ("0.932", "0.942", "sentence-transformers", "Q8_0 control 0.998"),
         "jina-reranker-v1-tiny-en-GGUF": ("0.818", "2.729", "Q8_0", "bert.pooler.dense", "PR #778"),
         "jina-reranker-v1-tiny-en-HRX": ("0.818", "2.726", "Q4_K_M", "bert.pooler.dense", "PR #778"),
+        # engine#3847 #3860 sweep: ryzenai-llm NPU rows measured against AMD's own Ryzen AI 1.9 runtime
+        # (teacher-forced, same 14 wikitext-2 prompts x 96 greedy tokens; see #3847 table 7991167990 + our rows).
+        "SmolLM2-135M-Instruct-NPU": ("94.196 %", "teacher-forced, 1,344 positions", "AMD's own 1.9 runtime", "engine#3847"),
+        "Qwen2.5-0.5B-Instruct-NPU": ("89.970 %", "teacher-forced, 1,326 positions", "AMD's own 1.9 runtime", "engine#3847"),
+        "Qwen-2.5-1.5B-Instruct-NPU": ("87.351 %", "teacher-forced, 1,344 positions", "AMD's own 1.9 runtime", "engine#3847"),
+        "Qwen2.5-Coder-1.5B-Instruct-NPU": ("94.345 %", "teacher-forced, 1,344 positions", "AMD's own 1.9 runtime", "engine#3847"),
+        "Qwen2-1.5B-NPU": ("93.288 %", "teacher-forced, 1,326 positions", "AMD's own 1.9 runtime", "engine#3847"),
+        "Qwen3-VL-4B-Instruct-NPU": ("89.286 %", "teacher-forced, 1,344 positions", "AMD's own 1.9 runtime", "engine#3847"),
+        "Qwen2.5-3B-Instruct-NPU": ("90.551 %", "teacher-forced, 1,344 positions", "AMD's own 1.9 runtime", "engine#3847"),
+        "Phi-3-mini-128k-instruct-NPU": ("84.673 %", "teacher-forced, 1,344 positions", "AMD's own 1.9 runtime", "engine#3847"),
+        "Phi-3.5-mini-instruct-NPU": ("87.649 %", "teacher-forced, 1,344 positions", "AMD's own 1.9 runtime", "engine#3847"),
+        "Qwen3-4B-NPU": ("93.080 %", "teacher-forced, 1,344 positions", "AMD's own 1.9 runtime", "engine#3847"),
+        "Qwen3-4B-Instruct-2507-NPU": ("90.402 %", "teacher-forced, 1,344 positions", "AMD's own 1.9 runtime", "engine#3847"),
+        "Qwen2.5-7B-Instruct-NPU": ("88.244 %", "teacher-forced, 1,344 positions", "AMD's own 1.9 runtime", "engine#3847"),
+        "Qwen2-7B-NPU": ("86.310 %", "teacher-forced, 1,344 positions", "AMD's own 1.9 runtime", "engine#3847"),
+        "Meta-Llama-3-8B-NPU": ("93.750 %", "teacher-forced, 1,344 positions", "AMD's own 1.9 runtime", "engine#3847"),
+        "Llama-3.1-8B-NPU": ("94.299 %", "teacher-forced, 1,298 positions", "AMD's own 1.9 runtime", "engine#3847"),
+        "Qwen3-8B-NPU": ("92.485 %", "teacher-forced, 1,344 positions", "AMD's own 1.9 runtime", "engine#3847"),
+        "VideoChat-Flash-Qwen2.5-7B-NPU": ("88.641 %", "teacher-forced, 1,074 positions", "AMD's own 1.9 runtime", "engine#3847"),
+    }
+    # AT THE BAR (within 1 SE) under cl-closer's interim rule: listed separately, not labelled below-bar
+    # until the owner's bar ruling; they are absent from ENTRY_QUALITY_NOTES and the catalogue detail.
+    at_the_bar = {
+        "Mistral-7B-Instruct-v0.2-NPU": ("95.164 %", "0.585 pp", "94.017-96.311"),
+        "Mistral-7B-Instruct-v0.3-NPU": ("95.015 %", "0.594 pp", "93.851-96.178"),
+        "Llama-3.2-3B-Instruct-NPU": ("95.312 %", "0.577 pp", "94.182-96.443"),
+        "Llama-3.2-3B-NPU": ("95.164 %", "0.585 pp", "94.017-96.311"),
     }
     embedding_rows = {"nomic-embed-text-v1-GGUF", "nomic-embed-text-v1-HRX"}
     jina_rows = {"jina-reranker-v1-tiny-en-GGUF", "jina-reranker-v1-tiny-en-HRX"}
@@ -166,6 +193,10 @@ def main():
                    f"arm 8: {mid} keeps its measured below-bar note")
         mutated = (row.get("detail") or "").replace(bar, "")
         check_that(not keeps_note(mutated, figures, bar), f"arm 8: {mid} note-loss mutation is caught")
+    for mid in at_the_bar:
+        row = entries.get(mid) or {}
+        check_that("below the 95 % same-top-1 bar" not in (row.get("detail") or ""),
+                   f"arm 8: AT-THE-BAR row {mid} is not labelled below-bar before the ruling")
 
     # arm 9: Flint-Loom must not claim dflash -- official RecursiveSI/flint ships no drafter (no DFlash
     # companion, no draft tensors in the row file), and its labels should remain the other three.

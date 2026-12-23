@@ -267,6 +267,48 @@ ENTRY_QUALITY_NOTES = {
                                     "logit error 2.726 (Q4_K_M) on 10 fixed query/document pairs; GGUF omits "
                                     "bert.pooler.dense and the rank graph applies tanh to the classifier (fix: "
                                     "fork PR #778, re-convert with pooler) (engine#3847)",
+    # engine#3847 #3860 sweep: ryzenai-llm NPU rows measured 2026-12-23 against AMD's own Ryzen AI 1.9
+    # runtime (teacher-forced, same 14 wikitext-2 prose prompts x up to 96 greedy tokens; st-npupacks' rows
+    # and values: #3847 table 7991167990; pi-npuload's rows: per-row #3847 comments). Only measured BELOW
+    # rows carry the warning; AT-THE-BAR rows live in AT_THE_BAR_ROWS below until the owner's ruling.
+    "SmolLM2-135M-Instruct-NPU": "below the 95 % same-top-1 bar: 94.196 % same top-1 (teacher-forced, 1,344 positions) "
+                      "against AMD's own 1.9 runtime (engine#3847)",
+    "Qwen2.5-0.5B-Instruct-NPU": "below the 95 % same-top-1 bar: 89.970 % same top-1 (teacher-forced, 1,326 positions) "
+                      "against AMD's own 1.9 runtime (engine#3847)",
+    "Qwen-2.5-1.5B-Instruct-NPU": "below the 95 % same-top-1 bar: 87.351 % same top-1 (teacher-forced, 1,344 positions) "
+                      "against AMD's own 1.9 runtime (engine#3847)",
+    "Qwen2.5-Coder-1.5B-Instruct-NPU": "below the 95 % same-top-1 bar: 94.345 % same top-1 (teacher-forced, 1,344 positions) "
+                      "against AMD's own 1.9 runtime (engine#3847)",
+    "Qwen2-1.5B-NPU": "below the 95 % same-top-1 bar: 93.288 % same top-1 (teacher-forced, 1,326 positions) "
+                      "against AMD's own 1.9 runtime (engine#3847)",
+    "Qwen3-VL-4B-Instruct-NPU": "below the 95 % same-top-1 bar: 89.286 % same top-1 (teacher-forced, 1,344 positions) "
+                      "against AMD's own 1.9 runtime (engine#3847)",
+    "Qwen2.5-3B-Instruct-NPU": "below the 95 % same-top-1 bar: 90.551 % same top-1 (teacher-forced, 1,344 positions) "
+                      "against AMD's own 1.9 runtime (engine#3847)",
+    "Phi-3-mini-128k-instruct-NPU": "below the 95 % same-top-1 bar: 84.673 % same top-1 (teacher-forced, 1,344 positions) "
+                      "against AMD's own 1.9 runtime (engine#3847)",
+    "Phi-3.5-mini-instruct-NPU": "below the 95 % same-top-1 bar: 87.649 % same top-1 (teacher-forced, 1,344 positions) "
+                      "against AMD's own 1.9 runtime (engine#3847)",
+    "Qwen3-4B-NPU": "below the 95 % same-top-1 bar: 93.080 % same top-1 (teacher-forced, 1,344 positions) "
+                      "against AMD's own 1.9 runtime (engine#3847)",
+    "Qwen3-4B-Instruct-2507-NPU": "below the 95 % same-top-1 bar: 90.402 % same top-1 (teacher-forced, 1,344 positions) "
+                      "against AMD's own 1.9 runtime (engine#3847)",
+    "Qwen2.5-7B-Instruct-NPU": "below the 95 % same-top-1 bar: 88.244 % same top-1 (teacher-forced, 1,344 positions) "
+                      "against AMD's own 1.9 runtime (engine#3847)",
+    "Qwen2-7B-NPU": "below the 95 % same-top-1 bar: 86.310 % same top-1 (teacher-forced, 1,344 positions) "
+                      "against AMD's own 1.9 runtime (engine#3847)",
+    "Meta-Llama-3-8B-NPU": "below the 95 % same-top-1 bar: 93.750 % same top-1 (teacher-forced, 1,344 positions) "
+                      "against AMD's own 1.9 runtime (engine#3847)",
+    "Llama-3.1-8B-NPU": "below the 95 % same-top-1 bar: 94.299 % same top-1 (teacher-forced, 1,298 positions) "
+                      "against AMD's own 1.9 runtime (engine#3847)",
+    "Qwen3-8B-NPU": "below the 95 % same-top-1 bar: 92.485 % same top-1 (teacher-forced, 1,344 positions) "
+                      "against AMD's own 1.9 runtime (engine#3847)",
+    # engine#3847 #3860 VideoChat-Flash-Qwen2.5-7B-NPU: VLM pack, text tower only. AMD's OGA embedding.onnx
+    # demands image_features even for text-only prompts, so the text-only reference used a temporary
+    # Gather(embed_tokens.weight, input_ids) graph with the pack's own weights (no images; restored/removed).
+    # Early EOS meant 40 wiki.test.raw prose prompts and 29 processed to reach 1,074 positions (>=1,020).
+    "VideoChat-Flash-Qwen2.5-7B-NPU": "below the 95 % same-top-1 bar: 88.641 % same top-1 "
+                                      "(teacher-forced, 1,074 positions) against AMD's own 1.9 runtime (engine#3847)",
 }
 
 def apply_quality_note(entry, model_id):
@@ -276,6 +318,17 @@ def apply_quality_note(entry, model_id):
         entry["detail"] = f"{entry['detail']}; {note}" if entry.get("detail") else note
     return entry
 
+
+# Rows whose same-top-1 met the 95 % bar within 1 SE under cl-closer's interim rule
+# (value-1SE < 95 <= value+1SE). Kept separate from ENTRY_QUALITY_NOTES so the owner's bar ruling can move
+# them in one edit; they are NOT appended to catalogue details until that ruling. Values are teacher-forced
+# against AMD's own Ryzen AI 1.9 runtime (engine#3847; table 7991167990 + pi-npuload row comments).
+AT_THE_BAR_ROWS = {
+    "Mistral-7B-Instruct-v0.2-NPU": "95.164 ± 0.585 pp, 1,279/1,344, 95 % CI 94.017-96.311 %; teacher-forced against AMD's own 1.9 runtime (engine#3847)",
+    "Mistral-7B-Instruct-v0.3-NPU": "95.015 ± 0.594 pp, 1,277/1,344, 95 % CI 93.851-96.178 %; teacher-forced against AMD's own 1.9 runtime (engine#3847)",
+    "Llama-3.2-3B-Instruct-NPU": "95.312 ± 0.577 pp, 1,281/1,344, 95 % CI 94.182-96.443 %; teacher-forced against AMD's own 1.9 runtime (engine#3847)",
+    "Llama-3.2-3B-NPU": "95.164 ± 0.585 pp, 1,279/1,344, 95 % CI 94.017-96.311 %; teacher-forced against AMD's own 1.9 runtime (engine#3847)",
+}
 
 STATUSES = ("supported", "arch-not-accepted", "no-gguf", "non-text", "fetch-failed")
 
@@ -1444,6 +1497,40 @@ def self_test():
                                               "Q8_0", "bert.pooler.dense", "PR #778"),
             "jina-reranker-v1-tiny-en-HRX": ("rank scores differ from the authors' model", "0.818", "2.726",
                                              "Q4_K_M", "bert.pooler.dense", "PR #778"),
+            "SmolLM2-135M-Instruct-NPU": ("below the 95 % same-top-1 bar", "94.196 %",
+                               "teacher-forced, 1,344 positions", "AMD's own 1.9 runtime", "engine#3847"),
+            "Qwen2.5-0.5B-Instruct-NPU": ("below the 95 % same-top-1 bar", "89.970 %",
+                               "teacher-forced, 1,326 positions", "AMD's own 1.9 runtime", "engine#3847"),
+            "Qwen-2.5-1.5B-Instruct-NPU": ("below the 95 % same-top-1 bar", "87.351 %",
+                               "teacher-forced, 1,344 positions", "AMD's own 1.9 runtime", "engine#3847"),
+            "Qwen2.5-Coder-1.5B-Instruct-NPU": ("below the 95 % same-top-1 bar", "94.345 %",
+                               "teacher-forced, 1,344 positions", "AMD's own 1.9 runtime", "engine#3847"),
+            "Qwen2-1.5B-NPU": ("below the 95 % same-top-1 bar", "93.288 %",
+                               "teacher-forced, 1,326 positions", "AMD's own 1.9 runtime", "engine#3847"),
+            "Qwen3-VL-4B-Instruct-NPU": ("below the 95 % same-top-1 bar", "89.286 %",
+                               "teacher-forced, 1,344 positions", "AMD's own 1.9 runtime", "engine#3847"),
+            "Qwen2.5-3B-Instruct-NPU": ("below the 95 % same-top-1 bar", "90.551 %",
+                               "teacher-forced, 1,344 positions", "AMD's own 1.9 runtime", "engine#3847"),
+            "Phi-3-mini-128k-instruct-NPU": ("below the 95 % same-top-1 bar", "84.673 %",
+                               "teacher-forced, 1,344 positions", "AMD's own 1.9 runtime", "engine#3847"),
+            "Phi-3.5-mini-instruct-NPU": ("below the 95 % same-top-1 bar", "87.649 %",
+                               "teacher-forced, 1,344 positions", "AMD's own 1.9 runtime", "engine#3847"),
+            "Qwen3-4B-NPU": ("below the 95 % same-top-1 bar", "93.080 %",
+                               "teacher-forced, 1,344 positions", "AMD's own 1.9 runtime", "engine#3847"),
+            "Qwen3-4B-Instruct-2507-NPU": ("below the 95 % same-top-1 bar", "90.402 %",
+                               "teacher-forced, 1,344 positions", "AMD's own 1.9 runtime", "engine#3847"),
+            "Qwen2.5-7B-Instruct-NPU": ("below the 95 % same-top-1 bar", "88.244 %",
+                               "teacher-forced, 1,344 positions", "AMD's own 1.9 runtime", "engine#3847"),
+            "Qwen2-7B-NPU": ("below the 95 % same-top-1 bar", "86.310 %",
+                               "teacher-forced, 1,344 positions", "AMD's own 1.9 runtime", "engine#3847"),
+            "Meta-Llama-3-8B-NPU": ("below the 95 % same-top-1 bar", "93.750 %",
+                               "teacher-forced, 1,344 positions", "AMD's own 1.9 runtime", "engine#3847"),
+            "Llama-3.1-8B-NPU": ("below the 95 % same-top-1 bar", "94.299 %",
+                               "teacher-forced, 1,298 positions", "AMD's own 1.9 runtime", "engine#3847"),
+            "Qwen3-8B-NPU": ("below the 95 % same-top-1 bar", "92.485 %",
+                               "teacher-forced, 1,344 positions", "AMD's own 1.9 runtime", "engine#3847"),
+            "VideoChat-Flash-Qwen2.5-7B-NPU": ("below the 95 % same-top-1 bar", "88.641 %",
+                               "teacher-forced, 1,074 positions", "AMD's own 1.9 runtime", "engine#3847"),
         }
         def has_note(detail, needles):
             return all(n in (detail or "") for n in needles)
@@ -1466,6 +1553,18 @@ def self_test():
            "ryzenai-llm non-text note is applied once")
         eq(e19["detail"].split("; ", 1)[0], "recipe ryzenai-llm does not serve a GGUF",
            "ryzenai-llm base detail is kept")
+        at_bar_required = {
+            "Mistral-7B-Instruct-v0.2-NPU": ("95.164 ± 0.585 pp", "1,279/1,344", "95 % CI 94.017-96.311 %", "engine#3847"),
+            "Mistral-7B-Instruct-v0.3-NPU": ("95.015 ± 0.594 pp", "1,277/1,344", "95 % CI 93.851-96.178 %", "engine#3847"),
+            "Llama-3.2-3B-Instruct-NPU": ("95.312 ± 0.577 pp", "1,281/1,344", "95 % CI 94.182-96.443 %", "engine#3847"),
+            "Llama-3.2-3B-NPU": ("95.164 ± 0.585 pp", "1,279/1,344", "95 % CI 94.017-96.311 %", "engine#3847"),
+        }
+        for mid, needles in at_bar_required.items():
+            note = AT_THE_BAR_ROWS.get(mid)
+            if not note or not has_note(note, needles):
+                raise AssertionError(f"{mid}: AT_THE_BAR_ROWS lost its measurement: {note!r}")
+            if mid in ENTRY_QUALITY_NOTES:
+                raise AssertionError(f"{mid}: AT-THE-BAR row must stay out of ENTRY_QUALITY_NOTES until ruling")
 
     def arm_supported_rows_are_resolvable():
         # the committed snapshot is what the report claims: a row cannot stand as `supported` through a recipe the

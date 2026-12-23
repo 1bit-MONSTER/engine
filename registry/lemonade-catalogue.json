@@ -1097,7 +1097,7 @@
   },
   "Llama-3.1-8B-NPU": {
    "arch": "",
-   "detail": "recipe ryzenai-llm does not serve a GGUF",
+   "detail": "recipe ryzenai-llm does not serve a GGUF; below the 95 % same-top-1 bar: 94.299 % same top-1 (teacher-forced, 1,298 positions) against AMD's own 1.9 runtime (engine#3847)",
    "file": "",
    "file_type": null,
    "recipe": "ryzenai-llm",
@@ -1243,7 +1243,7 @@
   },
   "Meta-Llama-3-8B-NPU": {
    "arch": "",
-   "detail": "recipe ryzenai-llm does not serve a GGUF",
+   "detail": "recipe ryzenai-llm does not serve a GGUF; below the 95 % same-top-1 bar: 93.750 % same top-1 (teacher-forced, 1,344 positions) against AMD's own 1.9 runtime (engine#3847)",
    "file": "",
    "file_type": null,
    "recipe": "ryzenai-llm",
@@ -1700,7 +1700,7 @@
   },
   "Phi-3-mini-128k-instruct-NPU": {
    "arch": "",
-   "detail": "recipe ryzenai-llm does not serve a GGUF",
+   "detail": "recipe ryzenai-llm does not serve a GGUF; below the 95 % same-top-1 bar: 84.673 % same top-1 (teacher-forced, 1,344 positions) against AMD's own 1.9 runtime (engine#3847)",
    "file": "",
    "file_type": null,
    "recipe": "ryzenai-llm",
@@ -1708,7 +1708,7 @@
   },
   "Phi-3.5-mini-instruct-NPU": {
    "arch": "",
-   "detail": "recipe ryzenai-llm does not serve a GGUF",
+   "detail": "recipe ryzenai-llm does not serve a GGUF; below the 95 % same-top-1 bar: 87.649 % same top-1 (teacher-forced, 1,344 positions) against AMD's own 1.9 runtime (engine#3847)",
    "file": "",
    "file_type": null,
    "recipe": "ryzenai-llm",
@@ -1796,7 +1796,7 @@
   },
   "Qwen-2.5-1.5B-Instruct-NPU": {
    "arch": "",
-   "detail": "recipe ryzenai-llm does not serve a GGUF",
+   "detail": "recipe ryzenai-llm does not serve a GGUF; below the 95 % same-top-1 bar: 87.351 % same top-1 (teacher-forced, 1,344 positions) against AMD's own 1.9 runtime (engine#3847)",
    "file": "",
    "file_type": null,
    "recipe": "ryzenai-llm",
@@ -1828,7 +1828,7 @@
   },
   "Qwen2-1.5B-NPU": {
    "arch": "",
-   "detail": "recipe ryzenai-llm does not serve a GGUF",
+   "detail": "recipe ryzenai-llm does not serve a GGUF; below the 95 % same-top-1 bar: 93.288 % same top-1 (teacher-forced, 1,326 positions) against AMD's own 1.9 runtime (engine#3847)",
    "file": "",
    "file_type": null,
    "recipe": "ryzenai-llm",
@@ -1836,7 +1836,7 @@
   },
   "Qwen2-7B-NPU": {
    "arch": "",
-   "detail": "recipe ryzenai-llm does not serve a GGUF",
+   "detail": "recipe ryzenai-llm does not serve a GGUF; below the 95 % same-top-1 bar: 86.310 % same top-1 (teacher-forced, 1,344 positions) against AMD's own 1.9 runtime (engine#3847)",
    "file": "",
    "file_type": null,
    "recipe": "ryzenai-llm",
@@ -1853,7 +1853,7 @@
   },
   "Qwen2.5-0.5B-Instruct-NPU": {
    "arch": "",
-   "detail": "recipe ryzenai-llm does not serve a GGUF",
+   "detail": "recipe ryzenai-llm does not serve a GGUF; below the 95 % same-top-1 bar: 89.970 % same top-1 (teacher-forced, 1,326 positions) against AMD's own 1.9 runtime (engine#3847)",
    "file": "",
    "file_type": null,
    "recipe": "ryzenai-llm",
@@ -1879,7 +1879,7 @@
   },
   "Qwen2.5-3B-Instruct-NPU": {
    "arch": "",
-   "detail": "recipe ryzenai-llm does not serve a GGUF",
+   "detail": "recipe ryzenai-llm does not serve a GGUF; below the 95 % same-top-1 bar: 90.551 % same top-1 (teacher-forced, 1,344 positions) against AMD's own 1.9 runtime (engine#3847)",
    "file": "",
    "file_type": null,
    "recipe": "ryzenai-llm",
@@ -1896,7 +1896,7 @@
   },
   "Qwen2.5-7B-Instruct-NPU": {
    "arch": "",
-   "detail": "recipe ryzenai-llm does not serve a GGUF",
+   "detail": "recipe ryzenai-llm does not serve a GGUF; below the 95 % same-top-1 bar: 88.244 % same top-1 (teacher-forced, 1,344 positions) against AMD's own 1.9 runtime (engine#3847)",
    "file": "",
    "file_type": null,
    "recipe": "ryzenai-llm",
@@ -1912,7 +1912,7 @@
   },
   "Qwen2.5-Coder-1.5B-Instruct-NPU": {
    "arch": "",
-   "detail": "recipe ryzenai-llm does not serve a GGUF",
+   "detail": "recipe ryzenai-llm does not serve a GGUF; below the 95 % same-top-1 bar: 94.345 % same top-1 (teacher-forced, 1,344 positions) against AMD's own 1.9 runtime (engine#3847)",
    "file": "",
    "file_type": null,
    "recipe": "ryzenai-llm",
@@ -2246,7 +2246,7 @@
   },
   "Qwen3-4B-Instruct-2507-NPU": {
    "arch": "",
-   "detail": "recipe ryzenai-llm does not serve a GGUF",
+   "detail": "recipe ryzenai-llm does not serve a GGUF; below the 95 % same-top-1 bar: 90.402 % same top-1 (teacher-forced, 1,344 positions) against AMD's own 1.9 runtime (engine#3847)",
    "file": "",
    "file_type": null,
    "recipe": "ryzenai-llm",
@@ -2263,7 +2263,7 @@
   },
   "Qwen3-4B-NPU": {
    "arch": "",
-   "detail": "recipe ryzenai-llm does not serve a GGUF",
+   "detail": "recipe ryzenai-llm does not serve a GGUF; below the 95 % same-top-1 bar: 93.080 % same top-1 (teacher-forced, 1,344 positions) against AMD's own 1.9 runtime (engine#3847)",
    "file": "",
    "file_type": null,
    "recipe": "ryzenai-llm",
@@ -2312,7 +2312,7 @@
   },
   "Qwen3-8B-NPU": {
    "arch": "",
-   "detail": "recipe ryzenai-llm does not serve a GGUF",
+   "detail": "recipe ryzenai-llm does not serve a GGUF; below the 95 % same-top-1 bar: 92.485 % same top-1 (teacher-forced, 1,344 positions) against AMD's own 1.9 runtime (engine#3847)",
    "file": "",
    "file_type": null,
    "recipe": "ryzenai-llm",
@@ -2474,7 +2474,7 @@
   },
   "Qwen3-VL-4B-Instruct-NPU": {
    "arch": "",
-   "detail": "recipe ryzenai-llm does not serve a GGUF",
+   "detail": "recipe ryzenai-llm does not serve a GGUF; below the 95 % same-top-1 bar: 89.286 % same top-1 (teacher-forced, 1,344 positions) against AMD's own 1.9 runtime (engine#3847)",
    "file": "",
    "file_type": null,
    "recipe": "ryzenai-llm",
@@ -3273,7 +3273,7 @@
   },
   "SmolLM2-135M-Instruct-NPU": {
    "arch": "",
-   "detail": "recipe ryzenai-llm does not serve a GGUF",
+   "detail": "recipe ryzenai-llm does not serve a GGUF; below the 95 % same-top-1 bar: 94.196 % same top-1 (teacher-forced, 1,344 positions) against AMD's own 1.9 runtime (engine#3847)",
    "file": "",
    "file_type": null,
    "recipe": "ryzenai-llm",
@@ -3363,7 +3363,7 @@
   },
   "VideoChat-Flash-Qwen2.5-7B-NPU": {
    "arch": "",
-   "detail": "recipe ryzenai-llm does not serve a GGUF",
+   "detail": "recipe ryzenai-llm does not serve a GGUF; below the 95 % same-top-1 bar: 88.641 % same top-1 (teacher-forced, 1,074 positions) against AMD's own 1.9 runtime (engine#3847)",
    "file": "",
    "file_type": null,
    "recipe": "ryzenai-llm",

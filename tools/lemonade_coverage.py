@@ -187,6 +187,14 @@ ENTRY_QUALITY_NOTES = {
     "Qwen4-35B-A3B-UD-Q8_K_XL-Loom": "below the 95 % same-top-1 bar: 93.7 % (16 x 512 wikitext-2, mean KLD 0.0180) "
                                       "against the F32-activation reference built from the BF16 "
                                       "unsloth/Qwen4-35B-A3B-GGUF (engine#3847)",
+    # engine#3847 row measured 2026-12-23 on amd/Qwen3-1.7B_rai_1.9.0_npu@a8f5e614defa (42 files,
+    # 2,660,243,236 B; LFS sha256 verified): no-root AMD Ryzen AI 1.9 runtime with
+    # fusion_opt_io_bind_kv_cache=0 vs our NPU route, teacher-forced on 14 wikitext-2 prose prompts x
+    # 96 greedy tokens = 1,344 positions; same top-1 92.485 % (1243/1344; binomial SE 0.719 pp,
+    # prompt-level SE 0.861 pp, 95 % CI 91.076-93.895 %). Row proof engine#3847 comment 7988301357;
+    # #3861's redirect serves the same imported container.
+    "Qwen3-1.7B-NPU": "below the 95 % same-top-1 bar: 92.485 % same top-1 (teacher-forced, 1,344 positions) "
+                      "against AMD's own 1.9 runtime (engine#3847)",
     # engine#3847 row measured 2026-12-23 on unsloth/Qwen3.6-35B-A3B-MTP-GGUF@5bc3e238
     # Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf (22,853,663,008 B, sha256 55983c5a...): frozen lp345 345dbad3c
     # instrument, 8 x 512 wikitext-2, CPU; same top-1 94.804 % (1934/2040; binomial SE 0.491, clustered
@@ -1364,6 +1372,8 @@ def self_test():
             "Qwen4-35B-A3B-GGUF": ("below the 95 % same-top-1 bar", "91.8 %", "0.0407"),
             "Qwen4-35B-A3B-Gufo": ("below the 95 % same-top-1 bar", "91.8 %", "0.0407"),
             "Qwen4-35B-A3B-UD-Q4_K_XL-Loom": ("below the 95 % same-top-1 bar", "91.8 %", "0.0407"),
+            "Qwen3-1.7B-NPU": ("below the 95 % same-top-1 bar", "92.485 %", "same top-1",
+                               "teacher-forced, 1,344 positions", "AMD's own 1.9 runtime", "engine#3847"),
             "Qwen3.8-Flash-Next-Halogen": ("below the 95 % same-top-1 bar", "89.9 %", "0.1844"),
             "Qwen3.6-35B-A3B-Strata": ("below the 95 % same-top-1 bar", "94.8 %", "0.0146"),
             "ZAYA1-8B-1bit": ("below the 95 % same-top-1 bar", "69.3 %", "0.5722"),
@@ -1385,6 +1395,11 @@ def self_test():
                 raise AssertionError(f"{mid}: the note predicate accepts a row with its warning removed")
         e = resolve_entry("ZAYA1-8B-1bit", {"recipe": "onebit"}, None)
         eq(e["detail"].count(ENTRY_QUALITY_NOTES["ZAYA1-8B-1bit"]), 1, "non-text note is applied once")
+        e19 = resolve_entry("Qwen3-1.7B-NPU", {"recipe": "ryzenai-llm"}, None)
+        eq(e19["detail"].count(ENTRY_QUALITY_NOTES["Qwen3-1.7B-NPU"]), 1,
+           "ryzenai-llm non-text note is applied once")
+        eq(e19["detail"].split("; ", 1)[0], "recipe ryzenai-llm does not serve a GGUF",
+           "ryzenai-llm base detail is kept")
 
     def arm_supported_rows_are_resolvable():
         # the committed snapshot is what the report claims: a row cannot stand as `supported` through a recipe the

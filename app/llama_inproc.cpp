@@ -24,6 +24,7 @@
 
 #include "llama_inproc.h"
 
+#include "gguf_meta.h"
 #include "llama_backends.h"
 #include "reasoning_budget_field.h"
 #include "llama_reasoning.h"
@@ -357,6 +358,17 @@ bool load(inproc & s, const std::string & path, const std::string & alias, int n
           std::string & err, const char * fa = nullptr) {
     llama_model_params mp = llama_model_default_params();
     mp.n_gpu_layers = ngl;
+    // Llama 4's end-of-message token is spelled <|eom|> (official id 200007, app/gguf_meta.h), which
+    // llama.cpp's EOG auto-detect misses. When the vocabulary carries that spelling, pass llama.cpp's
+    // own eom metadata override, the same key the llama-server route gets via --override-kv. The id is
+    // found from the vocabulary text, never hard-coded; `eom_override` stays alive across the load call.
+    llama_model_kv_override eom_override[2] = {};
+    if (const int eom = onebit::gguf_llama4_eom_token_id(path); eom >= 0) {
+        eom_override[0].tag = LLAMA_KV_OVERRIDE_TYPE_INT;
+        std::snprintf(eom_override[0].key, sizeof(eom_override[0].key), "%s", "tokenizer.ggml.eom_token_id");
+        eom_override[0].val_i64 = eom;
+        mp.kv_overrides = eom_override;
+    }
     s.model = llama_model_load_from_file(path.c_str(), mp);
     if (s.model == nullptr) {
         err = "llama_model_load_from_file failed: " + path;

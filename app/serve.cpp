@@ -2747,6 +2747,12 @@ Launch launch_for(const Options& o, const std::string& device, int child_port) {
         for (size_t i = recipe_argv_before; i < argv.size(); ++i)
             if (argv[i] == "-ub" || argv[i] == "--ubatch-size") l.recipe_ubatch = true;
     }
+    // Llama 4's end-of-message token is spelled <|eom|> (official id 200007), which llama.cpp's EOG
+    // auto-detect misses (app/gguf_meta.h): when the GGUF vocabulary carries it, give the llama-server
+    // route (embedded or child) the same eom metadata override the in-process loader sets, so both
+    // stop there.
+    const std::vector<std::string> eom_args = gguf_llama4_eom_override_args(o.model);
+    argv.insert(argv.end(), eom_args.begin(), eom_args.end());
 #if defined(ONEBIT_LLAMA_EMBED)
     if (want_embed) {
         l.embed = true;

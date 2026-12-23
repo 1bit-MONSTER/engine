@@ -134,6 +134,27 @@ int main() {
     expect("an integer under the key", onebit::gguf_string_meta(wrong_type.write(dir / "int.gguf"),
                                                                "tokenizer.chat_template"), "");
 
+    // Llama 4's <|eom|> is found by token text in tokenizer.ggml.tokens (no hard-coded id), and the
+    // helper gives the child route its llama.cpp metadata override only when the spelling is present.
+    Gguf eom;
+    eom.kv_str("general.architecture", "llama4");
+    eom.kv_strs("tokenizer.ggml.tokens", {"<bos>", "<|eom|>", "<|eot|>"});
+    eom.kv_f32s("tokenizer.ggml.scores", 3);
+    const std::string eom_path = eom.write(dir / "eom.gguf");
+    expect("eom token id found by text", onebit::gguf_llama4_eom_token_id(eom_path) == 1);
+    const auto eom_args = onebit::gguf_llama4_eom_override_args(eom_path);
+    expect("eom override argv pair",
+           eom_args.size() == 2 && eom_args[0] == "--override-kv" &&
+               eom_args[1] == "tokenizer.ggml.eom_token_id=int:1");
+    Gguf no_eom;
+    no_eom.kv_str("general.architecture", "llama4");
+    no_eom.kv_strs("tokenizer.ggml.tokens", {"<bos>", "<|eom_id|>", "<|eot|>"});
+    const std::string no_eom_path = no_eom.write(dir / "no_eom.gguf");
+    expect("a different eom spelling is not matched", onebit::gguf_llama4_eom_token_id(no_eom_path) == -1);
+    expect("no override when the vocabulary lacks <|eom|>",
+           onebit::gguf_llama4_eom_override_args(no_eom_path).empty());
+    expect("missing file has no eom token", onebit::gguf_llama4_eom_token_id((dir / "missing.gguf").string()) == -1);
+
     { std::ofstream(dir / "text.gguf") << "not a gguf file at all"; }
     expect("not a GGUF", onebit::gguf_architecture((dir / "text.gguf").string()), "");
     expect("not a GGUF, string key", onebit::gguf_string_meta((dir / "text.gguf").string(), "general.architecture"), "");

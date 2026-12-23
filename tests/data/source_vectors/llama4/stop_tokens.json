@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "provenance": {
+    "model": "meta-llama/Llama-4-Scout-17B-16E-Instruct",
+    "reference_repo": "meta-llama/llama-models",
+    "reference_revision": "0e0b8c519242d5833d8c11bffc1232b77ad7f301",
+    "official_files": {
+      "models/llama4/tokenizer.py": "606f0473436ebd847589149d7bb1b6761a85269c4b846767b813183ed5cd5795",
+      "models/llama4/tokenizer.model": "d0bdbaf59b0762c8c807617e2d8ea51420eb1b1de266df2495be755c8e0ed6ed"
+    },
+    "expected_from": "official tokenizer.py: special tokens BASIC_SPECIAL_TOKENS + LLAMA4_TEXT_POST_TRAIN_SPECIAL_TOKENS starting at 200005, and stop_tokens = [eos_id (<|end_of_text|>), <|eom|>, <|eot|>]",
+    "notes": "tokenizer.model has 200,000 BPE ranks; 2,048 reserved specials give vocab 202,048. The checked GGUF metadata (unsloth Llama-4-Scout-17B-16E-Instruct-GGUF@72a6853f) carries eos_token_id=200008 only and no eot/eom keys, so llama.cpp's EOG auto-detect misses <|eom|> 200007. The fixture's tiny synthetic model puts the official tokens at these exact ids; the engine's vocabulary scan must find <|eom|> by text, not a hard-coded id.",
+    "third_party_not_used_as_reference": "unsloth/Llama-4-Scout-17B-16E-Instruct-GGUF@72a6853f56a66dc13a3a4b6bdc9cf7ee4c364b47"
+  },
+  "tokens": [
+    {"id": 200000, "text": "<|begin_of_text|>"},
+    {"id": 200001, "text": "<|end_of_text|>"},
+    {"id": 200005, "text": "<|header_start|>"},
+    {"id": 200006, "text": "<|header_end|>"},
+    {"id": 200007, "text": "<|eom|>"},
+    {"id": 200008, "text": "<|eot|>"}
+  ],
+  "stop_tokens": {
+    "end_of_text": 200001,
+    "eom": 200007,
+    "eot": 200008
+  }
+}

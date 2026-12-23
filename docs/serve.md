@@ -1493,6 +1493,19 @@ included), and checks the template's sha256 against `provenance.json`. Vectors 3
 DeepSeek's internal roles (`latest_reminder`, a developer turn with tools, a user turn's `task`);
 `tests/deepseek4_template_route.sh` renders the template serve's plan really hands the child.
 
+### Llama 4's end tokens (`<|eom|>` as well as `<|eot|>` and `<|end_of_text|>`)
+
+The Llama 4 authors' tokenizer (`meta-llama/llama-models` `models/llama4/tokenizer.py`) ends generation on
+`<|end_of_text|>` (200001), `<|eom|>` (200007) and `<|eot|>` (200008). llama.cpp's EOG auto-detect already
+covers `<|eot|>` and `<|end_of_text|>`, but it looks for `<|eom_id|>` rather than Llama 4's `<|eom|>`, and the
+published Scout GGUFs carry only `eos_token_id=200008` with no eom key. serve therefore scans the GGUF's
+`tokenizer.ggml.tokens` for the exact `<|eom|>` spelling and, when the vocabulary has it, passes llama.cpp's
+own `tokenizer.ggml.eom_token_id` override with the id it found (never a hard-coded id): `--override-kv
+tokenizer.ggml.eom_token_id=int:<id>` on the `llama-server` route (embedded or child), and the same key as a
+`llama_model_kv_override` on the `1bit llama-serve` in-process route. A vocabulary without `<|eom|>` gets no
+override. Test: `tests/llama4_eom_test.py` (fixture `tests/data/source_vectors/llama4/stop_tokens.json`, the
+official ids).
+
 ## Served through Lemonade (`--native-only`, `--through`)
 
 Owner decision 12-20 (engine#3849): a format `1bit serve` cannot yet load natively is handed to Lemonade's own

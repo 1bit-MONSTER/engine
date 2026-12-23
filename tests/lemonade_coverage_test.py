@@ -140,6 +140,8 @@ def main():
         "Qwen3.6-35B-A3B-ROCmFP4-MTP": ("89.9 %", "0.0585"),
         "Qwen3.8-27B-ROCmFP4-STRIX-MTP": ("89.7 %", "0.0491", "build-mb-parse",
                                               "eaa35a3bc + parse_special", "engine#3847"),
+        "Gemma-4-26B-A4B-it-ROCmFP4": ("86.3 %", "0.1870", "build-mb-parse",
+                                                "eaa35a3bc + parse_special", "engine#3847"),
         "ZAYA1-8B-1bit": ("69.3 %", "0.5722"),
         "ZAYA1-8B-PM-1bit": ("69.3 %", "0.5722"),
     }

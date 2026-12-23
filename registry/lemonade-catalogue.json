@@ -2907,7 +2907,7 @@
   },
   "Qwen3.8-27B-ROCmFP4-STRIX-MTP": {
    "arch": "qwen35",
-   "detail": "qwen35 (H2OLightningModel, +15)",
+   "detail": "qwen35 (H2OLightningModel, +15); below the 95 % same-top-1 bar: 89.7 % (4 x 512 rendered chat corpus, mean KLD 0.0491) against the method-B F32-activation reference built from the BF16 unsloth/Qwen3.8-27B-GGUF with build-mb-parse (eaa35a3bc + parse_special) (engine#3847)",
    "file": "kingjones777/Qwen3.8-27B-ROCmFP4-STRIX-MTP-GGUF@e3a9e48d:Qwen3.8-27B-Q4_0_ROCMFP4_STRIX.gguf",
    "file_type": null,
    "recipe": "rocmfpx",

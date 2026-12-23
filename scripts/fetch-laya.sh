@@ -30,7 +30,7 @@ echo "fetch-laya: into $dir"
 root=$(cd "$(dirname "$0")/.." && pwd)
 mkdir -p "$dir"
 python3 - "$root/config/laya.json" "$dir" <<'PYEOF'
-import hashlib, json, os, sys, urllib.request
+import hashlib, json, os, sys, urllib.error, urllib.request
 
 pin = json.load(open(sys.argv[1]))
 
@@ -43,6 +43,19 @@ def digest(path, lfs):
             data_h.update(chunk)
     return data_h.hexdigest()
 
+def urlretrieve_retry(url, dst, tries=5):
+    """Short HTTP bodies (ContentTooShortError) are retried; a full response must land the file."""
+    import time
+    for attempt in range(tries):
+        try:
+            urllib.request.urlretrieve(url, dst)
+            return
+        except (urllib.error.ContentTooShortError, urllib.error.URLError,
+                TimeoutError, ConnectionError, OSError):
+            if attempt == tries - 1:
+                raise
+            time.sleep(min(2 ** attempt, 10))
+
 def fetch(repo, rev, out, keep):
     api = f"https://huggingface.co/api/models/{repo}/tree/{rev}?recursive=true"
     files = [f for f in json.load(urllib.request.urlopen(api)) if f["type"] == "file" and keep(f["path"])]
@@ -54,7 +67,7 @@ def fetch(repo, rev, out, keep):
             continue
         os.makedirs(os.path.dirname(dst) or ".", exist_ok=True)
         url = f"https://huggingface.co/{repo}/resolve/{rev}/{f['path']}"
-        urllib.request.urlretrieve(url, dst + ".part")
+        urlretrieve_retry(url, dst + ".part")
         got = digest(dst + ".part", bool(lfs))
         if got != want:
             os.remove(dst + ".part")

@@ -120,5 +120,61 @@ fi
 
 sh "$laya" bogus 2> /dev/null; [ $? = 64 ]; check $? "an unknown command is a usage error"
 
+# scripts/fetch-laya.sh retries a short urlretrieve body (BACKLOG: run 1 verified 21 files then
+# ContentTooShortError 35899360/455179648 on the gguf; run 2 succeeded). Fake the Hub tree and make
+# the first urlretrieve raise ContentTooShortError; the retry must land the full verified file.
+python3 - "$here" <<'PY'
+import hashlib, json, os, shutil, subprocess, sys, tempfile
+here = sys.argv[1]
+content = b"test"
+blob = hashlib.sha1(b"blob 4\x00" + content).hexdigest()
+root = tempfile.mkdtemp(prefix="fetch-laya-retry-")
+try:
+    os.makedirs(os.path.join(root, "scripts"))
+    os.makedirs(os.path.join(root, "config"))
+    shutil.copy2(os.path.join(here, "scripts", "fetch-laya.sh"),
+                 os.path.join(root, "scripts", "fetch-laya.sh"))
+    with open(os.path.join(root, "config", "laya.json"), "w") as f:
+        json.dump({"repo": "fake/laya", "revision": "0" * 40}, f)
+    site = os.path.join(root, "site")
+    os.makedirs(site)
+    sitecustomize = f"""
+import json, time, urllib.error, urllib.request
+class _Resp:
+    def __init__(self, b): self._b = b
+    def read(self, *a): return self._b
+    def __enter__(self): return self
+    def __exit__(self, *a): return False
+def _urlopen(url, *a, **k):
+    return _Resp(json.dumps([{{"type": "file", "path": "model.bin", "size": 4, "oid": "{blob}"}}]).encode())
+urllib.request.urlopen = _urlopen
+_calls = [0]
+def _urlretrieve(url, dst):
+    _calls[0] += 1
+    if _calls[0] == 1:
+        with open(dst, "wb") as f: f.write({content[:2]!r})
+        raise urllib.error.ContentTooShortError("simulated short body", (url, None, 4))
+    with open(dst, "wb") as f: f.write({content!r})
+    return (dst, None)
+urllib.request.urlretrieve = _urlretrieve
+time.sleep = lambda *_: None
+"""
+    with open(os.path.join(site, "sitecustomize.py"), "w") as f:
+        f.write(sitecustomize)
+    out = os.path.join(root, "out")
+    env = dict(os.environ, PYTHONPATH=site)
+    p = subprocess.run(["bash", os.path.join(root, "scripts", "fetch-laya.sh"), out],
+                       env=env, capture_output=True, text=True)
+    dst = os.path.join(out, "model.bin")
+    ok = (p.returncode == 0 and os.path.exists(dst) and open(dst, "rb").read() == content
+          and "1 files verified" in (p.stdout + p.stderr))
+    if not ok:
+        print(f"fetch-laya retry: rc={p.returncode} out={p.stdout!r} err={p.stderr[-300:]!r}")
+    sys.exit(0 if ok else 1)
+finally:
+    shutil.rmtree(root, ignore_errors=True)
+PY
+check $? "fetch-laya.sh retries a short urlretrieve body"
+
 echo "laya_fetch_test: $([ $bad = 0 ] && echo ok || echo FAIL)"
 [ $bad = 0 ]

@@ -202,6 +202,26 @@
    "failed": [],
    "date": "2026-12-23",
    "engine": "418490a38076"
+  },
+  {
+   "backend": "hrx",
+   "model": "Uni-Merge-Qwen3.5-9B-General-10in1-BF16.gguf",
+   "arch": "qwen35",
+   "passed": true,
+   "said": "Paris",
+   "failed": [],
+   "date": "2026-12-23",
+   "engine": "418490a38076"
+  },
+  {
+   "backend": "hrx",
+   "model": "Uni-Merge-Qwen3.5-9B-DomainMix-16in1-BF16.gguf",
+   "arch": "qwen35",
+   "passed": true,
+   "said": "Paris",
+   "failed": [],
+   "date": "2026-12-23",
+   "engine": "418490a38076"
   }
  ]
 }

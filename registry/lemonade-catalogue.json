@@ -4160,8 +4160,7 @@
    "labels": [
     "chat",
     "tool-calling",
-    "reasoning",
-    "dflash"
+    "reasoning"
    ],
    "recipe": "loom",
    "size": 23.6,

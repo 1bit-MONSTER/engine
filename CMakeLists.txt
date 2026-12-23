@@ -221,10 +221,17 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_SOURCE_DI
 # config/templates/deepseek4.jinja (the DeepSeek-V4 encoding as its authors define it, app/chat_template_override.h)
 # is compiled in the same way: serve hands it to the llama-server child in place of a deepseek4 GGUF's own template.
 file(READ ${CMAKE_SOURCE_DIR}/config/templates/deepseek4.jinja ONEBIT_TEMPLATE_DEEPSEEK4)
+# config/templates/muse-glimmer.jinja (meta-models/Muse-Glimmer-30B chat_template.jinja, Apache-2.0, verbatim)
+# is compiled in the same registry: both Muse-Glimmer catalogue GGUFs embed stale templates (missing
+# response_format; unsloth also lacks the Reasoning effort -> Reasoning strength normalisation).
+file(READ ${CMAKE_SOURCE_DIR}/config/templates/muse-glimmer.jinja ONEBIT_TEMPLATE_MUSE_GLIMMER)
 file(WRITE ${CMAKE_BINARY_DIR}/generated/official_templates_default.h
      "// generated from config/templates/*.jinja by CMakeLists.txt\n#pragma once\n"
-     "static const char kOfficialTemplateDeepseek4[] = R\"ONEBITDSV4TPL(${ONEBIT_TEMPLATE_DEEPSEEK4})ONEBITDSV4TPL\";\n")
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/config/templates/deepseek4.jinja)
+     "static const char kOfficialTemplateDeepseek4[] = R\"ONEBITDSV4TPL(${ONEBIT_TEMPLATE_DEEPSEEK4})ONEBITDSV4TPL\";\n"
+     "static const char kOfficialTemplateMuseGlimmer[] = R\"ONEBITMUSETPL(${ONEBIT_TEMPLATE_MUSE_GLIMMER})ONEBITMUSETPL\";\n")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+     ${CMAKE_SOURCE_DIR}/config/templates/deepseek4.jinja
+     ${CMAKE_SOURCE_DIR}/config/templates/muse-glimmer.jinja)
 # config/loom-routes.json (model -> Loom card for the GPU route, docs/loom-route.md) is compiled in the same way;
 # `serve --loom-routes FILE` replaces it. Shipped empty: every model takes the llama.cpp route until it passes the gate.
 file(READ ${CMAKE_SOURCE_DIR}/config/loom-routes.json ONEBIT_LOOM_ROUTES_JSON)
@@ -3471,6 +3478,29 @@ if(ONEBIT_JINJA)
 else()
     add_test(NAME deepseek4_template COMMAND deepseek4_template_test --no-renderer)
     set_tests_properties(deepseek4_template PROPERTIES SKIP_RETURN_CODE 77)
+endif()
+# The Muse-Glimmer ATEM chat template against its authors' official template and rendered vectors
+# (app/chat_template_override.h, tests/data/muse-glimmer): the two published GGUF rows embed stale templates
+# (unsloth lacks response_format and the Reasoning effort -> Reasoning strength normalisation; ggml-org lacks
+# response_format), so serve hands the llama-server child the authors' 10,621 B template. The route row renders the
+# template serve's plan really hands the child for both row GGUFs, so it is red wherever the child still gets a stale
+# one. Device-free.
+add_executable(muse_glimmer_template_test tests/muse_glimmer_template_test.cpp)
+target_include_directories(muse_glimmer_template_test PRIVATE ${CMAKE_SOURCE_DIR}/app ${CMAKE_SOURCE_DIR}/npu
+                            ${CMAKE_BINARY_DIR}/generated)
+target_link_libraries(muse_glimmer_template_test PRIVATE onebit_npu nlohmann_json::nlohmann_json)
+if(ONEBIT_JINJA)
+    target_link_libraries(muse_glimmer_template_test PRIVATE onebit_jinja)
+    target_compile_definitions(muse_glimmer_template_test PRIVATE ONEBIT_JINJA=1)
+    add_test(NAME muse_glimmer_template
+             COMMAND muse_glimmer_template_test --builtin --data ${CMAKE_SOURCE_DIR}/tests/data/muse-glimmer)
+    add_test(NAME muse_glimmer_template_route
+             COMMAND ${CMAKE_SOURCE_DIR}/tests/muse_glimmer_template_route.sh $<TARGET_FILE:onebit>
+                     $<TARGET_FILE:muse_glimmer_template_test> ${CMAKE_SOURCE_DIR}/tests/data/muse-glimmer)
+    set_tests_properties(muse_glimmer_template_route PROPERTIES SKIP_RETURN_CODE 77)
+else()
+    add_test(NAME muse_glimmer_template COMMAND muse_glimmer_template_test --no-renderer)
+    set_tests_properties(muse_glimmer_template PROPERTIES SKIP_RETURN_CODE 77)
 endif()
 
 # `1bit unified`'s wait for the single NPU (app/npu_queue.h, engine#1024): bounded, and a queued request says so

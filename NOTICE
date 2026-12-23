@@ -397,3 +397,14 @@ zai-org/GLM-5.3 chat template (config/templates/glm-5.3.chat_template.jinja)
   documentation) with the copyright and permission notice kept; clause 2 requires a security review
   from Z.AI before commercial use only for a Model-as-a-Service business with aggregate revenue above
   US$10 billion in any 12 months. Contact: glmlicense@z.ai.
+
+-------------------------------------------------------------------------------
+Muse-Glimmer chat template (redistributed verbatim under config/templates/)
+-------------------------------------------------------------------------------
+meta-models/Muse-Glimmer-30B chat template (config/templates/muse-glimmer.jinja)
+  Source: https://huggingface.co/meta-models/Muse-Glimmer-30B @ 1b461a261934254dc8f8a1cdce71687c72498b50,
+  chat_template.jinja (10,621 B, sha256 a76e17585a2ec4f00a4a398a17c9cdf9b9d8a870d5939e21c7ea0b234b92df99).
+  License: Apache License 2.0 (the model card credits Meta Superintelligence Lab). Complete notice:
+  config/templates/Muse-Glimmer.LICENSE. The engine hands this template to the llama-server child for
+  general.architecture = muse-glimmer GGUFs in place of the stale templates embedded in the published
+  third-party GGUFs (app/chat_template_override.h).

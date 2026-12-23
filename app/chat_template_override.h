@@ -14,16 +14,24 @@
 // limitations under the License.
 //
 // The model authors' prompt encoding, for an architecture whose published GGUFs embed a template that does not
-// produce it (docs/serve.md "Chat template"). DeepSeek-V4 is the one: deepseek-ai ships a Python encoder and test
-// vectors, no Jinja (deepseek-ai/DeepSeek-V4-Flash-0731@7872f01b encoding/), and the template inside
-// antirez/deepseek-v4-gguf's files (sha256 872492071c22c8d2..., both catalogue rows) fails two of the four vectors:
-// tool requests read "the user question" for "the user's question", and multi-turn requests keep the reasoning of
-// earlier turns, which the encoder drops. config/templates/deepseek4.jinja is our own Jinja written to the encoder,
-// and serve hands it to the llama-server child (`--chat-template`) for every general.architecture = deepseek4 GGUF.
+// produce it (docs/serve.md "Chat template"). Two architectures have rows today:
+//   - deepseek4: deepseek-ai ships a Python encoder and test vectors, no Jinja (deepseek-ai/DeepSeek-V4-Flash-0731@
+//     7872f01b encoding/), and the template inside antirez/deepseek-v4-gguf's files (sha256 872492071c22c8d2...,
+//     both catalogue rows) fails two of the four vectors: tool requests read "the user question" for "the user's
+//     question", and multi-turn requests keep the reasoning of earlier turns, which the encoder drops.
+//     config/templates/deepseek4.jinja is our own Jinja written to the encoder.
+//   - muse-glimmer: meta-models/Muse-Glimmer-30B@1b461a26 chat_template.jinja (10,621 B, sha256 a76e1758..., Apache-2.0;
+//     config/templates/muse-glimmer.jinja verbatim) defines the ATEM protocol, response_format JSON-schema instruction
+//     and Reasoning effort -> Reasoning strength system normalisation. Both published catalogue GGUFs embed stale
+//     templates: unsloth's (7,167 B, sha256 114f55eb...) lacks response_format and the directive normalisation;
+//     ggml-org's older revision (9,992 B, sha256 cfc67e5f...) lacks response_format.
+// serve hands the authors' template to the llama-server child (`--chat-template`) for every matching GGUF regardless
+// of the embedded digest.
 //
 // What the user set wins: LLAMA_ARG_CHAT_TEMPLATE or LLAMA_ARG_CHAT_TEMPLATE_FILE in serve's environment reach the
 // child unchanged and the override stays off. A request's own fields (chat_template_kwargs thinking /
-// enable_thinking, drop_thinking, reasoning_effort) are template variables, so they win over its defaults too.
+// enable_thinking, drop_thinking, reasoning_effort, response_format, reasoning_strength) are template variables, so
+// they win over its defaults too.
 #pragma once
 
 #include "hrx_runtime.h"  // sha256_hex
@@ -51,7 +59,11 @@ inline const OfficialTemplate* official_chat_template(const std::string& arch) {
     static const OfficialTemplate kDeepseek4{
         "deepseek4", kOfficialTemplateDeepseek4, "config/templates/deepseek4.jinja",
         "deepseek-ai/DeepSeek-V4-Flash-0731@7872f01b encoding/encoding_dsv4.py"};
+    static const OfficialTemplate kMuseGlimmer{
+        "muse-glimmer", kOfficialTemplateMuseGlimmer, "config/templates/muse-glimmer.jinja",
+        "meta-models/Muse-Glimmer-30B@1b461a261934254dc8f8a1cdce71687c72498b50 chat_template.jinja (Apache-2.0)"};
     if (arch == kDeepseek4.arch) return &kDeepseek4;
+    if (arch == kMuseGlimmer.arch) return &kMuseGlimmer;
     return nullptr;
 }
 

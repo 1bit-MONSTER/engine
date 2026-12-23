@@ -33,7 +33,9 @@ only worth having if it fires, so this drives it the way a reviewer would want i
      catalogue's -- a claim about Lemonade that would otherwise drift silently;
   8. every measured below-bar catalogue row (Qwen3-1.7B-NPU, Qwen4-35B, Qwen3.8-Flash-Next-Halogen,
      Qwen3.6-35B-A3B-Strata, ZAYA1-8B) keeps its warning note, and removing one note makes the same predicate
-     fail (engine#3847).
+     fail (engine#3847);
+  9. Flint-Loom keeps its model labels without `dflash`: the official RecursiveSI/flint release has no
+     drafter/DFlash companion, and the row file is main-only.
 
 The tool's own arms (`--self-test`) are arm 0: GGUF parsing, file picking, card resolution and the diff are
 ours to get wrong, and they are unit-testable without the network.
@@ -102,6 +104,7 @@ def main():
     with open(BASELINE, encoding="utf-8") as f:
         base = json.load(f)
     entries = snap.get("entries") or {}
+    models = snap.get("models") or {}
     check_that(len(snap.get("pin", "")) == 40 and all(c in "0123456789abcdef" for c in snap["pin"]),
                "arm 1: the snapshot pins a 40-hex catalogue commit")
     check_that(all(v.get("status") in STATUSES for v in entries.values()),
@@ -153,6 +156,15 @@ def main():
                    f"arm 8: {mid} keeps its measured below-bar note")
         mutated = (row.get("detail") or "").replace("below the 95 % same-top-1 bar", "")
         check_that(not keeps_note(mutated, figures), f"arm 8: {mid} note-loss mutation is caught")
+
+    # arm 9: Flint-Loom must not claim dflash -- official RecursiveSI/flint ships no drafter (no DFlash
+    # companion, no draft tensors in the row file), and its labels should remain the other three.
+    flint_loom_labels = (models.get("Flint-Loom") or {}).get("labels") or []
+    check_that("dflash" not in flint_loom_labels, "arm 9: Flint-Loom is not labelled dflash")
+    check_that(flint_loom_labels == ["chat", "tool-calling", "reasoning"],
+               f"arm 9: Flint-Loom keeps its non-draft labels (got {flint_loom_labels})")
+    flint_gguf_labels = (models.get("Flint-GGUF") or {}).get("labels") or []
+    check_that("dflash" not in flint_gguf_labels, "arm 9: Flint-GGUF is not labelled dflash")
 
     # arm 2: one regression is rc 1 and is named
     with tempfile.TemporaryDirectory() as tmp:

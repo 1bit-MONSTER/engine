@@ -2059,7 +2059,9 @@ def _range_with_retry(source, offset, nbytes, tries=7):
     """One range request, retried while the failure is the connection rather than this file.
 
     The container is 66 GB read as tens of thousands of ranges; a reset five hours into a conversion must not
-    end it, and a 404 or a 200 instead of 206 must (those are answers about the file, not the link).
+    end it, and a 404 or a 200 instead of 206 must (those are answers about the file, not the link). A 206
+    whose body is shorter than the requested range is a connection failure too: retry it rather than let
+    `_region` fail with "range request returned N of M bytes".
     """
     import time
     import urllib.error
@@ -2074,7 +2076,10 @@ def _range_with_retry(source, offset, nbytes, tries=7):
             with urllib.request.urlopen(req, timeout=60) as r:
                 if r.status != 206:
                     raise H.BadContainer(f"range request answered {r.status}, not 206")
-                return r.read(nbytes)
+                data = r.read(nbytes)
+            if len(data) != nbytes:
+                raise ConnectionError(f"short range read: got {len(data)} of {nbytes} bytes")
+            return data
         except H.BadContainer:
             raise
         except (urllib.error.URLError, TimeoutError, ConnectionError, OSError) as err:
@@ -2872,6 +2877,45 @@ def self_test():
             pass
         else:
             raise AssertionError("a file written from another plan must not be resumed")
+
+    def a_short_range_read_is_retried():
+        """A truncated 206 body is a connection failure, not a payload: the range reader must retry the
+        same range and return only the full `nbytes`, not hand a short body to `_region`."""
+        import time
+        import urllib.request
+
+        class ShortThenFull:
+            status = 206
+
+            def __init__(self, data):
+                self.data = data
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self, n):
+                return self.data[:n]
+
+        calls = []
+        real_urlopen = urllib.request.urlopen
+        real_sleep = time.sleep
+
+        def fake_urlopen(req, timeout=60):
+            calls.append(req.full_url)
+            return ShortThenFull(b"x" * 10 if len(calls) == 1 else b"y" * 1024)
+
+        try:
+            urllib.request.urlopen = fake_urlopen
+            time.sleep = lambda _seconds: None
+            got = _range_with_retry("https://example.invalid/range", 0, 1024, tries=3)
+        finally:
+            urllib.request.urlopen = real_urlopen
+            time.sleep = real_sleep
+        assert len(got) == 1024, f"short body returned ({len(got)} of 1024 bytes)"
+        assert len(calls) == 2, f"expected one retry, got {len(calls)} request(s)"
 
     def head_identifies_the_container_not_just_its_tag():
         """`--resume` compares the head byte for byte, so the head has to name the container: two containers can
@@ -3882,7 +3926,9 @@ def self_test():
              ("ht bands are fetched a group at a time, and land in their own rows",
               ht_bands_are_fetched_in_groups, False),
              ("ht gate_up stack has its own tile layout (engine#4170)",
-              ht_gate_up_stack_has_its_own_tile_layout, False)]
+              ht_gate_up_stack_has_its_own_tile_layout, False),
+             ("a short range read is retried, not accepted as payload",
+              a_short_range_read_is_retried, False)]
     for why, fn, want_raise in cases:
         ok, note = True, ""
         try:

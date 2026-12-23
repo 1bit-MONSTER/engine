@@ -583,6 +583,21 @@ timeout 60 "$bin" serve -m "$scratch/plain.gguf" --device cpu --llama-server "$s
     >"$scratch/oom.log" 2>&1; rc=$?
 check "a backend that cannot allocate at load: serve says out of memory, the ctx, llama.cpp's line and --ctx-size (rc $rc)" \
     '[ "$rc" = 1 ] && grep -q "backend 0 did not become ready: out of memory loading the model at ctx 65536 (llama.cpp: E ggml_gallocr_reserve_n_impl: failed to allocate HRX0_HOST buffer of size 161198686720); try a smaller context, e.g. --ctx-size 16384" "$scratch/oom.log"'
+# The same failure when its lines reach serve only after serve has seen the child exit. The case above flaked under
+# ctest -j4 (#4814): the reader thread had put the lines in the tail but not yet through the line callback, so serve
+# printed the generic verdict. Here a subshell that still holds the child's stderr prints them 0.5 s after the exit.
+cat >"$scratch/oom-late.sh" <<'EOF'
+#!/bin/sh
+( sleep 0.5
+  echo "E ggml_gallocr_reserve_n_impl: failed to allocate HRX0_HOST buffer of size 161198686720" >&2
+  echo "E graph_reserve: failed to allocate compute buffers" >&2 ) &
+exit 1
+EOF
+chmod +x "$scratch/oom-late.sh"
+timeout 60 "$bin" serve -m "$scratch/plain.gguf" --device cpu --llama-server "$scratch/oom-late.sh" --ctx-size 65536 --port 0 \
+    >"$scratch/oom-late.log" 2>&1; rc=$?
+check "...and when its lines arrive after serve saw the child exit, serve still says out of memory (rc $rc)" \
+    '[ "$rc" = 1 ] && grep -q "backend 0 did not become ready: out of memory loading the model at ctx 65536 (llama.cpp: E ggml_gallocr_reserve_n_impl" "$scratch/oom-late.log"'
 
 if [ $fail -ne 0 ]; then
     for f in "$scratch"/*.log; do echo "--- $f"; cat "$f"; done

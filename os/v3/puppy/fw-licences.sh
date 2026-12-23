@@ -51,6 +51,12 @@ die() { echo "$prog: REFUSED: $*" >&2; exit 2; }
 pinval() { v=$(sed -n "s/^$1=//p" "$pin" | head -1); [ -n "$v" ] || die "$pin has no $1"; printf '%s' "$v"; }
 sha() { sha256sum "$1" | cut -d' ' -f1; }
 
+# A transient 429 from git.kernel.org must not abort a cut (BACKLOG line 515): retry each download.
+curl_retry() {  # <url> <out>
+    curl -fsSL --retry 5 --retry-delay 2 --retry-max-time 180 --retry-connrefused \
+        -A 1bit-image-build "$1" -o "$2"
+}
+
 # WHENCE -> "<path>\t<licence>[ <licence>...]". A block runs from one dashed line to the next, and its File: and Link:
 # names share its licence. The licence is the SPDX-License-Identifier the entry carries (LicenseRef-<token>; a token
 # that names a file in LICENSES/ is that file); a block with no SPDX line falls back to the file its Licence: prose says
@@ -197,7 +203,7 @@ case ${1:-} in
             cp "$f" "$out/LICENSES/" || die "could not copy $f"
         done
     else
-        curl -fsSL -A 1bit-image-build "$base/WHENCE?id=$commit" -o "$out/WHENCE" ||
+        curl_retry "$base/WHENCE?id=$commit" "$out/WHENCE" ||
             die "could not download $base/WHENCE?id=$commit"
     fi
     [ "$(sha "$out/WHENCE")" = "$(pinval fwlic_whence_sha256)" ] ||
@@ -281,7 +287,7 @@ case ${1:-} in
     for l in $needs; do
         [ -s "$st/LICENSES/$l" ] && continue
         mkdir -p "$st/LICENSES"
-        curl -fsSL -A 1bit-image-build "$base/LICENSES/$l?id=$commit" -o "$st/LICENSES/$l.tmp" ||
+        curl_retry "$base/LICENSES/$l?id=$commit" "$st/LICENSES/$l.tmp" ||
             { rm -f "$st/LICENSES/$l.tmp"; die "WHENCE names LICENSES/$l and it could not be downloaded"; }
         chmod 644 "$st/LICENSES/$l.tmp" && mv -f "$st/LICENSES/$l.tmp" "$st/LICENSES/$l"
         [ -s "$st/LICENSES/$l" ] || die "LICENSES/$l is empty at $(printf '%.12s' "$commit")"

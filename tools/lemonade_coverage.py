@@ -137,7 +137,8 @@ NON_TEXT_NOTES = {
 
 # A row whose file loads but measures below the 95 % same-top-1 bar says so, with the figure and the reference it
 # was measured against, wherever the row is offered (engine#4170 ruling 3). Keyed by catalogue id, not recipe: the
-# other halogen row (Qwen3.8-Flash-Next-Halogen) is a different pack and has no such measurement.
+# two halogen rows are different packs and each carries its own measurement (Qwen4-35B-A3B-Halogen 88.0 %,
+# Qwen3.8-Flash-Next-Halogen 89.9 %, engine#3847).
 ENTRY_QUALITY_NOTES = {
     # engine#4170: the pack converted by tools/hgn_to_gguf.py at #4668 (8fc3f968), CPU, 16 x 512 wikitext-2:
     # same top-1 88.015 % +- 0.509 (clustered SE 0.612), mean KLD 0.0863, PPL 7.938 vs 7.858, against unsloth's
@@ -146,6 +147,15 @@ ENTRY_QUALITY_NOTES = {
     "Qwen4-35B-A3B-Halogen": "below the 95 % same-top-1 bar: 88.0 % (16 x 512 wikitext-2, KLD 0.086, PPL 7.94 vs "
                              "7.86) against unsloth/Qwen4-35B-A3B-GGUF UD-Q4_K_M, converted with tools/hgn_to_gguf.py "
                              "(engine#4170)",
+    # engine#3847 row measured 2026-12-23 on peonist-ai/halogen-qwen3.8-flash-next@353dc686 main
+    # qwen38-flash-next-v2.hgn (66,687,678,432 B) + PLE qwen38-flash-next-ngram.hgn (51,200,246,144 B),
+    # converted with tools/hgn_to_gguf.py (188,111,038,112 B, 1056/1056 tensors): cl-closer's build-mb
+    # instrument, 16 x 512 wikitext-2, CPU; same top-1 89.926 % +- 0.471, mean KLD 0.184432 +- 0.007327,
+    # PPL(Q) 2.184420 vs base 2.069775 (ratio 1.055390), against saved logits of the same-base
+    # unsloth/Qwen3.8-Flash-Next-GGUF UD-IQ4_XS (93,672,359,738 B).
+    "Qwen3.8-Flash-Next-Halogen": "below the 95 % same-top-1 bar: 89.9 % (16 x 512 wikitext-2, mean KLD 0.1844) "
+                                  "against unsloth/Qwen3.8-Flash-Next-GGUF UD-IQ4_XS, converted with "
+                                  "tools/hgn_to_gguf.py (engine#3847)",
     # engine#3847 owner decision (22 Dec 2026): Qwen4-35B-A3B and ZAYA rows below the 95 % bar carry the
     # measured same-top-1 and the warning wherever the row is offered. Only rows measured on the file they
     # resolve to are listed.
@@ -1354,6 +1364,7 @@ def self_test():
             "Qwen4-35B-A3B-GGUF": ("below the 95 % same-top-1 bar", "91.8 %", "0.0407"),
             "Qwen4-35B-A3B-Gufo": ("below the 95 % same-top-1 bar", "91.8 %", "0.0407"),
             "Qwen4-35B-A3B-UD-Q4_K_XL-Loom": ("below the 95 % same-top-1 bar", "91.8 %", "0.0407"),
+            "Qwen3.8-Flash-Next-Halogen": ("below the 95 % same-top-1 bar", "89.9 %", "0.1844"),
             "Qwen3.6-35B-A3B-Strata": ("below the 95 % same-top-1 bar", "94.8 %", "0.0146"),
             "ZAYA1-8B-1bit": ("below the 95 % same-top-1 bar", "69.3 %", "0.5722"),
             "ZAYA1-8B-PM-1bit": ("below the 95 % same-top-1 bar", "69.3 %", "0.5722"),

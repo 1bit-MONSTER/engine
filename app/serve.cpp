@@ -992,7 +992,7 @@ public:
             ::close(err[1]);
             // detached: a backend stuck in the kernel keeps the pipe open, and serve must still exit
             std::thread([fd = err[0], tail = tail_, on_line = std::move(on_line), learned = learned_port_,
-                         last_line = last_line_ns_, foreign = foreign_ready_, own = own_line_] {
+                         last_line = last_line_ns_, foreign = foreign_ready_, own = own_line_, drained = drained_] {
                 char buf[4096];
                 for (;;) {
                     const ssize_t n = ::read(fd, buf, sizeof buf);
@@ -1016,8 +1016,10 @@ public:
                         else if (looks_like_foreign_ready(line)) foreign->store(true, std::memory_order_relaxed);
                     }
                 }
+                drained->store(true);   // every line has been through the tail and on_line (#4814)
                 ::close(fd);
             }).detach();
+            reader_ = true;
         }
 #else
         // No parent-death signal outside Linux: the SIGTERM/SIGINT handler
@@ -1100,6 +1102,15 @@ public:
 #endif
     // the backend's last stderr lines (empty where serve does not pass its stderr through)
     std::vector<std::string> last_lines(size_t n) const { return tail_->last(n); }
+    // #4814: the reader puts a chunk's lines in the tail before it runs on_line for them, and a child that prints its
+    // reason and exits at once is seen dead before that. A verdict on a child that is gone first waits, bounded, for
+    // the reader to reach EOF, so it reads every line the child wrote. At once where there is no reader (Windows).
+    void wait_output_drained(std::chrono::milliseconds max) const {
+        if (!reader_) return;
+        const auto end = std::chrono::steady_clock::now() + max;
+        while (!drained_->load() && std::chrono::steady_clock::now() < end)
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
     // engine#3911 follow-up: how the child's own process ended, when it never reached ready (-1 = still
     // running, or nothing was ever started). This is what makes a silent exit attributable. It reaps first
     // because the not-ready verdict usually reads it while the child is still an unreaped zombie, and it
@@ -1274,6 +1285,9 @@ private:
     // THIS reader -- and on the `--laya-models` rail, which is the one that launches its child with `--port 0`, that
     // grandchild line was taken for a foreign backend and the launch was refused while it was working.
     std::shared_ptr<std::atomic<bool>> own_line_ = std::make_shared<std::atomic<bool>>(false);
+    // #4814: set by the reader thread at EOF (see wait_output_drained); reader_ says whether there is one
+    std::shared_ptr<std::atomic<bool>> drained_ = std::make_shared<std::atomic<bool>>(false);
+    bool reader_ = false;
     int port_;
     std::string ready_path_;
     std::function<int(const std::string&, std::string&)> ready_check_;
@@ -5796,6 +5810,11 @@ int serve_child(const Options& given) {
         }
         if (!children[i]->wait_ready(std::chrono::seconds(600), g_stop)) {
             if (g_stop) return 0;
+            // #4814: a child that printed its reason and exited may still have those lines in the reader thread,
+            // not yet through backend_line; read them all before naming the failure (bounded: a grandchild can
+            // hold the pipe open)
+            if (i < children.size() && children[i] && !children[i]->alive())
+                children[i]->wait_output_drained(std::chrono::milliseconds(2000));
             // engine#3911: the real order - the publication lines arrive during load, before ready, so they are
             // waiting here. This loop owns the child, so it does the recovery. A failure after that recovery is
             // named once, never once per request.

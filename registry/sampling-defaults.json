@@ -1,5 +1,5 @@
 {
-  "about": "Authors' recommended sampling defaults, carried per model family/mode and applied by 1bit serve only when the request omits the field. Each entry cites the authors' own file and lines; a third-party GGUF is never the reference. Sources checked in ~/briefs/SOURCE-CHECK-QWEN.md, SOURCE-CHECK-GEMMA.md, SOURCE-CHECK-GLM.md and DEEPSEEK-SOURCE-FACTS.md. Fields absent from the authors' generation_config (e.g. top_k/min_p for GLM/DeepSeek; penalties for all) are recorded as 0/off or the documented default so the engine's own truncation defaults do not narrow the authors' distribution. `non_thinking` is applied when the request selects non-thinking mode (`chat_template_kwargs.enable_thinking:false`, top-level `enable_thinking:false`, or `reasoning_effort:\"off\"`); omitted mode uses the authors' default (thinking for Qwen3/3.6/3.8/4, non-thinking for Qwen3-4B-Instruct-2507).",
+  "about": "Authors' recommended sampling defaults, carried per model family/mode and applied by 1bit serve only when the request omits the field. Each entry cites the authors' own file and lines; a third-party GGUF is never the reference. Sources checked in ~/briefs/SOURCE-CHECK-QWEN.md, SOURCE-CHECK-GEMMA.md, SOURCE-CHECK-GLM.md, DEEPSEEK-SOURCE-FACTS.md and the small-family source checks (SOURCE-CHECK-SMALL2.md, SOURCE-CHECK-FLINT.md, SOURCE-CHECK-LAGUNA.md, SOURCE-CHECK-MUSE-GLIMMER.md). Fields absent from the authors' generation_config (e.g. top_k/min_p for GLM/DeepSeek; penalties for all) are recorded as 0/off or the documented default so the engine's own truncation defaults do not narrow the authors' distribution. `non_thinking` is applied when the request selects non-thinking mode (`chat_template_kwargs.enable_thinking:false`, top-level `enable_thinking:false`, or `reasoning_effort:\"off\"`); omitted mode uses the authors' default (thinking for Qwen3/3.6/3.8/4, non-thinking for Qwen3-4B-Instruct-2507).",
   "models": [
     {
       "id": "qwen3",
@@ -275,6 +275,135 @@
         "repeat_penalty": 1.0
       },
       "source": "deepseek-ai/DeepSeek-V4-Flash-DSpark@62af8fffb2f7030cac4de2f0169f5b8d1101b646 generation_config.json:6-7 (temperature 1.0, top_p 1.0; top_k/min_p absent -> off/0; no presence/frequency/repeat penalty fields -> defaults 0/0/1.0); deepseek-ai/DeepSeek-V4.1-Flash-1214@1589ebaad349c28fa53ee02584ff0b48c1728522 README.md:75-80,242 (temperature 1.0, top_p 1.0; no generation_config.json in that repo)"
+    },
+    {
+      "id": "flint",
+      "match": {
+        "patterns": [
+          "flint"
+        ],
+        "architectures": [
+          "flint"
+        ]
+      },
+      "sampling": {
+        "temperature": 1.0,
+        "top_p": 0.95,
+        "top_k": 20,
+        "min_p": 0.0,
+        "presence_penalty": 0.0,
+        "frequency_penalty": 0.0,
+        "repeat_penalty": 1.0
+      },
+      "source": "RecursiveSI/flint@2a247be0c0aec895ccb0ac7ca92229ec6df37288 generation_config.json:10-13 (do_sample true, temperature 1.0, top_p 0.95, top_k 20); README.md:84-92 (Recommended generation settings Temperature 1.0, Top-p/top-k 0.95/20; server applies these when a request omits them); min_p/penalties absent -> 0.0/0/0/1.0"
+    },
+    {
+      "id": "laguna",
+      "match": {
+        "patterns": [
+          "laguna"
+        ],
+        "architectures": [
+          "laguna"
+        ]
+      },
+      "sampling": {
+        "temperature": 1.0,
+        "top_p": 1.0,
+        "top_k": 20,
+        "min_p": 0.0,
+        "presence_penalty": 0.0,
+        "frequency_penalty": 0.0,
+        "repeat_penalty": 1.0
+      },
+      "source": "poolside/Laguna-XS-2.1@c5f36269bbdbd3f27fddc9a9f9dbae0cf2cf57db generation_config.json:3,10-13 (do_sample true, temperature 1.0, top_p 1.0, min_p 0.0, top_k 20); README.md:79,217-219 (benchmark and example temperature 1.0, top_p 1, top_k 20); penalties absent -> 0/0/1.0"
+    },
+    {
+      "id": "mellum",
+      "match": {
+        "patterns": [
+          "mellum2.1",
+          "mellum2"
+        ],
+        "architectures": [
+          "mellum"
+        ]
+      },
+      "sampling": {
+        "temperature": 0.6,
+        "top_p": 0.95,
+        "top_k": 20,
+        "min_p": 0.0,
+        "presence_penalty": 0.0,
+        "frequency_penalty": 0.0,
+        "repeat_penalty": 1.0
+      },
+      "source": "JetBrains/Mellum2.1-12B-A2.5B-Thinking@92ddae9fc7665e9f801d141d2e5a6b2caf2460c4 generation_config.json:1-6 has no sampling fields (bos/eos/transformers_version only); README.md:255-273 Quickstart serving recommendation temperature 0.6, top_p 0.95, top_k 20 (README.md:308-310 notes non-agentic greedy and agentic harness default temperature 1.0 for Mellum2.1); min_p/penalties absent -> 0.0/0/0/1.0"
+    },
+    {
+      "id": "muse-glimmer",
+      "match": {
+        "patterns": [
+          "muse-glimmer"
+        ],
+        "architectures": [
+          "muse-glimmer"
+        ]
+      },
+      "sampling": {
+        "temperature": 1.0,
+        "top_p": 0.95,
+        "top_k": 64,
+        "min_p": 0.0,
+        "presence_penalty": 0.0,
+        "frequency_penalty": 0.0,
+        "repeat_penalty": 1.0
+      },
+      "source": "meta-models/Muse-Glimmer-30B@1b461a261934254dc8f8a1cdce71687c72498b50 generation_config.json:9-12 (do_sample true, temperature 1.0, top_p 0.95, top_k 64); README.md:121-129 (Best Practices Sampling Parameters temperature 1.0, top_p 0.95, top_k 64); min_p/penalties absent -> 0.0/0/0/1.0"
+    },
+    {
+      "id": "inkling2_loop",
+      "match": {
+        "patterns": [
+          "inkling-2",
+          "inkling2"
+        ],
+        "architectures": [
+          "inkling2_loop"
+        ]
+      },
+      "sampling": {
+        "temperature": 1.0,
+        "top_p": 1.0,
+        "top_k": 0,
+        "min_p": 0.0,
+        "presence_penalty": 0.0,
+        "frequency_penalty": 0.0,
+        "repeat_penalty": 1.0
+      },
+      "source": "thinkingmachines/Inkling-2-Mini@5703cc202c340ac1bfcaa761345d5fd4cfc1d21c generation_config.json:1-6 (do_sample true, temperature 1.0; no top_p/top_k/min_p/penalty fields -> neutral top_p 1.0, top_k 0/off, min_p 0.0, penalties 0/0/1.0; README.md has no sampling recommendation)"
+    },
+    {
+      "id": "spark2_5",
+      "match": {
+        "patterns": [
+          "spark-x2.5",
+          "spark-x2.6"
+        ],
+        "architectures": [
+          "spark2_5"
+        ]
+      },
+      "sampling": {
+        "temperature": 1.0,
+        "top_p": 0.95,
+        "top_k": 0,
+        "min_p": 0.0,
+        "presence_penalty": 0.0,
+        "frequency_penalty": 0.0,
+        "repeat_penalty": 1.0
+      },
+      "source": "XHToken/Spark-X2.5-4B@607bb1f124c3fa3377fdb01a636ef1b76acf7e00 generation_config.json:6-11 (temperature 1.0, top_p 0.95, top_k -1, repetition_penalty 1.0, presence_penalty 0, frequency_penalty 0, do_sample true) and README.md:120,231-236 (same, top_k -1); XHToken/Spark-X2.6-4B@12ccdad6047e5a42fc84915b73ec854b50b6cba5 generation_config.json:6-11 same values (README.md:147-150 example top_k 0, 262-267 top_k -1); top_k -1/0 = disabled recorded as 0/off (registry schema requires top_k >= 0); min_p absent -> 0.0"
     }
   ]
 }

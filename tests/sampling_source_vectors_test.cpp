@@ -80,46 +80,48 @@ std::string block_mismatch(const nlohmann::json& body, const nlohmann::json& wan
 void check_sampling(const nlohmann::json& fixture, const onebit::SamplingDefaults& defaults) {
     for (const auto& m : fixture.at("models")) {
         const std::string id = m.at("registry_id").get<std::string>();
-        const std::string alias = m.at("aliases").at(0).get<std::string>();
-        const onebit::SamplingFacts facts = onebit::sampling_facts(alias, alias);
-        const onebit::SamplingRule* rule = defaults.find(facts);
-        if (!rule) {
-            check(false, id + " resolves from alias " + alias);
-            continue;
-        }
-        check(rule->id == id, id + " alias " + alias + " resolves to " + rule->id);
+        for (const auto& alias_json : m.at("aliases")) {
+            const std::string alias = alias_json.get<std::string>();
+            const onebit::SamplingFacts facts = onebit::sampling_facts(alias, alias);
+            const onebit::SamplingRule* rule = defaults.find(facts);
+            if (!rule) {
+                check(false, id + " resolves from alias " + alias);
+                continue;
+            }
+            check(rule->id == id, id + " alias " + alias + " resolves to " + rule->id);
 
-        nlohmann::json body = {{"messages", nlohmann::json::array({{{"role", "user"}, {"content", "hi"}}})},
-                               {"max_tokens", 4}};
-        const bool changed = onebit::apply_sampling_defaults(body, *rule);
-        const std::string base_bad = block_mismatch(body, m.at("sampling"));
-        check(changed && base_bad.empty(), id + " default mode sampling block" +
-                                               (base_bad.empty() ? "" : " (" + base_bad + ")"));
-        if (!base_bad.empty()) std::printf("     fixture %s\n", m.at("sampling").dump().c_str());
+            nlohmann::json body = {{"messages", nlohmann::json::array({{{"role", "user"}, {"content", "hi"}}})},
+                                   {"max_tokens", 4}};
+            const bool changed = onebit::apply_sampling_defaults(body, *rule);
+            const std::string base_bad = block_mismatch(body, m.at("sampling"));
+            check(changed && base_bad.empty(), id + " alias " + alias + " default mode sampling block" +
+                                                   (base_bad.empty() ? "" : " (" + base_bad + ")"));
+            if (!base_bad.empty()) std::printf("     fixture %s\n", m.at("sampling").dump().c_str());
 
-        if (m.contains("non_thinking")) {
-            nlohmann::json nt = {{"messages", nlohmann::json::array({{{"role", "user"}, {"content", "hi"}}})},
-                                 {"max_tokens", 4},
-                                 {"chat_template_kwargs", {{"enable_thinking", false}}}};
-            const bool nt_changed = onebit::apply_sampling_defaults(nt, *rule);
-            const std::string nt_bad = block_mismatch(nt, m.at("non_thinking"));
-            check(nt_changed && nt_bad.empty(), id + " non_thinking block" +
-                                                    (nt_bad.empty() ? "" : " (" + nt_bad + ")"));
-            // Qwen4 README.md:131: enable_thinking=false is equivalent to reasoning_effort="off".
-            nlohmann::json off = {{"messages", nlohmann::json::array({{{"role", "user"}, {"content", "hi"}}})},
-                                  {"max_tokens", 4},
-                                  {"chat_template_kwargs", {{"reasoning_effort", "off"}}}};
-            onebit::apply_sampling_defaults(off, *rule);
-            const std::string off_bad = block_mismatch(off, m.at("non_thinking"));
-            check(off_bad.empty(), id + " reasoning_effort=off selects non_thinking block" +
-                                       (off_bad.empty() ? "" : " (" + off_bad + ")"));
-        } else {
-            nlohmann::json nt = {{"messages", nlohmann::json::array({{{"role", "user"}, {"content", "hi"}}})},
-                                 {"max_tokens", 4},
-                                 {"chat_template_kwargs", {{"enable_thinking", false}}}};
-            onebit::apply_sampling_defaults(nt, *rule);
-            const std::string same = block_mismatch(nt, m.at("sampling"));
-            check(same.empty(), id + " has no separate non_thinking block and stays on its authors block");
+            if (m.contains("non_thinking")) {
+                nlohmann::json nt = {{"messages", nlohmann::json::array({{{"role", "user"}, {"content", "hi"}}})},
+                                     {"max_tokens", 4},
+                                     {"chat_template_kwargs", {{"enable_thinking", false}}}};
+                const bool nt_changed = onebit::apply_sampling_defaults(nt, *rule);
+                const std::string nt_bad = block_mismatch(nt, m.at("non_thinking"));
+                check(nt_changed && nt_bad.empty(), id + " alias " + alias + " non_thinking block" +
+                                                        (nt_bad.empty() ? "" : " (" + nt_bad + ")"));
+                // Qwen4 README.md:131: enable_thinking=false is equivalent to reasoning_effort="off".
+                nlohmann::json off = {{"messages", nlohmann::json::array({{{"role", "user"}, {"content", "hi"}}})},
+                                      {"max_tokens", 4},
+                                      {"chat_template_kwargs", {{"reasoning_effort", "off"}}}};
+                onebit::apply_sampling_defaults(off, *rule);
+                const std::string off_bad = block_mismatch(off, m.at("non_thinking"));
+                check(off_bad.empty(), id + " alias " + alias + " reasoning_effort=off selects non_thinking block" +
+                                           (off_bad.empty() ? "" : " (" + off_bad + ")"));
+            } else {
+                nlohmann::json nt = {{"messages", nlohmann::json::array({{{"role", "user"}, {"content", "hi"}}})},
+                                     {"max_tokens", 4},
+                                     {"chat_template_kwargs", {{"enable_thinking", false}}}};
+                onebit::apply_sampling_defaults(nt, *rule);
+                const std::string same = block_mismatch(nt, m.at("sampling"));
+                check(same.empty(), id + " alias " + alias + " has no separate non_thinking block and stays on its authors block");
+            }
         }
     }
 

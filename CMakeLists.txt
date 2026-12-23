@@ -1235,6 +1235,12 @@ if(ONEBIT_LLAMA_INPROC)
     if(TEST llama_inproc)
         set_tests_properties(llama_inproc PROPERTIES SKIP_RETURN_CODE 77)   # no numpy or gguf-py: a skip
     endif()
+    # Llama 4's <|eom|> spelling (official tokenizer id 200007) is not in llama.cpp's EOG auto-detect;
+    # serve finds it in the GGUF vocabulary and treats it as end of generation on both GGUF routes.
+    add_python_test(llama4_eom ${CMAKE_SOURCE_DIR}/tests/llama4_eom_test.py $<TARGET_FILE:onebit>)
+    if(TEST llama4_eom)
+        set_tests_properties(llama4_eom PROPERTIES SKIP_RETURN_CODE 77)     # no numpy or gguf-py: a skip
+    endif()
     # reasoning_budget_tokens end to end on `1bit serve` (default .gguf route) and `1bit llama-serve`: a tiny
     # synthetic thinking model built in the test (no checkpoint on disk, CPU only) covers the budget closing the
     # think block, the 400 refusal on raw completions, the --reasoning-budget CLI default and the request override.

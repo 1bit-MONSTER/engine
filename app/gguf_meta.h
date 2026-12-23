@@ -84,6 +84,82 @@ inline std::string gguf_architecture(const std::string& path) {
     return gguf_string_meta(path, "general.architecture");
 }
 
+// First index of the token text `token` in tokenizer.ggml.tokens, or -1 when the file is not a GGUF, has
+// no string token array, or does not carry that spelling. Header only: the token strings are read one at
+// a time and the tensors are never touched. The token is looked up by its text, never a hard-coded id:
+// a conversion may lay the vocabulary out differently.
+inline int gguf_token_id(const std::string& path, const std::string& token) {
+    std::ifstream f(path, std::ios::binary);
+    auto rd = [&](void* p, size_t n) { return static_cast<bool>(f.read(static_cast<char*>(p), n)); };
+    uint32_t magic = 0, version = 0;
+    uint64_t n_tensors = 0, n_kv = 0;
+    if (!rd(&magic, 4) || magic != 0x46554747u /* "GGUF" */ || !rd(&version, 4) || version < 2 ||
+        !rd(&n_tensors, 8) || !rd(&n_kv, 8))
+        return -1;
+    auto str = [&](std::string* out) {
+        uint64_t n = 0;
+        if (!rd(&n, 8) || n > (1u << 20)) return false;
+        if (!out) return static_cast<bool>(f.ignore(static_cast<std::streamsize>(n)));
+        out->resize(n);
+        return rd(out->data(), n);
+    };
+    static const int size[] = {1, 1, 2, 2, 4, 4, 4, 1, 0, 0, 8, 8, 8};
+    auto scalar = [](uint32_t t) -> int { return t < 13 ? size[t] : -1; };
+    for (uint64_t i = 0; i < n_kv && i < 4096; ++i) {
+        std::string key;
+        uint32_t type = 0;
+        if (!str(&key) || !rd(&type, 4)) return -1;
+        if (type == 8) {
+            if (!str(nullptr)) return -1;
+        } else if (type == 9) {
+            uint32_t et = 0;
+            uint64_t n = 0;
+            if (!rd(&et, 4) || !rd(&n, 8)) return -1;
+            if (et == 8) {
+                const bool wanted = key == "tokenizer.ggml.tokens";
+                if (n > (1u << 24)) return -1;
+                for (uint64_t j = 0; j < n; ++j) {
+                    if (wanted) {
+                        std::string v;
+                        if (!str(&v)) return -1;
+                        if (v == token) return static_cast<int>(j);
+                    } else if (!str(nullptr)) {
+                        return -1;
+                    }
+                }
+                if (wanted) return -1;  // the token array is present and carries no match
+            } else if (scalar(et) > 0) {
+                f.ignore(static_cast<std::streamsize>(n * scalar(et)));
+            } else {
+                return -1;  // nested arrays do not occur in GGUF metadata
+            }
+        } else if (scalar(type) > 0) {
+            f.ignore(static_cast<std::streamsize>(scalar(type)));
+        } else {
+            return -1;
+        }
+        if (!f) return -1;
+    }
+    return -1;
+}
+
+// Llama 4's tokenizer names its end-of-message token <|eom|> at official id 200007
+// (meta-llama/llama-models@0e0b8c5 models/llama4/tokenizer.py; the authors' stop_tokens are
+// <|end_of_text|> 200001, <|eom|> 200007 and <|eot|> 200008). llama.cpp's EOG auto-detect covers the
+// other two spellings but looks for <|eom_id|>, so a GGUF carrying only the <|eom|> spelling does not
+// stop there. serve finds it by text and hands llama.cpp its own eom metadata override, on both the
+// in-process loader (app/llama_inproc.cpp) and the llama-server child (--override-kv, app/serve.cpp).
+inline int gguf_llama4_eom_token_id(const std::string& path) {
+    return gguf_token_id(path, "<|eom|>");
+}
+
+// The child's llama-server argv pair for that override, or empty when the vocabulary has no <|eom|>.
+inline std::vector<std::string> gguf_llama4_eom_override_args(const std::string& path) {
+    const int id = gguf_llama4_eom_token_id(path);
+    if (id < 0) return {};
+    return {"--override-kv", "tokenizer.ggml.eom_token_id=int:" + std::to_string(id)};
+}
+
 // Walks a GGUF header up to its tensor directory: the key/value section exactly as gguf_has_keys does,
 // then the directory is left at the first tensor name.
 inline bool gguf_skip_to_tensors(const std::string& path, std::ifstream& f, uint64_t& n_tensors) {

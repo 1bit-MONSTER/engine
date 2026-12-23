@@ -148,8 +148,8 @@ ENTRY_QUALITY_NOTES = {
                              "(engine#4170)",
     # engine#3847 owner decision (22 Dec 2026): Qwen4-35B-A3B and ZAYA rows below the 95 % bar carry the
     # measured same-top-1 and the warning wherever the row is offered. Only rows measured on the file they
-    # resolve to are listed; the unmeasured Qwen4 Loom rows (Q4_K_M @900d7047, UD-Q6_K_XL and UD-Q8_K_XL
-    # @85a51187) are not labelled.
+    # resolve to are listed; the unmeasured Qwen4 Loom rows (UD-Q6_K_XL and UD-Q8_K_XL @85a51187) are not
+    # labelled.
     "Qwen4-35B-A3B-GGUF": "below the 95 % same-top-1 bar: 91.8 % (16 x 512 wikitext-2, mean KLD 0.0407) "
                            "against the F32-activation reference built from the BF16 unsloth/Qwen4-35B-A3B-GGUF; "
                            "93.9 % against upstream llama.cpp (engine#3847)",
@@ -159,6 +159,12 @@ ENTRY_QUALITY_NOTES = {
     "Qwen4-35B-A3B-UD-Q4_K_XL-Loom": "below the 95 % same-top-1 bar: 91.8 % (16 x 512 wikitext-2, mean KLD 0.0407) "
                                       "against the F32-activation reference built from the BF16 "
                                       "unsloth/Qwen4-35B-A3B-GGUF; 93.9 % against upstream llama.cpp (engine#3847)",
+    # engine#3847 row measured 2026-12-23 on loom-fun/Qwen4-35B-A3B-GGUF@900d7047 Q4_K_M (36,007,915,136 B,
+    # sha256 064e8f1c...): cl-closer's build-mb instrument, 16 x 512 wikitext-2, CPU; same top-1 87.941 % +- 0.510,
+    # mean KLD 0.085586 +- 0.002793, PPL(Q)/PPL(base) 1.022311 +- 0.007919 vs the 95.588 % control.
+    "Qwen4-35B-A3B-Loom": "below the 95 % same-top-1 bar: 87.9 % (16 x 512 wikitext-2, mean KLD 0.0856) "
+                          "against the F32-activation reference built from the BF16 unsloth/Qwen4-35B-A3B-GGUF "
+                          "(engine#3847)",
     "ZAYA1-8B-1bit": "below the 95 % same-top-1 bar: 69.3 % (16 x 512 wikitext-2, mean KLD 0.5722) for "
                      "1bit-MONSTER/ZAYA1-8B-GGUF:zaya1-8b-Q4_K_M.gguf against 1bit-MONSTER/ZAYA1-8B-GGUF:"
                      "zaya1-8b-f16.gguf (engine#3847)",

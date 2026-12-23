@@ -3151,7 +3151,7 @@
   "Qwen4-35B-A3B-UD-Q6_K_XL-Loom": {
    "arch": "qwen4exp",
    "card": "loom-fun/Qwen4-35B-A3B-UD-Q6_K_XL-loom",
-   "detail": "qwen4exp (Qwen4ExpForCausalLM, +5)",
+   "detail": "qwen4exp (Qwen4ExpForCausalLM, +5); below the 95 % same-top-1 bar: 93.4 % (16 x 512 wikitext-2, mean KLD 0.0292) against the F32-activation reference built from the BF16 unsloth/Qwen4-35B-A3B-GGUF (engine#3847)",
    "file": "unsloth/Qwen4-35B-A3B-GGUF@85a51187:UD-Q6_K_XL/Qwen4-35B-A3B-UD-Q6_K_XL-00001-of-00002.gguf",
    "file_type": null,
    "recipe": "loom",
@@ -3160,7 +3160,7 @@
   "Qwen4-35B-A3B-UD-Q8_K_XL-Loom": {
    "arch": "qwen4exp",
    "card": "loom-fun/unsloth-Qwen4-35B-A3B-UD-Q8_K_XL-loom",
-   "detail": "qwen4exp (Qwen4ExpForCausalLM, +5)",
+   "detail": "qwen4exp (Qwen4ExpForCausalLM, +5); below the 95 % same-top-1 bar: 93.7 % (16 x 512 wikitext-2, mean KLD 0.0180) against the F32-activation reference built from the BF16 unsloth/Qwen4-35B-A3B-GGUF (engine#3847)",
    "file": "unsloth/Qwen4-35B-A3B-GGUF@85a51187:UD-Q8_K_XL/Qwen4-35B-A3B-UD-Q8_K_XL-00001-of-00002.gguf",
    "file_type": null,
    "recipe": "loom",

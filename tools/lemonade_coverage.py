@@ -248,6 +248,25 @@ ENTRY_QUALITY_NOTES = {
     "nomic-embed-text-v1-HRX": "below the 0.999 embedding cosine bar: min 0.932 / mean 0.942 cosine (5 fixed "
                                "sentences) against the authors' nomic-ai/nomic-embed-text-v1 sentence-transformers "
                                "output (Q4_K_M; Q8_0 control 0.998) (engine#3847)",
+    # engine#3847 row measured 2026-12-23 on mradermacher/jina-reranker-v1-tiny-en-GGUF@a76777c8 Q8_0
+    # (36,676,672 B, sha256 865f470f0115b33b...): 10 fixed query/document pairs (2 queries x 5 docs),
+    # raw logits, CPU, official jinaai/jina-reranker-v1-tiny-en@aca45de69 model with the official
+    # tokenizer.json via tokenizers.Tokenizer.from_file (correct Whitespace BPE IDs): old GGUF
+    # Spearman 0.8182, max abs logit error 2.7286, mean 1.4139; both query orders differ (official
+    # [2,0,3,1,4]/[9,6,5,8,7] vs [0,2,3,1,4]/[6,9,5,8,7]). Upstream llama.cpp e18d1b215 identical.
+    # GGUF omits bert.pooler.dense and the rank graph applies tanh to the classifier; fix fork PR #778
+    # (converter keeps the pooler; re-converted F32 tiny-en: Spearman 1.0000, both orders match, max err 0.149).
+    "jina-reranker-v1-tiny-en-GGUF": "rank scores differ from the authors' model: Spearman 0.818, max abs "
+                                     "logit error 2.729 (Q8_0) on 10 fixed query/document pairs; GGUF omits "
+                                     "bert.pooler.dense and the rank graph applies tanh to the classifier (fix: "
+                                     "fork PR #778, re-convert with pooler) (engine#3847)",
+    # engine#3847 row measured 2026-12-23 on the same model's Q4_K_M row (33,257,536 B, sha256
+    # fb971d6a3eb91d6e...): Spearman 0.8182, max abs logit error 2.7262, mean 1.4136, same order changes;
+    # upstream identical; fix fork PR #778.
+    "jina-reranker-v1-tiny-en-HRX": "rank scores differ from the authors' model: Spearman 0.818, max abs "
+                                    "logit error 2.726 (Q4_K_M) on 10 fixed query/document pairs; GGUF omits "
+                                    "bert.pooler.dense and the rank graph applies tanh to the classifier (fix: "
+                                    "fork PR #778, re-convert with pooler) (engine#3847)",
 }
 
 def apply_quality_note(entry, model_id):
@@ -1421,6 +1440,10 @@ def self_test():
                                           "sentence-transformers", "Q8_0 control 0.998"),
             "nomic-embed-text-v1-HRX": ("below the 0.999 embedding cosine bar", "0.932", "0.942",
                                          "sentence-transformers", "Q8_0 control 0.998"),
+            "jina-reranker-v1-tiny-en-GGUF": ("rank scores differ from the authors' model", "0.818", "2.729",
+                                              "Q8_0", "bert.pooler.dense", "PR #778"),
+            "jina-reranker-v1-tiny-en-HRX": ("rank scores differ from the authors' model", "0.818", "2.726",
+                                             "Q4_K_M", "bert.pooler.dense", "PR #778"),
         }
         def has_note(detail, needles):
             return all(n in (detail or "") for n in needles)

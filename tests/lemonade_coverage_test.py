@@ -32,7 +32,8 @@ only worth having if it fires, so this drives it the way a reviewer would want i
   7. the 81 `loom` + `llamacpp-hrx` entries are all resolved to a file, and the per-recipe counts are the
      catalogue's -- a claim about Lemonade that would otherwise drift silently;
   8. every measured below-bar catalogue row (Qwen3-1.7B-NPU, Qwen4-35B, Qwen3.8-Flash-Next-Halogen,
-     Qwen3.6-35B-A3B-Strata, ZAYA1-8B, nomic-embed-text-v1) keeps its warning note, and removing one note
+     Qwen3.6-35B-A3B-Strata, ZAYA1-8B, nomic-embed-text-v1, jina-reranker-v1-tiny-en) keeps its warning
+     note, and removing one note
      makes the same predicate fail (engine#3847);
   9. Flint-Loom keeps its model labels without `dflash`: the official RecursiveSI/flint release has no
      drafter/DFlash companion, and the row file is main-only.
@@ -149,12 +150,17 @@ def main():
         "ZAYA1-8B-PM-1bit": ("69.3 %", "0.5722"),
         "nomic-embed-text-v1-GGUF": ("0.837", "0.864", "sentence-transformers", "Q8_0 control 0.998"),
         "nomic-embed-text-v1-HRX": ("0.932", "0.942", "sentence-transformers", "Q8_0 control 0.998"),
+        "jina-reranker-v1-tiny-en-GGUF": ("0.818", "2.729", "Q8_0", "bert.pooler.dense", "PR #778"),
+        "jina-reranker-v1-tiny-en-HRX": ("0.818", "2.726", "Q4_K_M", "bert.pooler.dense", "PR #778"),
     }
     embedding_rows = {"nomic-embed-text-v1-GGUF", "nomic-embed-text-v1-HRX"}
+    jina_rows = {"jina-reranker-v1-tiny-en-GGUF", "jina-reranker-v1-tiny-en-HRX"}
     def keeps_note(detail, figures, bar):
         return bar in (detail or "") and all(f in detail for f in figures)
     for mid, figures in below_bar.items():
-        bar = "below the 0.999 embedding cosine bar" if mid in embedding_rows else "below the 95 % same-top-1 bar"
+        bar = ("below the 0.999 embedding cosine bar" if mid in embedding_rows else
+               "rank scores differ from the authors' model" if mid in jina_rows else
+               "below the 95 % same-top-1 bar")
         row = entries.get(mid) or {}
         check_that(keeps_note(row.get("detail"), figures, bar),
                    f"arm 8: {mid} keeps its measured below-bar note")

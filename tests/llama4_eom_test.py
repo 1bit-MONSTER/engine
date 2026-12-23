@@ -46,15 +46,14 @@ except ImportError:
     print("skip: numpy is not installed")
     sys.exit(77)
 try:
-    import gguf
+    from gguf import GGUFWriter, TokenType
 except ImportError:
     sys.path.insert(0, os.path.join(HERE, os.pardir, "third_party", "llama.cpp", "gguf-py"))
     try:
-        import gguf
+        from gguf import GGUFWriter, TokenType
     except ImportError:
         print("skip: no gguf module and no third_party/llama.cpp/gguf-py")
         sys.exit(77)
-from gguf import GGUFWriter, TokenType  # noqa: E402
 
 FAIL = []
 
@@ -200,7 +199,8 @@ def main(argv):
     binary = argv[1] if len(argv) > 1 else "build/1bit"
     if not os.path.exists(binary):
         raise SystemExit(f"no {binary}: pass the path to the built 1bit")
-    fixture = json.load(open(FIXTURE))
+    with open(FIXTURE, encoding="utf-8") as f:
+        fixture = json.load(f)
     stops = fixture["stop_tokens"]
     check(stops == {"end_of_text": 200001, "eom": 200007, "eot": 200008},
           "fixture pins the official llama4 stop token ids (200001, 200007, 200008)")

@@ -362,7 +362,7 @@ bool load(inproc & s, const std::string & path, const std::string & alias, int n
     // llama.cpp's EOG auto-detect misses. When the vocabulary carries that spelling, pass llama.cpp's
     // own eom metadata override, the same key the llama-server route gets via --override-kv. The id is
     // found from the vocabulary text, never hard-coded; `eom_override` stays alive across the load call.
-    llama_model_kv_override eom_override[2] = {};
+    llama_model_kv_override eom_override[2] = {};  // second slot is the zero-key sentinel the loader stops at
     if (const int eom = onebit::gguf_llama4_eom_token_id(path); eom >= 0) {
         eom_override[0].tag = LLAMA_KV_OVERRIDE_TYPE_INT;
         std::snprintf(eom_override[0].key, sizeof(eom_override[0].key), "%s", "tokenizer.ggml.eom_token_id");

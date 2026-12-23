@@ -148,8 +148,7 @@ ENTRY_QUALITY_NOTES = {
                              "(engine#4170)",
     # engine#3847 owner decision (22 Dec 2026): Qwen4-35B-A3B and ZAYA rows below the 95 % bar carry the
     # measured same-top-1 and the warning wherever the row is offered. Only rows measured on the file they
-    # resolve to are listed; the unmeasured Qwen4 Loom rows (UD-Q6_K_XL and UD-Q8_K_XL @85a51187) are not
-    # labelled.
+    # resolve to are listed.
     "Qwen4-35B-A3B-GGUF": "below the 95 % same-top-1 bar: 91.8 % (16 x 512 wikitext-2, mean KLD 0.0407) "
                            "against the F32-activation reference built from the BF16 unsloth/Qwen4-35B-A3B-GGUF; "
                            "93.9 % against upstream llama.cpp (engine#3847)",
@@ -165,6 +164,19 @@ ENTRY_QUALITY_NOTES = {
     "Qwen4-35B-A3B-Loom": "below the 95 % same-top-1 bar: 87.9 % (16 x 512 wikitext-2, mean KLD 0.0856) "
                           "against the F32-activation reference built from the BF16 unsloth/Qwen4-35B-A3B-GGUF "
                           "(engine#3847)",
+    # engine#3847 row measured 2026-12-23 on unsloth/Qwen4-35B-A3B-GGUF@85a51187 UD-Q6_K_XL
+    # (52,211,487,008 B, shards 078773c0.../537fac73...): cl-closer's build-mb instrument, 16 x 512
+    # wikitext-2, CPU; same top-1 93.431 % +- 0.388, mean KLD 0.029196 +- 0.001435, PPL(Q)/PPL(base)
+    # 0.996121 +- 0.004522 vs the 95.588 % control.
+    "Qwen4-35B-A3B-UD-Q6_K_XL-Loom": "below the 95 % same-top-1 bar: 93.4 % (16 x 512 wikitext-2, mean KLD 0.0292) "
+                                      "against the F32-activation reference built from the BF16 "
+                                      "unsloth/Qwen4-35B-A3B-GGUF (engine#3847)",
+    # engine#3847 row measured 2026-12-23 on unsloth/Qwen4-35B-A3B-GGUF@85a51187 UD-Q8_K_XL
+    # (62,290,657,568 B, shards fd55f4db.../537fac73...): same instrument; same top-1 93.701 % +- 0.380,
+    # mean KLD 0.017976 +- 0.000729, PPL(Q)/PPL(base) 1.001629 +- 0.003494 vs the 95.588 % control.
+    "Qwen4-35B-A3B-UD-Q8_K_XL-Loom": "below the 95 % same-top-1 bar: 93.7 % (16 x 512 wikitext-2, mean KLD 0.0180) "
+                                      "against the F32-activation reference built from the BF16 "
+                                      "unsloth/Qwen4-35B-A3B-GGUF (engine#3847)",
     "ZAYA1-8B-1bit": "below the 95 % same-top-1 bar: 69.3 % (16 x 512 wikitext-2, mean KLD 0.5722) for "
                      "1bit-MONSTER/ZAYA1-8B-GGUF:zaya1-8b-Q4_K_M.gguf against 1bit-MONSTER/ZAYA1-8B-GGUF:"
                      "zaya1-8b-f16.gguf (engine#3847)",

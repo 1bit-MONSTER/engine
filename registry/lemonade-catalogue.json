@@ -3745,7 +3745,7 @@
   },
   "nomic-embed-text-v1-GGUF": {
    "arch": "nomic-bert",
-   "detail": "nomic-bert",
+   "detail": "nomic-bert; below the 0.999 embedding cosine bar: min 0.837 / mean 0.864 cosine (5 fixed sentences) against the authors' nomic-ai/nomic-embed-text-v1 sentence-transformers output (Q4_K_S; Q8_0 control 0.998) (engine#3847)",
    "file": "nomic-ai/nomic-embed-text-v1-GGUF@90c80ac5:nomic-embed-text-v1.Q4_K_S.gguf",
    "file_type": 14,
    "recipe": "llamacpp",
@@ -3753,7 +3753,7 @@
   },
   "nomic-embed-text-v1-HRX": {
    "arch": "nomic-bert",
-   "detail": "nomic-bert",
+   "detail": "nomic-bert; below the 0.999 embedding cosine bar: min 0.932 / mean 0.942 cosine (5 fixed sentences) against the authors' nomic-ai/nomic-embed-text-v1 sentence-transformers output (Q4_K_M; Q8_0 control 0.998) (engine#3847)",
    "file": "nomic-ai/nomic-embed-text-v1-GGUF@90c80ac5:nomic-embed-text-v1.Q4_K_M.gguf",
    "file_type": 15,
    "recipe": "llamacpp-hrx",

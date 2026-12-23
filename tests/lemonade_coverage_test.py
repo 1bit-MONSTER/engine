@@ -32,8 +32,8 @@ only worth having if it fires, so this drives it the way a reviewer would want i
   7. the 81 `loom` + `llamacpp-hrx` entries are all resolved to a file, and the per-recipe counts are the
      catalogue's -- a claim about Lemonade that would otherwise drift silently;
   8. every measured below-bar catalogue row (Qwen3-1.7B-NPU, Qwen4-35B, Qwen3.8-Flash-Next-Halogen,
-     Qwen3.6-35B-A3B-Strata, ZAYA1-8B) keeps its warning note, and removing one note makes the same predicate
-     fail (engine#3847);
+     Qwen3.6-35B-A3B-Strata, ZAYA1-8B, nomic-embed-text-v1) keeps its warning note, and removing one note
+     makes the same predicate fail (engine#3847);
   9. Flint-Loom keeps its model labels without `dflash`: the official RecursiveSI/flint release has no
      drafter/DFlash companion, and the row file is main-only.
 
@@ -147,15 +147,19 @@ def main():
                                                 "eaa35a3bc + parse_special", "engine#3847"),
         "ZAYA1-8B-1bit": ("69.3 %", "0.5722"),
         "ZAYA1-8B-PM-1bit": ("69.3 %", "0.5722"),
+        "nomic-embed-text-v1-GGUF": ("0.837", "0.864", "sentence-transformers", "Q8_0 control 0.998"),
+        "nomic-embed-text-v1-HRX": ("0.932", "0.942", "sentence-transformers", "Q8_0 control 0.998"),
     }
-    def keeps_note(detail, figures):
-        return "below the 95 % same-top-1 bar" in (detail or "") and all(f in detail for f in figures)
+    embedding_rows = {"nomic-embed-text-v1-GGUF", "nomic-embed-text-v1-HRX"}
+    def keeps_note(detail, figures, bar):
+        return bar in (detail or "") and all(f in detail for f in figures)
     for mid, figures in below_bar.items():
+        bar = "below the 0.999 embedding cosine bar" if mid in embedding_rows else "below the 95 % same-top-1 bar"
         row = entries.get(mid) or {}
-        check_that(keeps_note(row.get("detail"), figures),
+        check_that(keeps_note(row.get("detail"), figures, bar),
                    f"arm 8: {mid} keeps its measured below-bar note")
-        mutated = (row.get("detail") or "").replace("below the 95 % same-top-1 bar", "")
-        check_that(not keeps_note(mutated, figures), f"arm 8: {mid} note-loss mutation is caught")
+        mutated = (row.get("detail") or "").replace(bar, "")
+        check_that(not keeps_note(mutated, figures, bar), f"arm 8: {mid} note-loss mutation is caught")
 
     # arm 9: Flint-Loom must not claim dflash -- official RecursiveSI/flint ships no drafter (no DFlash
     # companion, no draft tensors in the row file), and its labels should remain the other three.

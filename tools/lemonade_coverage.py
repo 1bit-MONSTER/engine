@@ -234,6 +234,20 @@ ENTRY_QUALITY_NOTES = {
     "ZAYA1-8B-PM-1bit": "below the 95 % same-top-1 bar: 69.3 % (16 x 512 wikitext-2, mean KLD 0.5722) for "
                         "1bit-MONSTER/ZAYA1-8B-GGUF:zaya1-8b-Q4_K_M.gguf against 1bit-MONSTER/ZAYA1-8B-GGUF:"
                         "zaya1-8b-f16.gguf (engine#3847)",
+    # engine#3847 source-check row (2026-12-23): nomic-embed-text-v1-GGUF Q4_K_S (78,097,792 B, sha256
+    # 9b72dd54...) on 5 fixed sentences vs the authors' sentence-transformers output
+    # (nomic-ai/nomic-embed-text-v1@3ac47f125a, official tokenizer + modules.json mean pooling + L2 normalize):
+    # per-sentence cosine 0.878, 0.880, 0.855, 0.871, 0.837 (min 0.837, mean 0.864); f32 control 1.000,
+    # Q8_0 control min 0.998 (also below 0.999); upstream llama.cpp e18d1b215 gives the same (row quant fidelity).
+    "nomic-embed-text-v1-GGUF": "below the 0.999 embedding cosine bar: min 0.837 / mean 0.864 cosine (5 fixed "
+                                "sentences) against the authors' nomic-ai/nomic-embed-text-v1 sentence-transformers "
+                                "output (Q4_K_S; Q8_0 control 0.998) (engine#3847)",
+    # engine#3847 source-check row (2026-12-23): nomic-embed-text-v1-HRX Q4_K_M (84,106,624 B, sha256
+    # 7b910918...) on the same 5 fixed sentences/output: per-sentence cosine 0.947, 0.949, 0.945, 0.939, 0.932
+    # (min 0.932, mean 0.942); f32 control 1.000, Q8_0 control min 0.998; upstream same.
+    "nomic-embed-text-v1-HRX": "below the 0.999 embedding cosine bar: min 0.932 / mean 0.942 cosine (5 fixed "
+                               "sentences) against the authors' nomic-ai/nomic-embed-text-v1 sentence-transformers "
+                               "output (Q4_K_M; Q8_0 control 0.998) (engine#3847)",
 }
 
 def apply_quality_note(entry, model_id):
@@ -1403,6 +1417,10 @@ def self_test():
             "Qwen3.6-35B-A3B-Strata": ("below the 95 % same-top-1 bar", "94.8 %", "0.0146"),
             "ZAYA1-8B-1bit": ("below the 95 % same-top-1 bar", "69.3 %", "0.5722"),
             "ZAYA1-8B-PM-1bit": ("below the 95 % same-top-1 bar", "69.3 %", "0.5722"),
+            "nomic-embed-text-v1-GGUF": ("below the 0.999 embedding cosine bar", "0.837", "0.864",
+                                          "sentence-transformers", "Q8_0 control 0.998"),
+            "nomic-embed-text-v1-HRX": ("below the 0.999 embedding cosine bar", "0.932", "0.942",
+                                         "sentence-transformers", "Q8_0 control 0.998"),
         }
         def has_note(detail, needles):
             return all(n in (detail or "") for n in needles)

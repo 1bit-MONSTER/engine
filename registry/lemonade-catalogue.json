@@ -3721,7 +3721,7 @@
   },
   "jina-reranker-v1-tiny-en-GGUF": {
    "arch": "jina-bert-v2",
-   "detail": "jina-bert-v2 (JinaBertForMaskedLM, +1)",
+   "detail": "jina-bert-v2 (JinaBertForMaskedLM, +1); rank scores differ from the authors' model: Spearman 0.818, max abs logit error 2.729 (Q8_0) on 10 fixed query/document pairs; GGUF omits bert.pooler.dense and the rank graph applies tanh to the classifier (fix: fork PR #778, re-convert with pooler) (engine#3847)",
    "file": "mradermacher/jina-reranker-v1-tiny-en-GGUF@a76777c8:jina-reranker-v1-tiny-en.Q8_0.gguf",
    "file_type": 7,
    "recipe": "llamacpp",
@@ -3729,7 +3729,7 @@
   },
   "jina-reranker-v1-tiny-en-HRX": {
    "arch": "jina-bert-v2",
-   "detail": "jina-bert-v2 (JinaBertForMaskedLM, +1)",
+   "detail": "jina-bert-v2 (JinaBertForMaskedLM, +1); rank scores differ from the authors' model: Spearman 0.818, max abs logit error 2.726 (Q4_K_M) on 10 fixed query/document pairs; GGUF omits bert.pooler.dense and the rank graph applies tanh to the classifier (fix: fork PR #778, re-convert with pooler) (engine#3847)",
    "file": "mradermacher/jina-reranker-v1-tiny-en-GGUF@a76777c8:jina-reranker-v1-tiny-en.Q4_K_M.gguf",
    "file_type": 15,
    "recipe": "llamacpp-hrx",

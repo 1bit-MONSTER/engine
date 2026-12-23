@@ -2842,7 +2842,7 @@
   },
   "Qwen3.6-35B-A3B-ROCmFP4-MTP": {
    "arch": "qwen35moe",
-   "detail": "qwen35moe (Qwen3_5MoEForCausalLM, +2)",
+   "detail": "qwen35moe (Qwen3_5MoEForCausalLM, +2); below the 95 % same-top-1 bar: 89.9 % (16 x 512 wikitext-2, mean KLD 0.0585) against the F32-activation reference built from the BF16 unsloth/Qwen3.6-35B-A3B-GGUF (engine#3847)",
    "file": "plunderstruck/Qwen3.6-35B-A3B-MTP-ROCmFP4-GGUF@fe537448:Qwen3.6-35B-A3B-MTP-ROCmFP4-STRIX-embF16-headQ6.gguf",
    "file_type": null,
    "recipe": "rocmfpx",

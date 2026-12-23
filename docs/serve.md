@@ -1075,6 +1075,17 @@ each entry citing the authors' own `generation_config.json` or model card lines.
 - Gemma 3 and Gemma 4: `temperature 1.0`, `top_p 0.95`, `top_k 64`; `min_p 0`, penalties `0/0/1.0`.
 - GLM-5.3: `temperature 1.0`, `top_p 0.95`, `top_k 0`; `min_p 0`, penalties `0/0/1.0`.
 - DeepSeek-V4/V4.1: `temperature 1.0`, `top_p 1.0`, `top_k 0`; `min_p 0`, penalties `0/0/1.0`.
+- Flint: `temperature 1.0`, `top_p 0.95`, `top_k 20`; `min_p 0`, penalties `0/0/1.0`.
+- Inkling-2-Mini (`inkling2_loop`): `temperature 1.0`, `top_p 1.0`, `top_k 0`; `min_p 0`,
+  penalties `0/0/1.0` (the authors' generation_config sets temperature 1.0; the other fields are neutral).
+- Laguna-XS-2.1: `temperature 1.0`, `top_p 1.0`, `top_k 20`, `min_p 0`; penalties `0/0/1.0`.
+- Mellum2.1: `temperature 0.6`, `top_p 0.95`, `top_k 20`; `min_p 0`, penalties `0/0/1.0` (authors' README
+  serving recommendation; generation_config carries no sampling fields — this registry entry supplies the
+  fallback for GGUFs without `general.sampling.*`).
+- Muse-Glimmer: `temperature 1.0`, `top_p 0.95`, `top_k 64`; `min_p 0`, penalties `0/0/1.0` (supplies the
+  fallback for GGUFs without `general.sampling.*`).
+- Spark-X2.5 / Spark-X2.6: `temperature 1.0`, `top_p 0.95`, `top_k 0`; `min_p 0`, penalties `0/0/1.0`
+  (the authors' generation_config says `top_k -1`, disabled, recorded as 0/off).
 
 A field the request sends always wins, including an explicit `top_p: 1`, `top_k: 0` or penalty value. A
 request naming `temperature <= 0` is left greedy (the `temperature 0` `top_k: 1` short-circuit above) and

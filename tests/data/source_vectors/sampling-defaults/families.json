@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "provenance": {
-    "source": "Authors' generation_config.json and model-card README sampling sections; Qwen3-8B tokenizer_config.json chat_template and official tokenizer.json",
+    "source": "Authors' generation_config.json and model-card README sampling sections; Qwen3-8B tokenizer_config.json chat_template and official tokenizer.json; small families (flint, laguna, mellum, muse-glimmer, inkling2_loop, spark2_5) from each official repo/commit generation_config.json/README (cited per entry; hashes in official_files)",
     "expected_from": "sampling: copied from authors' generation_config.json / README sampling sections; prompt: Jinja2 3.1.6 rendering of Qwen/Qwen3-8B@b968826d9c46dd6066d109eabc6255188de91218 tokenizer_config.json chat_template (the HF transformers apply_chat_template convention); tokens: tokenizers 0.23.3 on the official tokenizer.json (sha aeb13307a71a), recorded verbatim",
     "jinja_or_encoder": "Jinja2 3.1.6; tokenizers 0.23.3",
     "official_files": {
@@ -36,7 +36,20 @@
       "deepseek-ai/DeepSeek-V4-Flash-DSpark@62af8fffb2f7030cac4de2f0169f5b8d1101b646/README.md": "3a9459303c2a1eed8f1cf6315c86400f1ae96a42cda9144fecb8750a25ca1068",
       "deepseek-ai/DeepSeek-V4.1-Flash-1214@1589ebaad349c28fa53ee02584ff0b48c1728522/README.md": "7bbd2351cfab0b658fa449b00d7a8c6b776484cf4dcd7cafc08924a972945263",
       "deepseek-ai/DeepSeek-V4.1-Flash-1214@1589ebaad349c28fa53ee02584ff0b48c1728522/chat_template.jinja": "fdcec095c496ddd4f7bf5272d906814a2f59c781a9a5075feefa6eae337b9910",
-      "deepseek-ai/DeepSeek-V4.1-Flash-1214@1589ebaad349c28fa53ee02584ff0b48c1728522/config.json": "8be45ce0476004a3f529fd896115a4a2e800a129ad2d3ec05b16050f52e21879"
+      "deepseek-ai/DeepSeek-V4.1-Flash-1214@1589ebaad349c28fa53ee02584ff0b48c1728522/config.json": "8be45ce0476004a3f529fd896115a4a2e800a129ad2d3ec05b16050f52e21879",
+      "RecursiveSI/flint@2a247be0c0aec895ccb0ac7ca92229ec6df37288/generation_config.json": "a499c71895e008abd572558a5ad5904feaed92cf2a3b6e2cb0e9cabf03b96ed3",
+      "RecursiveSI/flint@2a247be0c0aec895ccb0ac7ca92229ec6df37288/README.md": "43244381065d603bbfc650e399bb67aef8166a01675b2446ad552d680b1058dc",
+      "thinkingmachines/Inkling-2-Mini@5703cc202c340ac1bfcaa761345d5fd4cfc1d21c/generation_config.json": "a08737c07a65a8fdf69f7cf086576210e5aad4b241437090b26d7b0c4f7905f7",
+      "poolside/Laguna-XS-2.1@c5f36269bbdbd3f27fddc9a9f9dbae0cf2cf57db/generation_config.json": "e1c5c1322a73e17b5d0a04132bd7828840d6354df40a02961619fa3b0eb0749d",
+      "poolside/Laguna-XS-2.1@c5f36269bbdbd3f27fddc9a9f9dbae0cf2cf57db/README.md": "524699a1f8edc659a641999e9d5659d1694b6a95f09889dddc998f0e91b854a4",
+      "JetBrains/Mellum2.1-12B-A2.5B-Thinking@92ddae9fc7665e9f801d141d2e5a6b2caf2460c4/generation_config.json": "a9dc104ca398a2ef376d3f2fbb03037d99950ddb2db0cd041b98398cf1fc8d7c",
+      "JetBrains/Mellum2.1-12B-A2.5B-Thinking@92ddae9fc7665e9f801d141d2e5a6b2caf2460c4/README.md": "3da5f8b9862c7b3560e631d778e2402f222d87f1a332c34696dfa399608824a7",
+      "meta-models/Muse-Glimmer-30B@1b461a261934254dc8f8a1cdce71687c72498b50/generation_config.json": "1fa51889b1f8d3659802dedaa27e005b81e5c58483f13ecf13f2d97306bc6e35",
+      "meta-models/Muse-Glimmer-30B@1b461a261934254dc8f8a1cdce71687c72498b50/README.md": "2ba646dcbe5b3b97daedc59e64ef19505312fa99b6598cacc0b82d93f4d74163",
+      "XHToken/Spark-X2.5-4B@607bb1f124c3fa3377fdb01a636ef1b76acf7e00/generation_config.json": "804a5276a9d237600688267dd2bf6f9d4129ec21faf417f870d5d52b32ad9e6c",
+      "XHToken/Spark-X2.5-4B@607bb1f124c3fa3377fdb01a636ef1b76acf7e00/README.md": "cb90adbf078371f11ac7b236e14e15a64c7c5a4e8aa8cd55a18d919d50fd8bb1",
+      "XHToken/Spark-X2.6-4B@12ccdad6047e5a42fc84915b73ec854b50b6cba5/generation_config.json": "804a5276a9d237600688267dd2bf6f9d4129ec21faf417f870d5d52b32ad9e6c",
+      "XHToken/Spark-X2.6-4B@12ccdad6047e5a42fc84915b73ec854b50b6cba5/README.md": "3f6fa124ab21c59669d3526114c49c40d26d0eafee33a9fc9fbc2795415d24ee"
     },
     "notes": "Official Qwen3-8B tokenizer.json is 11,422,654 B (sha aeb13307a71a) and too large for a checked-in fixture; qwen3-8b-tokenizer.json is a 6,290 B pruned extract of that file preserving all 26 added_tokens (with official ids), all 256 GPT-2 byte-alphabet vocab entries and the BPE merge closure for the two vector prompts, with the official token ids preserved. Expected tokens were produced by tokenizers 0.23.3 on the full official tokenizer.json; the production onebit::npu::Tokenizer loads this extract and must return the same exact ids. Third-party GGUF templates/tokenizers were NOT used as reference.",
     "tokenizer_fixture": "qwen3-8b-tokenizer.json",
@@ -309,6 +322,124 @@
         "repeat_penalty": 1.0
       },
       "source": "deepseek-ai/DeepSeek-V4-Flash-DSpark@62af8fffb2f7030cac4de2f0169f5b8d1101b646 generation_config.json:6-7 (temperature 1.0, top_p 1.0; top_k/min_p absent -> off/0; no presence/frequency/repeat penalty fields -> defaults 0/0/1.0); deepseek-ai/DeepSeek-V4.1-Flash-1214@1589ebaad349c28fa53ee02584ff0b48c1728522 README.md:75-80,242 (temperature 1.0, top_p 1.0; no generation_config.json in that repo)"
+    },
+    {
+      "registry_id": "flint",
+      "model": "RecursiveSI/flint",
+      "hf_repo": "RecursiveSI/flint",
+      "hf_revision": "2a247be0c0aec895ccb0ac7ca92229ec6df37288",
+      "aliases": [
+        "Flint-GGUF",
+        "Flint-Loom"
+      ],
+      "sampling": {
+        "temperature": 1.0,
+        "top_p": 0.95,
+        "top_k": 20,
+        "min_p": 0.0,
+        "presence_penalty": 0.0,
+        "frequency_penalty": 0.0,
+        "repeat_penalty": 1.0
+      },
+      "source": "RecursiveSI/flint@2a247be0c0aec895ccb0ac7ca92229ec6df37288 generation_config.json:10-13 (do_sample true, temperature 1.0, top_p 0.95, top_k 20); README.md:84-92 (Recommended generation settings Temperature 1.0, Top-p/top-k 0.95/20; server applies these when a request omits them); min_p/penalties absent -> 0.0/0/0/1.0"
+    },
+    {
+      "registry_id": "laguna",
+      "model": "poolside/Laguna-XS-2.1",
+      "hf_repo": "poolside/Laguna-XS-2.1",
+      "hf_revision": "c5f36269bbdbd3f27fddc9a9f9dbae0cf2cf57db",
+      "aliases": [
+        "Laguna-XS-2.1-Loom"
+      ],
+      "sampling": {
+        "temperature": 1.0,
+        "top_p": 1.0,
+        "top_k": 20,
+        "min_p": 0.0,
+        "presence_penalty": 0.0,
+        "frequency_penalty": 0.0,
+        "repeat_penalty": 1.0
+      },
+      "source": "poolside/Laguna-XS-2.1@c5f36269bbdbd3f27fddc9a9f9dbae0cf2cf57db generation_config.json:3,10-13 (do_sample true, temperature 1.0, top_p 1.0, min_p 0.0, top_k 20); README.md:79,217-219 (benchmark and example temperature 1.0, top_p 1, top_k 20); penalties absent -> 0/0/1.0"
+    },
+    {
+      "registry_id": "mellum",
+      "model": "JetBrains/Mellum2.1-12B-A2.5B-Thinking",
+      "hf_repo": "JetBrains/Mellum2.1-12B-A2.5B-Thinking",
+      "hf_revision": "92ddae9fc7665e9f801d141d2e5a6b2caf2460c4",
+      "aliases": [
+        "Mellum2.1-12B-A2.5B-Thinking-Loom"
+      ],
+      "sampling": {
+        "temperature": 0.6,
+        "top_p": 0.95,
+        "top_k": 20,
+        "min_p": 0.0,
+        "presence_penalty": 0.0,
+        "frequency_penalty": 0.0,
+        "repeat_penalty": 1.0
+      },
+      "source": "JetBrains/Mellum2.1-12B-A2.5B-Thinking@92ddae9fc7665e9f801d141d2e5a6b2caf2460c4 generation_config.json:1-6 has no sampling fields (bos/eos/transformers_version only); README.md:255-273 Quickstart serving recommendation temperature 0.6, top_p 0.95, top_k 20 (README.md:308-310 notes non-agentic greedy and agentic harness default temperature 1.0 for Mellum2.1); min_p/penalties absent -> 0.0/0/0/1.0"
+    },
+    {
+      "registry_id": "muse-glimmer",
+      "model": "meta-models/Muse-Glimmer-30B",
+      "hf_repo": "meta-models/Muse-Glimmer-30B",
+      "hf_revision": "1b461a261934254dc8f8a1cdce71687c72498b50",
+      "aliases": [
+        "Muse-Glimmer-30B-GGUF",
+        "Muse-Glimmer-30B-Loom"
+      ],
+      "sampling": {
+        "temperature": 1.0,
+        "top_p": 0.95,
+        "top_k": 64,
+        "min_p": 0.0,
+        "presence_penalty": 0.0,
+        "frequency_penalty": 0.0,
+        "repeat_penalty": 1.0
+      },
+      "source": "meta-models/Muse-Glimmer-30B@1b461a261934254dc8f8a1cdce71687c72498b50 generation_config.json:9-12 (do_sample true, temperature 1.0, top_p 0.95, top_k 64); README.md:121-129 (Best Practices Sampling Parameters temperature 1.0, top_p 0.95, top_k 64); min_p/penalties absent -> 0.0/0/0/1.0"
+    },
+    {
+      "registry_id": "inkling2_loop",
+      "model": "thinkingmachines/Inkling-2-Mini",
+      "hf_repo": "thinkingmachines/Inkling-2-Mini",
+      "hf_revision": "5703cc202c340ac1bfcaa761345d5fd4cfc1d21c",
+      "aliases": [
+        "Inkling-2-Mini-GGUF",
+        "Inkling-2-Mini-Loom"
+      ],
+      "sampling": {
+        "temperature": 1.0,
+        "top_p": 1.0,
+        "top_k": 0,
+        "min_p": 0.0,
+        "presence_penalty": 0.0,
+        "frequency_penalty": 0.0,
+        "repeat_penalty": 1.0
+      },
+      "source": "thinkingmachines/Inkling-2-Mini@5703cc202c340ac1bfcaa761345d5fd4cfc1d21c generation_config.json:1-6 (do_sample true, temperature 1.0; no top_p/top_k/min_p/penalty fields -> neutral top_p 1.0, top_k 0/off, min_p 0.0, penalties 0/0/1.0; README.md has no sampling recommendation)"
+    },
+    {
+      "registry_id": "spark2_5",
+      "model": "XHToken/Spark-X2.5-4B",
+      "hf_repo": "XHToken/Spark-X2.5-4B",
+      "hf_revision": "607bb1f124c3fa3377fdb01a636ef1b76acf7e00",
+      "aliases": [
+        "Spark-X2.5-4B-Loom",
+        "Spark-X2.6-4B-Loom"
+      ],
+      "sampling": {
+        "temperature": 1.0,
+        "top_p": 0.95,
+        "top_k": 0,
+        "min_p": 0.0,
+        "presence_penalty": 0.0,
+        "frequency_penalty": 0.0,
+        "repeat_penalty": 1.0
+      },
+      "source": "XHToken/Spark-X2.5-4B@607bb1f124c3fa3377fdb01a636ef1b76acf7e00 generation_config.json:6-11 (temperature 1.0, top_p 0.95, top_k -1, repetition_penalty 1.0, presence_penalty 0, frequency_penalty 0, do_sample true) and README.md:120,231-236 (same, top_k -1); XHToken/Spark-X2.6-4B@12ccdad6047e5a42fc84915b73ec854b50b6cba5 generation_config.json:6-11 same values (README.md:147-150 example top_k 0, 262-267 top_k -1); top_k -1/0 = disabled recorded as 0/off (registry schema requires top_k >= 0); min_p absent -> 0.0"
     }
   ],
   "vectors": [

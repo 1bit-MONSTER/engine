@@ -134,6 +134,7 @@ def main():
         "Qwen4-35B-A3B-UD-Q8_K_XL-Loom": ("93.7 %", "0.0180"),
         "Qwen3.8-Flash-Next-Halogen": ("89.9 %", "0.1844"),
         "Qwen3.6-35B-A3B-Strata": ("94.8 %", "0.0146"),
+        "Qwen3.6-35B-A3B-ROCmFP4-MTP": ("89.9 %", "0.0585"),
         "ZAYA1-8B-1bit": ("69.3 %", "0.5722"),
         "ZAYA1-8B-PM-1bit": ("69.3 %", "0.5722"),
     }

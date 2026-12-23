@@ -192,6 +192,13 @@ ENTRY_QUALITY_NOTES = {
     # instrument, 8 x 512 wikitext-2, CPU; same top-1 94.804 % (1934/2040; binomial SE 0.491, clustered
     # SE 0.831), mean KLD 0.014584, PPL 6.2222 vs 6.1918 against the full-precision BF16 base from
     # unsloth/Qwen3.6-35B-A3B-GGUF@a483e9e6.
+    # engine#3847 row measured 2026-12-23 on plunderstruck/Qwen3.6-35B-A3B-MTP-ROCmFP4-GGUF@fe537448
+    # Qwen3.6-35B-A3B-MTP-ROCmFP4-STRIX-embF16-headQ6.gguf (19,861,420,064 B, sha256 a6775c0f...):
+    # cl-closer's build-mb instrument, 16 x 512 wikitext-2, CPU; same top-1 89.853 % +- 0.473, mean KLD
+    # 0.058513 +- 0.002034, PPL(Q)/PPL(base) 1.035876 +- 0.006852 vs the 98.235 % control.
+    "Qwen3.6-35B-A3B-ROCmFP4-MTP": "below the 95 % same-top-1 bar: 89.9 % (16 x 512 wikitext-2, mean KLD 0.0585) "
+                                    "against the F32-activation reference built from the BF16 "
+                                    "unsloth/Qwen3.6-35B-A3B-GGUF (engine#3847)",
     "Qwen3.6-35B-A3B-Strata": "below the 95 % same-top-1 bar: 94.8 % (8 x 512 wikitext-2, mean KLD 0.0146) "
                                "against the full-precision BF16 base from unsloth/Qwen3.6-35B-A3B-GGUF@a483e9e6 "
                                "(engine#3847)",

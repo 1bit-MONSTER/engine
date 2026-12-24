@@ -1700,13 +1700,18 @@ def convert(source, out_path, use_range=False, allow_partial=False, chunk_expert
                                                         lo=lo, hi=hi):
                             out.write(quantise_q8_0(values))
                     return
+                if row["dtype"] == 23:
+                    # i4r_chunks iterates every expert itself and takes `rows` as the row range INSIDE
+                    # each expert. The per-expert band (e*per_expert+lo, e*per_expert+hi) wrote the
+                    # slice on e=0 and then re-read the whole expert stack for e>=1 for no output
+                    # (qwen38-flash-next-v2: 512 experts x 865 MB per gate/up slice, 512x over).
+                    for values in i4r_chunks(src, row, by_name, use_range=use_src,
+                                             chunk_experts=chunk_experts, jobs=JOBS, rows=(lo, hi)):
+                        out.write(quantise_q8_0(values))
+                    return
                 for e in range(experts):
                     band = (e * per_expert + lo, e * per_expert + hi)
-                    if row["dtype"] == 23:
-                        chunks = i4r_chunks(src, row, by_name, use_range=use_src,
-                                            chunk_experts=chunk_experts, jobs=JOBS, rows=band)
-                    else:
-                        chunks = ht_chunks(src, row, by_name, use_range=use_src, rows=band)
+                    chunks = ht_chunks(src, row, by_name, use_range=use_src, rows=band)
                     for values in chunks:
                         out.write(quantise_q8_0(values))
                 return
@@ -2917,6 +2922,55 @@ def self_test():
         assert len(got) == 1024, f"short body returned ({len(got)} of 1024 bytes)"
         assert len(calls) == 2, f"expected one retry, got {len(calls)} request(s)"
 
+    def a_dtype23_3d_slice_reads_the_expert_stack_once():
+        """A 3-D dtype-23 slice must be read once: `i4r_chunks` already iterates every expert and takes
+        `rows` as the row range inside each expert. Looping e=0..E-1 with `rows=(e*n+lo, e*n+hi)` wrote
+        the slice on e=0 and re-read the whole expert stack for e>=1 for no output."""
+        np = _numpy()
+        experts, per_expert, k = 2, 256, 128
+        codes = (np.arange(experts * per_expert * k // 2, dtype=np.uint64) % 253).astype(np.uint8)
+        scales = np.where(np.arange(experts * per_expert) % 3 == 0, 0.004, -0.002).astype("<f2")
+        su = np.where(np.arange(k) % 4 == 0, -1.0, 1.0).astype("<f2")
+        sv = np.where(np.arange(per_expert) % 7 == 0, -1.0, 1.0).astype("<f2")
+        weight = "layers.0.mlp.experts.gate_up_proj.weight"
+        su_name = "layers.0.mlp.experts.su"
+        sv_name = "layers.0.mlp.experts.gate_up_proj.svh"
+        payload = codes.tobytes() + b"\x00" * (_pad(codes.nbytes, 64) - codes.nbytes) + scales.tobytes()
+        path = synth([(weight, 23, (experts, per_expert, k), len(payload), 0),
+                      (su_name, 2, (k,), 2 * k, 0),
+                      (sv_name, 2, (per_expert,), 2 * per_expert, 0)])
+        _, table = H.read_container(path)
+        by = {r["name"]: r for r in table}
+        with open(path, "r+b") as f:
+            f.seek(by[weight]["offset"])
+            f.write(payload)
+            f.seek(by[su_name]["offset"])
+            f.write(su.tobytes())
+            f.seek(by[sv_name]["offset"])
+            f.write(sv.tobytes())
+        with tempfile.NamedTemporaryFile(suffix=".ref.gguf", delete=False) as f:
+            f.write(_gguf_head({"version": 2}, [], arch="qwen4exp",
+                               kv=[("general.architecture", GGUF_STRING, "qwen4exp")])[0])
+            ref = f.name
+        tmp.append(ref)
+        out = path + ".gguf"
+        tmp.append(out)
+        real_i4r = i4r_chunks
+        calls = []
+
+        def counting_i4r(*args, **kwargs):
+            calls.append(tuple(kwargs.get("rows") or ()))
+            yield from real_i4r(*args, **kwargs)
+
+        globals()["i4r_chunks"] = counting_i4r
+        try:
+            assert convert(path, out, arch="qwen4exp", ref=ref) == 0, "3-D dtype-23 slice converts"
+        finally:
+            globals()["i4r_chunks"] = real_i4r
+        infos, _, _ = read_gguf(out)
+        assert [i[0] for i in infos] == ["blk.0.ffn_gate_exps.weight", "blk.0.ffn_up_exps.weight"], infos
+        assert len(calls) == 2, f"i4r_chunks called {len(calls)} times for two slices; expected once each: {calls}"
+
     def head_identifies_the_container_not_just_its_tag():
         """`--resume` compares the head byte for byte, so the head has to name the container: two containers can
         share a tag, and the byte length plus the metadata digest are what tell them apart."""
@@ -3928,7 +3982,9 @@ def self_test():
              ("ht gate_up stack has its own tile layout (engine#4170)",
               ht_gate_up_stack_has_its_own_tile_layout, False),
              ("a short range read is retried, not accepted as payload",
-              a_short_range_read_is_retried, False)]
+              a_short_range_read_is_retried, False),
+             ("a dtype-23 3-D slice reads the expert stack once",
+              a_dtype23_3d_slice_reads_the_expert_stack_once, False)]
     for why, fn, want_raise in cases:
         ok, note = True, ""
         try:

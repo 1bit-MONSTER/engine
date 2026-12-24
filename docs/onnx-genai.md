@@ -221,9 +221,11 @@ is the ordinary GGUF one (`--device hrx` or `cpu`; `--device npu` is not a GGUF 
 package cannot be served by pointing the NPU loader at it.
 
 The detection is deliberately exclusive of the OGA packs (#3860): a directory carrying compiled
-`dd_metastate_*` programs is `1bit npu-pack`'s, and those are what `serve` must not repack. `--device npu` with a
-package is refused before anything is read, because the repack would make a GGUF only to be thrown away by the
-route check — and it would sweep the model cache doing it.
+`dd_metastate_*` programs at its root or one directory down (the 1.8 layouts keep them in `decoder/`), or a
+1.8 hybrid pack's `model.bin` with no Token `.fconst` (`app/oga_pack.h`), is `1bit npu-pack`'s, and those are
+what `serve` must not repack (engine#3861). `--device npu` with a package is refused before anything is read,
+because the repack would make a GGUF only to be thrown away by the route check — and it would sweep the model
+cache doing it.
 
 The whole route is inside `-DONEBIT_NPU_HOST`: a build without it has neither `1bit onnx-info` nor this repack, so
 `serve -m <package>` there is a directory it does not recognise rather than a feature that is broken.

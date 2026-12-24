@@ -79,6 +79,32 @@ int main() {
         write(oga / "dd_metastate_something.fconst", "x");
         check(!onebit::genai::is_package(oga.string()),
               "a directory carrying compiled dd_metastate_* programs is an OGA pack, not a GGUF source");
+
+        // engine#3861: the 1.8 layouts keep the compiled programs in decoder/, and a hybrid pack carries its
+        // matmul weights in model.bin with no Token .fconst. Both are OGA packs (app/oga_pack.h), and repacking
+        // one as an ORT GenAI package is what made `serve -m <1.8 hybrid pack> --device npu` refuse it as the
+        // wrong family.
+        const fs::path oga18 = root / "oga18";
+        write(oga18 / "genai_config.json", R"({"model":{"decoder":{"filename":"decoder/model.onnx"}}})");
+        write(oga18 / "decoder" / "model.onnx", "x");
+        write(oga18 / "decoder" / "dd_metastate_Llm_Token_MatMulNBits_2_0.fconst", "x");
+        check(!onebit::genai::is_package(oga18.string()),
+              "compiled programs one directory down (the 1.8 layout) are an OGA pack too, not a GGUF source");
+
+        const fs::path hybrid = root / "hybrid";
+        write(hybrid / "genai_config.json", R"({"model":{"decoder":{"filename":"model.onnx"}}})");
+        write(hybrid / "model.onnx", "x");
+        write(hybrid / "model.bin", "matmuls the importer does not read");
+        check(!onebit::genai::is_package(hybrid.string()),
+              "a 1.8 hybrid pack (model.bin, no Token .fconst) is an OGA pack, not an ORT GenAI package");
+
+        // Control: the same decoder layout with neither fact stays a package (the new exclusions are not a
+        // blanket refusal of subdirectory graphs).
+        const fs::path subdec = root / "subdec";
+        write(subdec / "genai_config.json", R"({"model":{"decoder":{"filename":"decoder/model.onnx"}}})");
+        write(subdec / "decoder" / "model.onnx", "x");
+        check(onebit::genai::is_package(subdec.string()),
+              "a decoder graph in a subdirectory with no programs and no model.bin is still a package");
     }
 
     // 2. repack once, reuse after

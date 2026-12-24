@@ -3,13 +3,13 @@
   "name": "lemonade",
   "upstream": "lemonade-sdk/lemonade",
   "fork": "1bit-MONSTER/lemonade",
-  "base": "f4080ebd4060f9fc0688336a6572a0db40c0acd6",
-  "base_name": "v2026.51.5",
-  "fork_ref": "a14683cd56337a4854a54806cdbdde2b4bc52c23",
+  "base": "de8703659375807591ec8e4ec0cee7c421f988a9",
+  "base_name": "v2026.52.0",
+  "fork_ref": "d1a54e13b4781f070f7d7cc92a6ceb09ae178ce1",
   "fork_branch": "main",
-  "engine_pin": "e6998351632608e81deafab067792fea6fdda4d3",
+  "engine_pin": "5eafd7f217a737c759933018ffe50c14121f0fed",
   "ignore_whitespace": true,
-  "notes": "Fork delta vs upstream release v2026.51.5; patches regenerated from base/fork_ref, not committed. Path-sliced first cut; hunk splits required before upstream PRs (see README).",
+  "notes": "Fork delta vs upstream release v2026.52.0; patches regenerated from base/fork_ref, not committed. Path-sliced first cut; hunk splits required before upstream PRs (see README).",
   "topics": [
     {
       "id": "01-generic-server-fixes",

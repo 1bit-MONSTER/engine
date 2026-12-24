@@ -497,10 +497,10 @@ index fc07dfbb91e83382b57e6f16416ff2c410041aa4..01a91eba5a26b10169879380e1910f57
    return (
      <div className="composer__readiness-anchor">
 diff --git a/src/app/src/components/ChatView.tsx b/src/app/src/components/ChatView.tsx
-index 385638908b0297508000fb849bf027fe2932f3a3..f17e371c6f700f45ba685c832c2cad6cc5c636a9 100644
+index f744423301dcd12b3715fdaa85aeaaaaa4ffaf5d..a72b255ad0b340a61b8aea13365af389c791fd7d 100644
 --- a/src/app/src/components/ChatView.tsx
 +++ b/src/app/src/components/ChatView.tsx
-@@ -4623,7 +4623,7 @@ ${index}`;
+@@ -4652,7 +4652,7 @@ ${index}`;
                  <ChatReadinessProgress
                    modelName={progressModelName}
                    recipe={progressRecipe}

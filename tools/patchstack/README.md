@@ -33,9 +33,9 @@ results.
 - `patchstack.py` — manifest validator, patch exporter, tree-equality proof,
   and topic-by-topic replay/report.
 - `manifests/lemonade.json` — Lemonade fork delta on upstream release
-  `v2026.51.5` (`f4080ebd4060f9fc0688336a6572a0db40c0acd6`), fork ref
-  `a14683cd56337a4854a54806cdbdde2b4bc52c23`, engine pin
-  `e6998351632608e81deafab067792fea6fdda4d3`; 9 topics, 126 files.
+  `v2026.52.0` (`de8703659375807591ec8e4ec0cee7c421f988a9`), fork ref
+  `d1a54e13b4781f070f7d7cc92a6ceb09ae178ce1`, engine pin
+  `5eafd7f217a737c759933018ffe50c14121f0fed`; 9 topics, 126 files.
 - `manifests/llama.cpp.json` — llama.cpp fork delta on merge base
   `1579b02545274244eb159d204218d8dfab37baf0`, fork ref
   `e4e9fc057c9b24238acf605fdccb2bfc39e83b8c`, engine pin
@@ -81,11 +81,11 @@ results.
   "name": "lemonade",
   "upstream": "lemonade-sdk/lemonade",
   "fork": "1bit-MONSTER/lemonade",
-  "base": "f4080ebd4060f9fc0688336a6572a0db40c0acd6",
-  "base_name": "v2026.51.5",
-  "fork_ref": "a14683cd56337a4854a54806cdbdde2b4bc52c23",
+  "base": "de8703659375807591ec8e4ec0cee7c421f988a9",
+  "base_name": "v2026.52.0",
+  "fork_ref": "d1a54e13b4781f070f7d7cc92a6ceb09ae178ce1",
   "fork_branch": "main",
-  "engine_pin": "e6998351632608e81deafab067792fea6fdda4d3",
+  "engine_pin": "5eafd7f217a737c759933018ffe50c14121f0fed",
   "ignore_whitespace": true,
   "notes": "optional provenance / split notes",
   "topics": [

@@ -1,5 +1,5 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index f38198beb798d8f8ded65581536b504a079ea24a..d1c69397d39e76ede9df4fdbf9085d099b26dffe 100644
+index 2ef322564380bfb93c534c011c9fce2c8b0c85fc..f82a338ae4a56144cbde49cbef36ad66ee30872c 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
 @@ -244,8 +244,15 @@ set(LEMON_BACKENDS
@@ -26,7 +26,7 @@ index f38198beb798d8f8ded65581536b504a079ea24a..d1c69397d39e76ede9df4fdbf9085d09
      src/cpp/server/router.cpp
      src/cpp/server/global_vram_monitor.cpp
      src/cpp/server/eviction_engine.cpp
-@@ -2816,6 +2824,83 @@ if(BUILD_TESTING AND EXISTS "${_BACKEND_MODE_CONTRACT_TEST_SRC}")
+@@ -2868,6 +2876,83 @@ if(BUILD_TESTING AND EXISTS "${_BACKEND_MODE_CONTRACT_TEST_SRC}")
      add_cpp_ci_test(BackendModeContractTest CI ON COMMAND test_backend_mode_contract)
  endif()
  
@@ -110,7 +110,7 @@ index f38198beb798d8f8ded65581536b504a079ea24a..d1c69397d39e76ede9df4fdbf9085d09
  # The container backends spec's Command Contract and setup checks, against a fake
  # Podman/Docker host, plus every container backend's policy and pin.
  set(_CONTAINER_MANAGER_TEST_SRC "${CMAKE_CURRENT_SOURCE_DIR}/test/cpp/test_container_manager.cpp")
-@@ -3129,6 +3214,25 @@ if(BUILD_TESTING AND EXISTS "${_ROUTING_ENGINE_TEST_SRC}")
+@@ -3202,6 +3287,25 @@ if(BUILD_TESTING AND EXISTS "${_ROUTING_ENGINE_TEST_SRC}")
      add_cpp_ci_test(RoutingPolicyEngineTest CI ON COMMAND test_routing_policy_engine)
  endif()
  
@@ -136,7 +136,7 @@ index f38198beb798d8f8ded65581536b504a079ea24a..d1c69397d39e76ede9df4fdbf9085d09
  # Routing policy parser (issue #2383): collection.router JSON -> RoutePolicy,
  # schema/parser key parity, component resolution, and validation errors.
  set(_ROUTING_PARSER_TEST_SRC
-@@ -4050,6 +4154,13 @@ if(BUILD_TESTING AND EXISTS "${_PIP_DL_PARSER_TEST_SRC}")
+@@ -4132,6 +4236,13 @@ if(BUILD_TESTING AND EXISTS "${_PIP_DL_PARSER_TEST_SRC}")
      add_cpp_ci_test(PipDownloadParserTest CI ON COMMAND test_pip_download_parser)
  endif()
  
@@ -150,7 +150,7 @@ index f38198beb798d8f8ded65581536b504a079ea24a..d1c69397d39e76ede9df4fdbf9085d09
  set(_GFX_ARCH_GATING_TEST_SRC "${CMAKE_CURRENT_SOURCE_DIR}/test/cpp/test_gfx_arch_gating.cpp")
  if(BUILD_TESTING AND EXISTS "${_GFX_ARCH_GATING_TEST_SRC}")
      add_executable(test_gfx_arch_gating test/cpp/test_gfx_arch_gating.cpp)
-@@ -4241,6 +4352,13 @@ if(BUILD_TESTING AND EXISTS "${_ANTHROPIC_ERROR_TEST_SRC}")
+@@ -4324,6 +4435,13 @@ if(BUILD_TESTING AND EXISTS "${_ANTHROPIC_ERROR_TEST_SRC}")
      add_cpp_ci_test(AnthropicErrorTest CI ON COMMAND test_anthropic_error)
  endif()
  
@@ -164,7 +164,7 @@ index f38198beb798d8f8ded65581536b504a079ea24a..d1c69397d39e76ede9df4fdbf9085d09
  set(_ANTHROPIC_THINKING_TEST_SRC "${CMAKE_CURRENT_SOURCE_DIR}/test/cpp/test_anthropic_thinking_stream.cpp")
  if(BUILD_TESTING AND EXISTS "${_ANTHROPIC_THINKING_TEST_SRC}")
      add_executable(test_anthropic_thinking_stream test/cpp/test_anthropic_thinking_stream.cpp)
-@@ -4262,6 +4380,13 @@ if(BUILD_TESTING AND EXISTS "${_OLLAMA_OUTPUT_TEST_SRC}")
+@@ -4345,6 +4463,13 @@ if(BUILD_TESTING AND EXISTS "${_OLLAMA_OUTPUT_TEST_SRC}")
      add_cpp_ci_test(OllamaOutputTest CI ON COMMAND test_ollama_output)
  endif()
  
@@ -178,7 +178,7 @@ index f38198beb798d8f8ded65581536b504a079ea24a..d1c69397d39e76ede9df4fdbf9085d09
  set(_OLLAMA_GENERATE_CHUNK_TEST_SRC "${CMAKE_CURRENT_SOURCE_DIR}/test/cpp/test_ollama_generate_chunk.cpp")
  if(BUILD_TESTING AND EXISTS "${_OLLAMA_GENERATE_CHUNK_TEST_SRC}")
      add_executable(test_ollama_generate_chunk test/cpp/test_ollama_generate_chunk.cpp)
-@@ -4367,6 +4492,15 @@ if(BUILD_TESTING AND EXISTS "${_ROUTING_HELPER_RECONCILE_TEST_SRC}")
+@@ -4450,6 +4575,15 @@ if(BUILD_TESTING AND EXISTS "${_ROUTING_HELPER_RECONCILE_TEST_SRC}")
                      COMMAND test_routing_helper_reconcile)
  endif()
  
@@ -208,7 +208,7 @@ index a9f27091cce09ca529f4676be4ab9bdb2940fb25..6c5c1e3b203de16b0f3075d1f67d297d
  
  using BackendCreateFn = std::unique_ptr<WrappedServer> (*)(const BackendContext&);
 diff --git a/src/cpp/include/lemon/backends/llamacpp/llamacpp_server.h b/src/cpp/include/lemon/backends/llamacpp/llamacpp_server.h
-index 94b539379817ecd066e405dde85ae5cdc097a3cd..cfba6a06f6f7de8c7e57cdfed72886efae5cc06c 100644
+index 3c22a0498f0842775bb4c6efbfa4c4f7243485e6..7d97328dfcd163de4bdb6132e416d9b425479559 100644
 --- a/src/cpp/include/lemon/backends/llamacpp/llamacpp_server.h
 +++ b/src/cpp/include/lemon/backends/llamacpp/llamacpp_server.h
 @@ -61,6 +61,12 @@ public:
@@ -222,10 +222,10 @@ index 94b539379817ecd066e405dde85ae5cdc097a3cd..cfba6a06f6f7de8c7e57cdfed72886ef
 +    void set_decision_model_state(const ModelInfo& model_info, int encoder_max_input_tokens);
 +
  private:
-     // llama-server echoes the local .gguf path it was launched with (`-m <path>`)
-     // in the OpenAI `model` field. Rewrite it to the client-facing model id so
+     // Checks that llama-server started `requests` slots of `ctx_size` tokens
+     // (when more than one was asked for) and records what /health reports.
 diff --git a/src/cpp/include/lemon/router.h b/src/cpp/include/lemon/router.h
-index 59760c752fba16f5ef6b7ff3623759231f8f49ba..894d589bd8a2ee9acfde4a4777767f9757874160 100644
+index 229b5bcd3ba8eb9a9a9b1fa997bf98535fbff4ed..a4f94a205636276449d251e1ebf648cc1f03b163 100644
 --- a/src/cpp/include/lemon/router.h
 +++ b/src/cpp/include/lemon/router.h
 @@ -1,6 +1,7 @@
@@ -278,7 +278,7 @@ index 59760c752fba16f5ef6b7ff3623759231f8f49ba..894d589bd8a2ee9acfde4a4777767f97
  
      // Keep transient policy helpers eligible for residency while an ad-hoc
      // policy is being evaluated. The lease releases them when evaluation ends.
-@@ -301,6 +316,8 @@ public:
+@@ -311,6 +326,8 @@ public:
      void end_exclusive();
  
      std::map<std::string, bool> snapshot_loaded_models() const;
@@ -287,7 +287,7 @@ index 59760c752fba16f5ef6b7ff3623759231f8f49ba..894d589bd8a2ee9acfde4a4777767f97
      std::map<std::string, json> unload_job_models(const std::map<std::string, int>& owned_live,
                                                    const std::map<std::string, bool>& snapshot_pins);
      int loaded_model_pid(const std::string& model_name) const;
-@@ -358,6 +375,11 @@ private:
+@@ -368,6 +385,14 @@ private:
      std::thread::id exclusive_owner_;
      std::condition_variable exclusive_cv_;
      void wait_for_slot_clearance(std::unique_lock<std::mutex>& lock);
@@ -295,11 +295,14 @@ index 59760c752fba16f5ef6b7ff3623759231f8f49ba..894d589bd8a2ee9acfde4a4777767f97
 +    // client alive while the exclusive section is the blocker, and polling `cancel` so a caller that stopped waiting
 +    // stops blocking here. Returns false when the tick says the client is gone or `cancel` is set.
 +    bool wait_for_load_slot(std::unique_lock<std::mutex>& lock, const HoldWaitTick& on_hold_wait,
-+                            std::atomic<bool>* cancel = nullptr);
++                            std::atomic<bool>* cancel = nullptr,
++                            WrappedServer** reusable = nullptr,
++                            const std::string* reusable_model = nullptr,
++                            ResidencyClass reusable_residency = ResidencyClass::Standard);
  
      std::unique_ptr<GlobalVramMonitor> vram_monitor_;
      std::unique_ptr<EvictionEngine> eviction_engine_;
-@@ -387,7 +409,8 @@ private:
+@@ -397,7 +422,8 @@ private:
      bool ensure_loaded_model_residency_canonical(
          const std::string& canonical_model_name,
          LoadPurpose load_purpose,
@@ -435,10 +438,10 @@ index 8edc4d333a9314f2777cfbe8aad73ec3bda72d0f..938966ec79d495dd0cfd4fd5ace7cea5
  
  } // namespace lemon
 diff --git a/src/cpp/resources/backend_versions.json b/src/cpp/resources/backend_versions.json
-index 956db42ebcd1b6613a0a2c25f996f530ae9a13a1..7e6737caa0e1fe30b677d4d7154d9b184551af0e 100644
+index ebd45e89a5bb1ee5b250a9d2eaeb1ada787b2bd4..fc9d244089e6bdb471f07fd159bb3e2bb64e35dd 100644
 --- a/src/cpp/resources/backend_versions.json
 +++ b/src/cpp/resources/backend_versions.json
-@@ -96,6 +96,11 @@
+@@ -94,6 +94,11 @@
          "v0.40.0": {
            "gufo-v0.40.0-windows-x86_64.zip": "sha256:0bd8fb79a800366dbce4d7bce344d02d9eacaa06fe29e2a97b9c742e4aab523e"
          }
@@ -450,7 +453,7 @@ index 956db42ebcd1b6613a0a2c25f996f530ae9a13a1..7e6737caa0e1fe30b677d4d7154d9b18
        }
      },
      "vllm": {
-@@ -108,6 +113,13 @@
+@@ -111,6 +116,13 @@
      "modelscope": {
        "comment": "Generated; do not edit by hand. SHA-256 of every file backend_source=modelscope can download: checksums.modelscope.github.<owner/repo>.<tag>.<asset> from GitHub's published digests, checksums.modelscope.therock.<version>.<tarball> hashed from stable.repo.amd.com. A ModelScope download without an entry here (or in checksums.github) is refused; GitHub downloads ignore this section.",
        "github": {
@@ -464,8 +467,8 @@ index 956db42ebcd1b6613a0a2c25f996f530ae9a13a1..7e6737caa0e1fe30b677d4d7154d9b18
          "Niko1221/Strata": {
            "v0.2.13": {
              "SHA256SUMS.txt": "sha256:d25f46a5088b01da4e98fdbd54054d7b1bf55e7748cf4c4f23d41c33c8bcb116",
-@@ -172,11 +184,6 @@
-             "flm-setup.msi": "sha256:305c08d601091dc20e992d8215fd04188ddea22ed6ffa4992dffad26a17e498a"
+@@ -175,11 +187,6 @@
+             "flm-setup.msi": "sha256:38e5a45fe260151bfcadf078d30ae2b4bdb9ec636afc1e4f5c00c1bdea966040"
            }
          },
 -        "ROCm/ggml-staging-automation": {
@@ -474,9 +477,21 @@ index 956db42ebcd1b6613a0a2c25f996f530ae9a13a1..7e6737caa0e1fe30b677d4d7154d9b18
 -          }
 -        },
          "ggml-org/llama.cpp": {
-           "b12973": {
-             "cudart-llama-b12973-bin-ubuntu-cuda-12.8-x64.tar.gz": "sha256:3e17b4e70e317ae2074fa100e1483526e9666b557eea2b7ec156a0f5d231738b",
-@@ -559,7 +566,7 @@
+           "b13171": {
+             "cudart-llama-b13171-bin-ubuntu-cuda-12.8-x64.tar.gz": "sha256:ae71fc04fd352174d58f64280ffec8fef0b082e78abab54cf32b711581878699",
+@@ -525,6 +532,11 @@
+             "trellis-vulkan-linux-x64.tar.gz": "sha256:8c2ed7f76ab9f09d3e24dae82b1a52a75d308e853bdfd289e26d57b1f422f33b",
+             "trellis-vulkan-windows-x64.zip": "sha256:d6c70678635f5367f9aa93261e9310e7c0c327ca8395399cf2ef869ccc2e72ba"
+           }
++        },
++        "ROCm/ggml-staging-automation": {
++          "hrx-b129": {
++            "llama-hrx-b129-bin-manylinux-hrx-x64.tar.gz": "sha256:309e124c2c532980c5541cc2857f187a2a3f5cc82b781d01c05ebb498b524058"
++          }
+         }
+       },
+       "therock": {
+@@ -560,7 +572,7 @@
      "halobox": "rocm-10.0-strix-llama@sha256:ef4519cd4d51a7f3c1e284434df0f9b5bbac009a03cfb82b33d69c60b42ff454"
    },
    "llamacpp-hrx": {
@@ -485,7 +500,7 @@ index 956db42ebcd1b6613a0a2c25f996f530ae9a13a1..7e6737caa0e1fe30b677d4d7154d9b18
    },
    "whispercpp": {
      "cpu": "v1.8.4",
-@@ -717,5 +724,9 @@
+@@ -719,5 +731,9 @@
      "vulkan": "v0.3.0",
      "cuda": "v0.3.0"
    },
@@ -497,10 +512,10 @@ index 956db42ebcd1b6613a0a2c25f996f530ae9a13a1..7e6737caa0e1fe30b677d4d7154d9b18
 +  }
  }
 diff --git a/src/cpp/resources/defaults.json b/src/cpp/resources/defaults.json
-index fa996e803ae7e4fabc0d404e6b19d5eb651b5697..48e6190a48e60874480b4c4a5be60fce811a98b0 100644
+index c2a8e2e916bcdd51594aa7a32a0fa1e0f4bd08e1..b76e327941fe01f7835294efe2d1e377090d3093 100644
 --- a/src/cpp/resources/defaults.json
 +++ b/src/cpp/resources/defaults.json
-@@ -73,6 +73,10 @@
+@@ -75,6 +75,10 @@
    },
    "no_fetch_executables": false,
    "offline": false,
@@ -556,10 +571,10 @@ index cd5d5abe6ccae1a9000857370473c0756afcf651..feb60b8ee0dc33c427d212a9351dca78
    },
    "decision.schema.json": {
 diff --git a/src/cpp/server/backends/llamacpp/llamacpp_server.cpp b/src/cpp/server/backends/llamacpp/llamacpp_server.cpp
-index a7c2e7d1b8f5322e6e500338130cae49837fdf45..be35bebb6374d5d84f89e73cdaaf73ff4b9ccdcc 100644
+index a98efbcbb6e17300022e915d1f3860ca47b32af5..1de60e30c099ae7c1702b59f1cb79df9218864c3 100644
 --- a/src/cpp/server/backends/llamacpp/llamacpp_server.cpp
 +++ b/src/cpp/server/backends/llamacpp/llamacpp_server.cpp
-@@ -817,6 +817,18 @@ json LlamaCppServer::reranking(const json& request) {
+@@ -908,6 +908,18 @@ json LlamaCppServer::reranking(const json& request) {
      return forward_request("/v1/rerank", request);
  }
  
@@ -651,7 +666,7 @@ index 9397bf3e26855396dbbdc7a83a4573825c6916fc..7e76c6f9ef230cc8f40a95091d21531e
                  filter_reason = oss.str();
              }
 diff --git a/src/cpp/server/router.cpp b/src/cpp/server/router.cpp
-index 5710d9a26589551aed454022848251e384276e6e..df4e8fb997c563e3779176cf80055c2a3d001909 100644
+index a77e2de69afe17352df34fc862cbcd42e9d83bd2..2dea551acfe5a6bfe63772484b26fc51f5693b5f 100644
 --- a/src/cpp/server/router.cpp
 +++ b/src/cpp/server/router.cpp
 @@ -1,9 +1,13 @@
@@ -668,7 +683,7 @@ index 5710d9a26589551aed454022848251e384276e6e..df4e8fb997c563e3779176cf80055c2a
  #include "lemon/backends/fastflowlm/fastflowlm_server.h"
  #include "lemon/backends/ryzenai/ryzenai_server.h"
  #include "lemon/backends/whispercpp/whispercpp_server.h"
-@@ -329,6 +333,32 @@ static bool is_unmetered_recipe(const std::string& recipe) {
+@@ -331,6 +335,32 @@ static bool is_unmetered_recipe(const std::string& recipe) {
      return slot_policy_for_recipe(recipe) == SlotPolicy::Unmetered;
  }
  
@@ -701,7 +716,7 @@ index 5710d9a26589551aed454022848251e384276e6e..df4e8fb997c563e3779176cf80055c2a
  // Non-streaming responses report counts and speed in backend-specific places: llama.cpp in a
  // "timings" block, FLM and OpenAI-style backends inside "usage".
  static nlohmann::json usage_and_speed(const json& response, telemetry::InferenceSpan& span) {
-@@ -451,25 +481,26 @@ void Router::transition_server_residency_locked(
+@@ -453,35 +483,29 @@ void Router::transition_server_residency_locked(
  bool Router::ensure_loaded_model_residency(
      const std::string& model_name,
      LoadPurpose load_purpose,
@@ -723,21 +738,33 @@ index 5710d9a26589551aed454022848251e384276e6e..df4e8fb997c563e3779176cf80055c2a
          residency_class_for_load_purpose(load_purpose);
  
      std::unique_lock<std::mutex> lock(load_mutex_);
+     WrappedServer* reusable = nullptr;
 -    const bool ready = wait_unless_canceled(load_cv_, lock, [&] {
--        return !is_loading_ &&
--               (!exclusive_active_ ||
--                exclusive_owner_ == std::this_thread::get_id());
+-        if (exclusive_active_ && exclusive_owner_ != std::this_thread::get_id()) {
+-            return false;
+-        }
+-        if (!is_loading_) return true;
+-
+-        auto* existing = find_server_by_model_name(canonical_model_name);
+-        if (existing && existing->is_backend_alive() &&
+-            existing->get_residency_class() == requested_residency_class) {
+-            reusable = existing;
+-            return true;
+-        }
+-        return false;
 -    }, cancel);
 -    if (!ready) throw std::runtime_error("load cancelled");
-+    if (!wait_for_load_slot(lock, on_hold_wait, cancel)) {
++    if (!wait_for_load_slot(lock, on_hold_wait, cancel,
++                            &reusable, &canonical_model_name,
++                            requested_residency_class)) {
 +        throw std::runtime_error(cancel != nullptr && cancel->load()
 +                                     ? "load cancelled"
 +                                     : "the client stopped waiting for the model slots");
 +    }
  
-     prune_unavailable_servers_locked();
- 
-@@ -901,6 +932,11 @@ std::unique_ptr<WrappedServer> Router::create_backend_server(const ModelInfo& mo
+     if (reusable) {
+         reusable->update_access_time();
+@@ -918,6 +942,11 @@ std::unique_ptr<WrappedServer> Router::create_backend_server(const ModelInfo& mo
      ctx.backend_manager = backend_manager_;
      ctx.cloud_registry = cloud_registry_;
      ctx.model_info = &model_info;
@@ -749,7 +776,7 @@ index 5710d9a26589551aed454022848251e384276e6e..df4e8fb997c563e3779176cf80055c2a
  
      // The backend registry binds each recipe to its create() (see LEMON_BACKENDS).
      std::unique_ptr<WrappedServer> new_server = backends::create_server(model_info.recipe, ctx);
-@@ -918,6 +954,11 @@ std::unique_ptr<WrappedServer> Router::create_backend_server(const ModelInfo& mo
+@@ -935,6 +964,11 @@ std::unique_ptr<WrappedServer> Router::create_backend_server(const ModelInfo& mo
  
  bool Router::begin_exclusive(std::atomic<bool>* cancel) {
      std::unique_lock<std::mutex> lock(load_mutex_);
@@ -761,7 +788,7 @@ index 5710d9a26589551aed454022848251e384276e6e..df4e8fb997c563e3779176cf80055c2a
      exclusive_active_ = true;
      exclusive_owner_ = std::this_thread::get_id();
      while (true) {
-@@ -957,6 +998,62 @@ void Router::end_exclusive() {
+@@ -974,6 +1008,76 @@ void Router::end_exclusive() {
      load_cv_.notify_all();
  }
  
@@ -772,10 +799,24 @@ index 5710d9a26589551aed454022848251e384276e6e..df4e8fb997c563e3779176cf80055c2a
 +
 +bool Router::wait_for_load_slot(std::unique_lock<std::mutex>& lock,
 +                                const HoldWaitTick& on_hold_wait,
-+                                std::atomic<bool>* cancel) {
++                                std::atomic<bool>* cancel,
++                                WrappedServer** reusable,
++                                const std::string* reusable_model,
++                                ResidencyClass reusable_residency) {
 +    auto ready = [&] {
-+        return !is_loading_ &&
-+               (!exclusive_active_ || exclusive_owner_ == std::this_thread::get_id());
++        if (exclusive_active_ && exclusive_owner_ != std::this_thread::get_id()) {
++            return false;
++        }
++        if (!is_loading_) return true;
++        if (reusable && reusable_model) {
++            auto* existing = find_server_by_model_name(*reusable_model);
++            if (existing && existing->is_backend_alive() &&
++                existing->get_residency_class() == reusable_residency) {
++                *reusable = existing;
++                return true;
++            }
++        }
++        return false;
 +    };
 +    // A request parked by a hold is otherwise silent on the wire, so its first keepalive goes out as soon as the
 +    // exclusive section is what it waits for, and one more every kHoldWaitTickInterval after that.
@@ -824,7 +865,7 @@ index 5710d9a26589551aed454022848251e384276e6e..df4e8fb997c563e3779176cf80055c2a
  void Router::wait_for_slot_clearance(std::unique_lock<std::mutex>& lock) {
      exclusive_cv_.wait(lock, [&] {
          return !exclusive_active_ || exclusive_owner_ == std::this_thread::get_id();
-@@ -1003,6 +1100,25 @@ std::map<std::string, json> Router::unload_job_models(const std::map<std::string
+@@ -1020,6 +1124,25 @@ std::map<std::string, json> Router::unload_job_models(const std::map<std::string
      return captured;
  }
  
@@ -850,7 +891,7 @@ index 5710d9a26589551aed454022848251e384276e6e..df4e8fb997c563e3779176cf80055c2a
  int Router::loaded_model_pid(const std::string& model_name) const {
      std::lock_guard<std::mutex> lock(load_mutex_);
      WrappedServer* server = find_server_by_model_name(resolve_model_name(model_name));
-@@ -1021,7 +1137,8 @@ void Router::load_model(const std::string& model_name,
+@@ -1038,7 +1161,8 @@ void Router::load_model(const std::string& model_name,
                          bool allow_reload_on_option_change,
                          std::optional<bool> pinned,
                          LoadPurpose load_purpose,
@@ -860,7 +901,7 @@ index 5710d9a26589551aed454022848251e384276e6e..df4e8fb997c563e3779176cf80055c2a
      if (!is_router_collection_recipe(model_info.recipe) &&
          has_label(model_info.labels, "on-demand")) {
          throw ModelLoadRefusedException("On-demand models do not support persistent loading");
-@@ -1041,11 +1158,11 @@ void Router::load_model(const std::string& model_name,
+@@ -1058,11 +1182,11 @@ void Router::load_model(const std::string& model_name,
      // LOAD SERIALIZATION STRATEGY (from spec: point #2 in Additional Considerations)
      std::unique_lock<std::mutex> lock(load_mutex_);
  
@@ -877,7 +918,7 @@ index 5710d9a26589551aed454022848251e384276e6e..df4e8fb997c563e3779176cf80055c2a
  
      is_loading_ = true;
  
-@@ -1173,14 +1290,14 @@ void Router::load_model(const std::string& model_name,
+@@ -1176,14 +1300,14 @@ void Router::load_model(const std::string& model_name,
          //   CoexistByType (flm): coexist with other FLM types (max 1 per type),
          //                but evict exclusive-NPU peers.
          // Standard/Unmetered backends share no device exclusivity.
@@ -894,7 +935,7 @@ index 5710d9a26589551aed454022848251e384276e6e..df4e8fb997c563e3779176cf80055c2a
                          should_reject_residency_displacement(
                              requested_residency_class,
                              server->get_residency_class())) {
-@@ -1190,10 +1307,55 @@ void Router::load_model(const std::string& model_name,
+@@ -1193,10 +1317,55 @@ void Router::load_model(const std::string& model_name,
                              model_info.recipe + " requires exclusive NPU access");
                      }
                  }
@@ -953,7 +994,7 @@ index 5710d9a26589551aed454022848251e384276e6e..df4e8fb997c563e3779176cf80055c2a
                  }
                  break;
              }
-@@ -1203,9 +1365,7 @@ void Router::load_model(const std::string& model_name,
+@@ -1206,9 +1375,7 @@ void Router::load_model(const std::string& model_name,
                  //    whisper-on-npu. Collect first; evict_server mutates loaded_servers_.
                  std::vector<WrappedServer*> exclusive_peers;
                  for (const auto& server : loaded_servers_) {
@@ -964,7 +1005,7 @@ index 5710d9a26589551aed454022848251e384276e6e..df4e8fb997c563e3779176cf80055c2a
                          if (should_reject_residency_displacement(
                                  requested_residency_class,
                                  server->get_residency_class())) {
-@@ -1274,9 +1434,11 @@ void Router::load_model(const std::string& model_name,
+@@ -1280,9 +1447,11 @@ void Router::load_model(const std::string& model_name,
          // all (get_available_memory_gb() == 0, e.g. some Windows NPU/iGPU
          // systems), so gate on known-low memory to avoid rejecting large models
          // on high-memory machines where the driver overhead would fit fine.
@@ -977,7 +1018,7 @@ index 5710d9a26589551aed454022848251e384276e6e..df4e8fb997c563e3779176cf80055c2a
              && get_available_memory_gb(model_info.device) > 0) {
              throw std::runtime_error(
                  "Not enough memory to load " + canonical_model_name
-@@ -1872,12 +2034,21 @@ auto Router::execute_inference(const json& request, Func&& inference_func) -> de
+@@ -1980,12 +2149,21 @@ auto Router::execute_inference(const json& request, Func&& inference_func) -> de
          try {
              auto response = inference_func(server);
  
@@ -1003,10 +1044,10 @@ index 5710d9a26589551aed454022848251e384276e6e..df4e8fb997c563e3779176cf80055c2a
              if (attempt == 0 && watchdog_reset) {
                  restart_options = server->get_recipe_options();
 diff --git a/src/cpp/server/routes/openai/text/chat_completions.cpp b/src/cpp/server/routes/openai/text/chat_completions.cpp
-index b2a23c20af4202c05ebfc16f851cab6fa8023ded..8c7e6621e1a83d0284c3b5ba82c3f01e035b7306 100644
+index 58fd9283c5b4faacccdf32f4eb1f118b0d119915..998d66f4fcefc89a21ff626eee0d2913d870ca6c 100644
 --- a/src/cpp/server/routes/openai/text/chat_completions.cpp
 +++ b/src/cpp/server/routes/openai/text/chat_completions.cpp
-@@ -266,6 +266,8 @@ public:
+@@ -290,6 +290,8 @@ public:
  protected:
      const RouteArg& model_arg() const override { return model_loading::kModel; }
  
@@ -1220,7 +1261,7 @@ index 8590031736c439f1b295d9a85bd13eaf3b8d3ece..440a2c1b0ddbaa029d1691a1c5ea1d37
  
  void RuntimeConfig::set_host_override(std::optional<std::string> override_val) {
 diff --git a/src/cpp/server/server.cpp b/src/cpp/server/server.cpp
-index 4ed73b00d4b1122bb422a0ec9b23e2ec5ca54dda..829750148015261503df70fa0164aecd30006288 100644
+index b5d8e456f8e3fa07820c10a0f1a6cc19d12ce00d..3c6f623c86dc1e87b86c2cbfe3ecd5b22e9a74b0 100644
 --- a/src/cpp/server/server.cpp
 +++ b/src/cpp/server/server.cpp
 @@ -8,6 +8,7 @@
@@ -1239,7 +1280,7 @@ index 4ed73b00d4b1122bb422a0ec9b23e2ec5ca54dda..829750148015261503df70fa0164aecd
  void register_lemonade_videos_routes(RouteRegistry& registry, ServerContext& ctx);
  void register_llamacpp_routes(RouteRegistry& registry, ServerContext& ctx);
  void register_router_routes(RouteRegistry& registry, ServerContext& ctx);
-@@ -265,6 +267,20 @@ Server::Server(std::shared_ptr<RuntimeConfig> config,
+@@ -266,6 +268,20 @@ Server::Server(std::shared_ptr<RuntimeConfig> config,
          cache_dir, config_dir, lemon::jobs::build_op_registry(JobOps::build(ctx_)));
      ctx_.job_manager = job_manager_.get();
  
@@ -1260,7 +1301,7 @@ index 4ed73b00d4b1122bb422a0ec9b23e2ec5ca54dda..829750148015261503df70fa0164aecd
      LOG(DEBUG, "Server") << "Debug logging enabled - subprocess output will be visible" << std::endl;
  
      registry_ = std::make_unique<RouteRegistry>();
-@@ -283,6 +299,7 @@ Server::Server(std::shared_ptr<RuntimeConfig> config,
+@@ -284,6 +300,7 @@ Server::Server(std::shared_ptr<RuntimeConfig> config,
      register_lemonade_backends_routes(*registry_, ctx_);
      register_lemonade_system_routes(*registry_, ctx_);
      register_lemonade_jobs_routes(*registry_, ctx_);

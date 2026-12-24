@@ -2279,3 +2279,36 @@ per-loop KV cache or `last_loop`), a loader group for the lambda/suv/s_gate tens
 No GGUF repack of Dory 1.0 exists on HF today; fix/gguf repacks only exist for the unrelated 2024
 `mistral-dory-12b` models. Recorded as reviewed, `watch: "report"`; revisit if a backend ports the converter or a
 repack appears.
+
+## 2026-12-24: `GlmLoopForConditionalGeneration` and `Dory2ForCausalLM` — two looped decoders with open upstream PRs, not aliases (engine#4847)
+
+The 2026-12-24 census left two `!! UNCOVERED` classes, both looped decoders whose upstream llama.cpp support is an
+open PR rather than a merged backend (engine#4847). Neither is an alias of a mapped family, and neither is in the
+pinned backend (`registry/sources`: fork `21d201d75`), so both are recorded as reviewed, `watch: "report"`.
+
+**`GlmLoopForConditionalGeneration` (GLM-5.4; 11 models in the 2026-12-24 census; watcher alert
+`0xSero/GLM-5.4-EXL3-3.05bpw`).** Official `zai-org/GLM-5.4` (2026-12-01, transformers 5.28.0, mxfp8 e4m3):
+`model_type: glm_loop`, text config hidden 6144 / intermediate 12288 / moe_intermediate 2048, vocab 154880, 78
+layers = 26 prelude + 28 recurrent x 2 loop cycles + 24 coda, 64 heads / 64 KV, 256 routed experts / 8 per token,
+layer_types all `indexed_attention` (DSA indexer topk 2048, full+shared pattern), `loop_swa_window` 128, 1 nextn
+predict layer, plus a `glm_loop_vision` tower (depth 24, hidden 1024, image_size 448). GGUF repacks exist with
+`general.architecture` `glm-loop` (`AtomicChat/GLM-5.4-GSQ-RCO-GGUF`, `ahnafnafee/GLM-5.4-Uncensored-GGUF`), built
+against the unmerged Atomic Bot fork. No pinned or upstream converter registers the class: the pinned fork
+`21d201d75`, fork main and `ggml-org/llama.cpp` master have no `glm-loop`/`glm_loop`, and Transformers main has
+no `GlmLoopForConditionalGeneration`. Upstream support is open PR `ggml-org/llama.cpp#35707` (28 layers run twice,
+separate attention state per pass). Real support = that port plus the vision tower route.
+
+**`Dory2ForCausalLM` (NVIDIA Nemotron-Labs Dory 2.0 4B; 25 models in the 2026-12-24 census; watcher alert
+`javiermtinez/NVIDIA-Nemotron-Labs-Dory2.0-4B-BF16-abliterated`).** Official
+`nvidia/NVIDIA-Nemotron-Labs-Dory2.0-4B-BF16` (2026-12-20, bfloat16, 2 shards): `model_type: dory2`, hidden 3072,
+intermediate 12288, 52 layers = 14 input + 24 recurrent x 4 loops + 14 output, relu2, 24 heads / 8 KV, head_dim
+128, vocab 131072, max_position 262144, Gated DeltaProduct linear attention plus full attention (householder 3,
+key/value dims 64/32), loop conditioning 256 / adapter rank 256, layer_types a linear_attention/full_attention/mlp
+mix. NVIDIA's own GGUF repack (`nvidia/NVIDIA-Nemotron-Labs-Dory2.0-4B-GGUF`) declares `dory2` and says llama.cpp
+support is only in PR `ggml-org/llama.cpp#32766` (draft pending rectangular GDN #32765). The pinned fork
+`21d201d75`, fork main and upstream master have no `dory`/`dory2`; Transformers main has Dory 1.0 only. Dory 1.0
+(`DoryForCausalLM`) was already declined in engine#4705. Real support = the #32766 port once it merges and the pin
+carries it.
+
+Recorded as reviewed, `watch: "report"`; revisit when a pin includes either upstream PR or a backend ports the
+converter.

@@ -2044,6 +2044,26 @@
    "recipe": "llamacpp",
    "status": "supported"
   },
+  "Uni-Merge-Qwen3.5-2B-DomainMix-16in1-1bit": {
+   "arch": "",
+   "recipe": "onebit",
+   "status": "non-text"
+  },
+  "Uni-Merge-Qwen3.5-2B-General-10in1-1bit": {
+   "arch": "",
+   "recipe": "onebit",
+   "status": "non-text"
+  },
+  "Uni-Merge-Qwen3.5-9B-DomainMix-16in1-1bit": {
+   "arch": "",
+   "recipe": "onebit",
+   "status": "non-text"
+  },
+  "Uni-Merge-Qwen3.5-9B-General-10in1-1bit": {
+   "arch": "",
+   "recipe": "onebit",
+   "status": "non-text"
+  },
   "VideoChat-Flash-Qwen2.5-7B-NPU": {
    "arch": "",
    "recipe": "ryzenai-llm",

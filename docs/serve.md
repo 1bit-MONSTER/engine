@@ -29,7 +29,10 @@ names, one HTTP hop ([below](#one-hop-from-lemonade---print-backend)).
 > MoE streaming (`--moe-slots`/`--moe-prefetch`/`--moe-predict`).
 > PLE (`--ple`/`--ple-sidecar`) runs in the embedded
 > server: its extra GGUF shards and the CIRUPLE1 sidecar directory reach the server on the same argv
-> the child gets. LoRA adapters (`--lora`/`--lora-scaled`) also run in the embedded server: serve validates
+> the child gets. **Measured: below the 95 % bar** (engine#3852, engine#3853, engine#3847): a Q4 PLE split
+> (PLE table in a separate GGUF, `--ple`) scores **90.662 %** same top-1 against the F32 PLE table, and a
+> CIRU IU4 model (C1 tensor types, CIRUPLE1 `--ple-sidecar`) **88 %** against the full-precision reference;
+> `1bit serve` prints the number on load. LoRA adapters (`--lora`/`--lora-scaled`) also run in the embedded server: serve validates
 > each adapter GGUF against the base model before launch (`check_lora_adapters`) and passes the same
 > `--lora`/`--lora-scaled` argv the child gets. On a build without the embedded server (`ONEBIT_LLAMA_EMBED`,
 > Linux), the older in-process route has no adapter support and keeps sending `--lora`/`--lora-scaled` to the
@@ -276,6 +279,8 @@ so it also works on its own with any OpenAI client.
 > rather than silently ignored. An abliteration `overlay` is applied only with the explicit opt-in
 > `ONEBIT_OSMOS_OVERLAY=1` (otherwise serve names it and serves the base weights). `--device npu` refuses the
 > pack by name because its model is a GGUF and runs on the llama.cpp devices.
+> **Measured: below the 95 % bar** (engine#3855, engine#3847): a libosmos pack scores **91.667 %** same top-1
+> against F32; `1bit serve` prints the warning on load.
 >
 > **A vendor-compiled image pack is refused by structure** (engine#3864). AMD publishes 26 Hugging Face repos
 > ending in `-amdnpu` (`amd/sd-turbo-amdnpu`, `stabilityai/sdxl-base-amdnpu`, `amd/FLUX.2-klein-4B-amdnpu`, five
@@ -798,7 +803,7 @@ without a GPU.
 | `.gguf` | `auto`, `hrx` | the HRX build's llama-server on `HRX0` with our HIP kernels (docs/hrx.md; the fallback route once a model moves to Loom), `--mtp` included; every node on HRX in all 43 configurations of the 2026-10-20 census (#476, #480, #481). `auto` exceptions: below |
 | `.gguf` | `cpu` | the same llama-server with no GPU layers; asked for by name, with the HRX runtime not started (`GGML_HRX_DISABLE=1`), so it never opens `/dev/kfd` (engine #3590). `auto` in a build without HRX (the same plan, without that variable) |
 | `.gguf` | `hybrid` | the HRX llama-server decodes, one slot, from a KV cache a prefill provider computed for the prompt (the NPU engine, named by `--prefill-provider` / `ONEBIT_HYBRID_PREFILL`) and serve restored into the slot; without a provider, HRX prefills too ([hybrid.md](hybrid.md)) |
-| Hugging Face safetensors checkpoint directory (`config.json` + `*.safetensors`; quantised families included) | `auto`, `cpu`, `hrx` | converted at load to a GGUF in the model cache (`<model cache>/hf-checkpoints/<sha>/model.gguf`, `$ONEBIT_Q4NX_CACHE`/`~/.cache/1bit/q4nx` by default) by `app/hf2gguf` — the code `1bit convert-hf` runs, which decodes the quantised families on the way — then the `.gguf` row above for the device asked for; the conversion notice, the cache and the `--device npu` refusal are in [convert-hf.md](convert-hf.md) |
+| Hugging Face safetensors checkpoint directory (`config.json` + `*.safetensors`; quantised families included) | `auto`, `cpu`, `hrx` | converted at load to a GGUF in the model cache (`<model cache>/hf-checkpoints/<sha>/model.gguf`, `$ONEBIT_Q4NX_CACHE`/`~/.cache/1bit/q4nx` by default) by `app/hf2gguf` — the code `1bit convert-hf` runs, which decodes the quantised families on the way — then the `.gguf` row above for the device asked for; the conversion notice, the cache and the `--device npu` refusal are in [convert-hf.md](convert-hf.md); a quantised checkpoint (`quantization_config`) prints **Measured: below the 95 % bar** (engine#3858, engine#3847): 69.4-84.8 % same top-1 for the 4-bit families, 93.824 % for Quark FP8 against the F32 parent (arm (a) vs vLLM-ROCm 98.0-99.5 %); the dense bf16 conversion measured 99.020 % |
 
 What `--device auto` does with a `.gguf` that HRX has no route for. Until RFC #213 stage 3 these
 fell back to Vulkan (engine #271); with no Vulkan or ROCm build left:

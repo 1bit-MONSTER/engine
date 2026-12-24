@@ -356,6 +356,14 @@ for pleflag in "--ple $model" "--ple-sidecar $scratch/ple-sidecar"; do
     for _ in $(seq 1 120); do grep -q "embedded in this process" "$scratch/$tag.log" && break; sleep 0.25; done
     check "PLE ($tag) stays in the embedded server" \
         'grep -q "embedded in this process" "$scratch/$tag.log" && ! grep -q "on the llama-server child: PLE" "$scratch/$tag.log"'
+    if [ "$tag" = "ple" ]; then
+        # --ple names the model itself here, so ple_plan attaches nothing and the split warning does not apply
+        # (it is checked in tests/osmos_pack_serve_test.sh, where a separate table is passed as --ple)
+        :
+    else
+        check "a CIRUPLE1 sidecar warns at load with its measured number (engine#3853)" \
+            'grep -q "is a CIRU IU4 model (C1 tensor types, CIRUPLE1 paged sidecar): below this engine" "$scratch/plesidecar.log" && grep -q "95 % same-top-1 bar: 88 %" "$scratch/plesidecar.log"'
+    fi
     kill -9 $pple 2>/dev/null; wait $pple 2>/dev/null; pple=
 done
 

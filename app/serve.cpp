@@ -2729,10 +2729,25 @@ Launch launch_for(const Options& o, const std::string& device, int child_port) {
         if (!ple.note.empty()) std::fprintf(stderr, "1bit serve: %s\n", ple.note.c_str());
         const std::vector<std::string> tail = ple.argv();
         argv.insert(argv.end(), tail.begin(), tail.end());
+        // engine#3852/#3847: the Q4 PLE split measured below the 95 % same-top-1 bar; say so on load.
+        if (!tail.empty()) {
+            std::string csv;
+            for (const auto& p : ple.attach) csv += (csv.empty() ? "" : ",") + p;
+            std::fprintf(stderr,
+                         "1bit serve: warning: %s carries its PLE (engram) table in a separate GGUF (--ple %s): "
+                         "this family is below this engine's 95 %% same-top-1 bar: 90.662 %% against F32 "
+                         "(engine#3852, engine#3847, docs/serve.md)\n",
+                         o.model.c_str(), csv.c_str());
+        }
     }
     if (!o.ple_sidecar.empty()) {
         // engine#3853: the PLE table is outside the GGUF; llama-server pages it and checks each page
         argv.insert(argv.end(), {"--ple-sidecar", o.ple_sidecar});
+        // engine#3853/#3847: the CIRU IU4 row measured below the 95 % same-top-1 bar; say so on load.
+        std::fprintf(stderr,
+                     "1bit serve: warning: %s is a CIRU IU4 model (C1 tensor types, CIRUPLE1 paged sidecar): "
+                     "below this engine's 95 %% same-top-1 bar: 88 %% (engine#3853, engine#3847, docs/serve.md)\n",
+                     o.model.c_str());
     }
     if ((device == "hrx" || device == "cpu") && !o.no_recipes &&
         std::filesystem::path(o.model).extension() == ".gguf") {
@@ -7270,6 +7285,11 @@ int run_serve(int argc, char** argv) {
                                      "pass --device hrx or cpu (nothing was assembled)");
         onebit::osmos::Plan plan = onebit::osmos::prepare(o.model, q4nx_cache_root());
         for (const auto& note : plan.notes) std::fprintf(stderr, "%s\n", note.c_str());
+        // engine#3855/#3847: the libosmos pack row measured below the 95 % same-top-1 bar; say so on load.
+        std::fprintf(stderr,
+                     "1bit serve: warning: %s is a libosmos pack (osmos.json): below this engine's 95 %% same-top-1 bar: "
+                     "91.667 %% against F32 (engine#3855, engine#3847, docs/serve.md)\n",
+                     o.model.c_str());
         o.model = plan.model;
         if (o.ple.empty()) o.ple = plan.ple;
         else o.ple.insert(o.ple.end(), plan.ple.begin(), plan.ple.end());
@@ -7355,6 +7375,27 @@ int run_serve(int argc, char** argv) {
         std::fprintf(stderr, "%s\n", (cached.converted ? hf_pack::converted_line(checkpoint_name, cached)
                                                        : hf_pack::reused_line(checkpoint_name, cached))
                                          .c_str());
+        // engine#3858/#3847: a quantised (quantization_config) checkpoint sits below the 95 % same-top-1 bar;
+        // the dense bf16/f32 conversion does not (99.020 % control), so only a quantised one warns. Every
+        // start, before the cached GGUF is substituted.
+        bool quantised = false;
+        {
+            std::ifstream cf(fs::path(o.model) / "config.json", std::ios::binary);
+            if (cf) {
+                try {
+                    const json cfg = json::parse(cf);
+                    quantised = cfg.contains("quantization_config");
+                } catch (const std::exception&) {
+                }
+            }
+        }
+        if (quantised)
+            std::fprintf(stderr,
+                         "1bit serve: warning: %s is a Hugging Face quantised safetensors checkpoint: below this "
+                         "engine's 95 %% same-top-1 bar against the F32 parent: 69.4-84.8 %% for the 4-bit families, "
+                         "93.824 %% for Quark FP8 (arm (a) vs vLLM-ROCm 98.0-99.5 %%; engine#3858, engine#3847, "
+                         "docs/serve.md)\n",
+                         checkpoint_name.c_str());
         o.model = cached.gguf;
     }
     if (o.print_backend) {

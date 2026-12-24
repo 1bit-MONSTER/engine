@@ -780,6 +780,10 @@ def _gguf_head(header, rows, arch=None, kv=None, name_of=None):
     `kv`, already typed, and `name_of` renames each row (its dims are the container's, which are already ggml's
     order)."""
     if arch is not None:
+        # engine#4170/#3847 (owner 12-24, accepted with warning): a file written from a container names it, so
+        # `1bit serve` can say at load that the model came from a .hgn container and give its measured number.
+        if header.get("tag") and not any(key == "halogen.source.tag" for key, _, _ in kv):
+            kv = list(kv) + [("halogen.source.tag", GGUF_STRING, header["tag"])]
         metas = b"".join(_gguf_typed(key, kind, value) for key, kind, value in kv)
         n_kv = len(kv)
     else:
@@ -3595,7 +3599,9 @@ def self_test():
               ("tokenizer.ggml.tokens", GGUF_ARRAY_TYPE, (GGUF_STRING, ["a", "b"]))]
         head, _ = _gguf_head({"tag": "t", "version": 2, "file_bytes": 0, "tensors": 0}, [], arch="qwen4exp",
                              kv=kv)
-        assert _parse_meta(head) == kv, _parse_meta(head)
+        # the container's tag rides along as a string (engine#4170: the load-time warning reads it)
+        want = kv + [("halogen.source.tag", GGUF_STRING, "t")]
+        assert _parse_meta(head) == want, _parse_meta(head)
 
     def fp8_is_e4m3_scaled():
         """The one byte per element is E4M3 with bias 7 -- 0x38 is 1.0, 0xB8 is -1.0, 0x3C is 1.5 -- and 0x7F
@@ -3824,6 +3830,20 @@ def self_test():
         for name in plain:
             assert not is_centred_norm(name), name
 
+    def a_converted_file_names_its_halogen_source():
+        """engine#4170/#3847 (owner 12-24, accepted with warning): a llama.cpp file written from a container carries
+        the container's tag as halogen.source.tag, so `1bit serve` can say at load that the model came from a .hgn
+        container and name its measured below-bar number.  A head written without a container (no tag) adds nothing."""
+        kv = [("general.architecture", GGUF_STRING, "qwen4exp"), ("general.name", GGUF_STRING, "x")]
+        for header, want in (({"tag": "qwen38-flash-next-v2", "version": 2}, "qwen38-flash-next-v2"), ({}, None)):
+            head, _ = _gguf_head(header, [], arch="qwen4exp", kv=list(kv))
+            with tempfile.NamedTemporaryFile(suffix=".gguf", delete=False) as f:
+                f.write(head)
+                path = f.name
+            tmp.append(path)
+            got = dict((key, value) for key, _, value in _meta_kv(path)).get("halogen.source.tag")
+            assert got == want, (header, got)
+
     def the_lent_metadata_follows_the_reference_s_architecture():
         """The hyperparameters are namespaced by the reference's own architecture, so a container of another
         family lent only general.* and tokenizer.* -- and the first 27B conversion produced a file the loader
@@ -3975,6 +3995,8 @@ def self_test():
               the_zero_centred_norms_are_written_as_one_plus_w, False),
              ("the lent metadata follows the reference's architecture, and the container's block count",
               the_lent_metadata_follows_the_reference_s_architecture, False),
+             ("a converted file names its halogen source (engine#4170: serve warns at load)",
+              a_converted_file_names_its_halogen_source, False),
              ("a q4c tensor read in bands is the tensor read whole",
               a_q4c_tensor_reads_the_same_in_bands, False),
              ("ht bands are fetched a group at a time, and land in their own rows",

@@ -2749,6 +2749,17 @@ Launch launch_for(const Options& o, const std::string& device, int child_port) {
                      "below this engine's 95 %% same-top-1 bar: 88 %% (engine#3853, engine#3847, docs/serve.md)\n",
                      o.model.c_str());
     }
+    if (std::filesystem::path(o.model).extension() == ".gguf") {
+        // engine#4170/#3847 (owner 12-24: accepted with warning): tools/hgn_to_gguf.py writes the container's tag as
+        // halogen.source.tag; a model converted from a halogen .hgn container measured below the bar, so say so.
+        const std::string hgn_tag = gguf_string_meta(o.model, "halogen.source.tag");
+        if (!hgn_tag.empty())
+            std::fprintf(stderr,
+                         "1bit serve: warning: %s was converted from a halogen .hgn container (%s): below this "
+                         "engine's 95 %% same-top-1 bar: 88.0-89.9 %% against the same base model's GGUF "
+                         "(engine#4170, engine#3847, docs/serve.md)\n",
+                         o.model.c_str(), hgn_tag.c_str());
+    }
     if ((device == "hrx" || device == "cpu") && !o.no_recipes &&
         std::filesystem::path(o.model).extension() == ".gguf") {
         // tuned settings for this model and route (config/recipes.json, docs/recipes.md); what

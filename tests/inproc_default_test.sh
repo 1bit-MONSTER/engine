@@ -298,6 +298,23 @@ pdis=$!; PIDS="$PIDS $pdis"
 sleep 3
 check "a GGML_HRX_DISABLE the caller set wins in-process" 'grep -q "embedded in this process on cpu: ngl 0, GGML_HRX_DISABLE=0" "$scratch/dis.log"'
 kill -9 $pdis 2>/dev/null; wait $pdis 2>/dev/null
+# engine#4170/#3847 (owner 12-24, accepted with warning): a GGUF that tools/hgn_to_gguf.py converted from a halogen
+# .hgn container carries halogen.source.tag; serve names the measured below-bar number at load. The inkling2 fixture
+# above has no such key and must stay silent.
+python3 - "$scratch" <<'HGN'
+import struct, sys
+def s(x): b = x.encode(); return struct.pack("<Q", len(b)) + b
+kv = s("general.architecture") + struct.pack("<I", 8) + s("qwen4exp")
+kv += s("halogen.source.tag") + struct.pack("<I", 8) + s("qwen38-flash-next-v2")
+open(f"{sys.argv[1]}/from-hgn.gguf", "wb").write(b"GGUF" + struct.pack("<IQQ", 3, 0, 2) + kv)
+HGN
+"$bin" serve -m "$scratch/from-hgn.gguf" --device cpu --port 0 >"$scratch/hgn.log" 2>&1 &
+phgn=$!; PIDS="$PIDS $phgn"
+for _ in $(seq 1 40); do grep -q "converted from a halogen" "$scratch/hgn.log" && break; kill -0 $phgn 2>/dev/null || break; sleep 0.25; done
+check "a GGUF converted from a halogen .hgn container warns at load with its measured number (engine#4170)" \
+    'grep -q "converted from a halogen .hgn container (qwen38-flash-next-v2): below this engine" "$scratch/hgn.log" && grep -q "95 % same-top-1 bar: 88.0-89.9 %" "$scratch/hgn.log"'
+check "a GGUF without halogen.source.tag prints no halogen warning" '! grep -q "converted from a halogen" "$scratch/fa.log"'
+kill -9 $phgn 2>/dev/null; wait $phgn 2>/dev/null
 
 # engine#3848 multi-instance RAG row: --embed/--rerank beside a chat model stay in the embedded server
 # (a missing model fails the embedded loader; it must not fall back to the child).

@@ -223,6 +223,8 @@ def main():
         "gpt-oss-20b-mxfp4-HRX": ("84.8 %", "0.0593", "F16", "100.0 % F16 self-control", "engine#3847"),
         "LFM2-8B-A1B-GGUF": ("75.6 %", "0.2343", "93.2 %", "BF16-default control", "also below bar", "engine#3847"),
         "LFM2-8B-A1B-HRX": ("75.6 %", "0.2343", "93.2 %", "BF16-default control", "also below bar", "engine#3847"),
+        "Ornith-1.5-9B-GGUF": ("91.3 %", "0.0470", "BF16-default control", "99.7 %", "engine#3847"),
+        "Ornith-1.5-9B-HRX": ("91.3 %", "0.0470", "BF16-default control", "99.7 %", "engine#3847"),
     }
     # AT THE BAR (within 1 SE) under cl-closer's interim rule: listed separately, not labelled below-bar
     # until the owner's bar ruling; they are absent from ENTRY_QUALITY_NOTES and the catalogue detail.

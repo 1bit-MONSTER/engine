@@ -723,6 +723,25 @@ ENTRY_QUALITY_NOTES = {
     "LFM2-8B-A1B-HRX": "below the 95 % same-top-1 bar: 75.6 % (16 x 512 wikitext-2, mean KLD 0.2343) "
                        "against the F32-activation reference built from the official BF16 "
                        "LiquidAI/LFM2-8B-A1B converted to GGUF; 93.2 % BF16-default control (also below bar; engine#3847)",
+    # engine#3847 #3741 arm (b) slice M row #60 measured 2026-12-25 on
+    # ornith-ai/Ornith-1.5-9B-GGUF@abdd624b12ebf020b767fff532ff44fe552b28c3 : Ornith-1.5-9B-Q4_K_M.gguf
+    # (5,780,090,816 B, sha256 70c11219...): official ornith-ai/Ornith-1.5-9B@489cb97981b8654bcfcf30ce1f94ed1b62e07b53
+    # (MIT per card; LICENSE 404 at this rev; no generation_config.json at rev) checked; text tower qwen35 only
+    # (hidden 4096, 32 layers, 8 full_attention every 4th, 16:4 heads, head_dim 256, ffn 12288, partial_rotary 0.25,
+    # mrope [11,11,10], rope 1e7, ctx 262144, vocab 248320; vision_config ignored, no mmproj); BF16 source same official
+    # GGUF repo/rev : Ornith-1.5-9B-BF16.gguf 18,407,321,184 B sha256 a72af9b7... (real BF16 GGUF, no conversion);
+    # build-mb instrument (fork eaa35a3bc), 16 x 512 wikitext-2, CPU -t 4; same top-1 91.275 % +- 0.442 (4,096 scored
+    # positions; 95 % Wilson 90.372-92.101), mean KLD 0.047008 +- 0.005341, max 11.920183, RMS dp 5.587 +- 0.381 %,
+    # PPL(Q) 10.392558 vs base 10.332970 (ratio 1.005767 +- 0.005976); BF16-default control 99.657 % +- 0.092
+    # (KLD 0.000262) PASS. Tokenizer 297,193/297,193 wiki IDs equal official for row and BF16. Same file served as
+    # Ornith-1.5-9B-GGUF (llamacpp) and Ornith-1.5-9B-HRX (llamacpp-hrx); Ornith-1.5-9B-Loom is a bartowski repo
+    # /other file (unlabelled).
+    "Ornith-1.5-9B-GGUF": "below the 95 % same-top-1 bar: 91.3 % (16 x 512 wikitext-2, mean KLD 0.0470) "
+                          "against the F32-activation reference built from the BF16 "
+                          "ornith-ai/Ornith-1.5-9B-GGUF; 99.7 % BF16-default control (engine#3847)",
+    "Ornith-1.5-9B-HRX": "below the 95 % same-top-1 bar: 91.3 % (16 x 512 wikitext-2, mean KLD 0.0470) "
+                         "against the F32-activation reference built from the BF16 "
+                         "ornith-ai/Ornith-1.5-9B-GGUF; 99.7 % BF16-default control (engine#3847)",
 }
 
 def apply_quality_note(entry, model_id):
@@ -2049,6 +2068,10 @@ def self_test():
                                  "BF16-default control", "also below bar", "engine#3847"),
             "LFM2-8B-A1B-HRX": ("below the 95 % same-top-1 bar", "75.6 %", "0.2343", "93.2 %",
                                 "BF16-default control", "also below bar", "engine#3847"),
+            "Ornith-1.5-9B-GGUF": ("below the 95 % same-top-1 bar", "91.3 %", "0.0470", "99.7 %",
+                                   "BF16-default control", "engine#3847"),
+            "Ornith-1.5-9B-HRX": ("below the 95 % same-top-1 bar", "91.3 %", "0.0470", "99.7 %",
+                                  "BF16-default control", "engine#3847"),
         }
         def has_note(detail, needles):
             return all(n in (detail or "") for n in needles)

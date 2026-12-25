@@ -323,6 +323,24 @@ ENTRY_QUALITY_NOTES = {
     "Llama-3.2-1B-Instruct-HRX": "below the 95 % same-top-1 bar: 91.4 % (16 x 512 wikitext-2, mean KLD 0.0283) "
                                   "against the F32-activation reference built from the BF16 "
                                   "unsloth/Llama-3.2-1B-Instruct-GGUF; 99.8 % BF16-default control (engine#3847)",
+    # engine#3847 #3741 arm (b) slice S row #25 measured 2026-12-25 on
+    # unsloth/Llama-3.2-3B-Instruct-GGUF@e7d0997e49c9 : Llama-3.2-3B-Instruct-UD-Q4_K_XL.gguf (2,060,886,464 B, sha256 2ca38452...):
+    # official meta-llama/Llama-3.2-3B-Instruct@0cb88a4f is gated manual (README/LICENSE 200; config/generation/
+    # tokenizer_config/tokenizer HTTP 401); unsloth wrapper config/README checked (LlamaForCausalLM 28 layers/3072
+    # hidden/24:8 heads/vocab 128256/ctx 131072/rope llama3 x32, bf16); BF16 source
+    # unsloth/Llama-3.2-3B-Instruct-GGUF@e7d0997e : Llama-3.2-3B-Instruct-BF16.gguf 6,433,687,744 B sha256 9b8dce13...;
+    # row==BF16 chat template sha256 d82792f9..., wiki ids 289,077 equal sha256 c6442b0c... (BOS 128000);
+    # build-mb instrument (fork eaa35a3bc), 16 x 512 wikitext-2, CPU -t 4; same top-1 93.333 % +- 0.391
+    # (4,096 scored positions; 95 % Wilson 92.528-94.057), mean KLD 0.016779 +- 0.000484, max 0.885005,
+    # RMS dp 3.308 +- 0.150 %, PPL(Q) 12.215513 vs base 12.034601 (ratio 1.015033 +- 0.003172);
+    # BF16-default control 99.828 % +- 0.065 (KLD 0.000016). Same file served as Llama-3.2-3B-Instruct-GGUF
+    # (llamacpp) and Llama-3.2-3B-Instruct-HRX (llamacpp-hrx); Llama-3.2-3B-Instruct-Loom uses another file.
+    "Llama-3.2-3B-Instruct-GGUF": "below the 95 % same-top-1 bar: 93.3 % (16 x 512 wikitext-2, mean KLD 0.0168) "
+                                   "against the F32-activation reference built from the BF16 "
+                                   "unsloth/Llama-3.2-3B-Instruct-GGUF; 99.8 % BF16-default control (engine#3847)",
+    "Llama-3.2-3B-Instruct-HRX": "below the 95 % same-top-1 bar: 93.3 % (16 x 512 wikitext-2, mean KLD 0.0168) "
+                                  "against the F32-activation reference built from the BF16 "
+                                  "unsloth/Llama-3.2-3B-Instruct-GGUF; 99.8 % BF16-default control (engine#3847)",
     # engine#3847 #3741 arm (b) slice L row #66 measured 2026-12-25 on
     # unsloth/Qwen3-14B-GGUF@a04a82c4 : Qwen3-14B-Q4_0.gguf (8,543,001,984 B, sha256 009f54ff...):
     # official Qwen/Qwen3-14B@40c069824f4251a91eefaf281ebe4c544efd3e18 (ungated; config, generation config,
@@ -1750,6 +1768,10 @@ def self_test():
             "Llama-3.2-1B-Instruct-GGUF": ("below the 95 % same-top-1 bar", "91.4 %", "0.0283", "99.8 %",
                                             "BF16-default control", "engine#3847"),
             "Llama-3.2-1B-Instruct-HRX": ("below the 95 % same-top-1 bar", "91.4 %", "0.0283", "99.8 %",
+                                           "BF16-default control", "engine#3847"),
+            "Llama-3.2-3B-Instruct-GGUF": ("below the 95 % same-top-1 bar", "93.3 %", "0.0168", "99.8 %",
+                                            "BF16-default control", "engine#3847"),
+            "Llama-3.2-3B-Instruct-HRX": ("below the 95 % same-top-1 bar", "93.3 %", "0.0168", "99.8 %",
                                            "BF16-default control", "engine#3847"),
             "Qwen3-14B-GGUF": ("below the 95 % same-top-1 bar", "90.1 %", "0.0524", "99.8 %",
                                "BF16-default control", "engine#3847"),

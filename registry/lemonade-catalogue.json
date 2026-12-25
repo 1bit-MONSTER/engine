@@ -1137,7 +1137,7 @@
   },
   "Llama-3.2-3B-Instruct-GGUF": {
    "arch": "llama",
-   "detail": "llama (Eagle3DraftModel, +25)",
+   "detail": "llama (Eagle3DraftModel, +25); below the 95 % same-top-1 bar: 93.3 % (16 x 512 wikitext-2, mean KLD 0.0168) against the F32-activation reference built from the BF16 unsloth/Llama-3.2-3B-Instruct-GGUF; 99.8 % BF16-default control (engine#3847)",
    "file": "unsloth/Llama-3.2-3B-Instruct-GGUF@e7d0997e:Llama-3.2-3B-Instruct-UD-Q4_K_XL.gguf",
    "file_type": null,
    "recipe": "llamacpp",
@@ -1145,7 +1145,7 @@
   },
   "Llama-3.2-3B-Instruct-HRX": {
    "arch": "llama",
-   "detail": "llama (Eagle3DraftModel, +25)",
+   "detail": "llama (Eagle3DraftModel, +25); below the 95 % same-top-1 bar: 93.3 % (16 x 512 wikitext-2, mean KLD 0.0168) against the F32-activation reference built from the BF16 unsloth/Llama-3.2-3B-Instruct-GGUF; 99.8 % BF16-default control (engine#3847)",
    "file": "unsloth/Llama-3.2-3B-Instruct-GGUF@e7d0997e:Llama-3.2-3B-Instruct-UD-Q4_K_XL.gguf",
    "file_type": null,
    "recipe": "llamacpp-hrx",

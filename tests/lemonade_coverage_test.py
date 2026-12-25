@@ -188,6 +188,7 @@ def main():
         "Meta-Llama-3-8B-NPU": ("93.750 %", "teacher-forced, 1,344 positions", "AMD's own 1.9 runtime", "engine#3847"),
         "Llama-3.1-8B-NPU": ("94.299 %", "teacher-forced, 1,298 positions", "AMD's own 1.9 runtime", "engine#3847"),
         "Qwen3-8B-NPU": ("92.485 %", "teacher-forced, 1,344 positions", "AMD's own 1.9 runtime", "engine#3847"),
+        "Qwen3-8B-HRX": ("91.7 %", "0.0421", "BF16-default control", "99.7 %", "engine#3847"),
         "VideoChat-Flash-Qwen2.5-7B-NPU": ("88.641 %", "teacher-forced, 1,074 positions", "AMD's own 1.9 runtime", "engine#3847"),
     }
     # AT THE BAR (within 1 SE) under cl-closer's interim rule: listed separately, not labelled below-bar

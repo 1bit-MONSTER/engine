@@ -482,6 +482,19 @@ ENTRY_QUALITY_NOTES = {
     "Qwen3-8B-GGUF": "below the 95 % same-top-1 bar: 92.3 % (16 x 512 wikitext-2, mean KLD 0.0327) "
                      "against the F32-activation reference built from the BF16 "
                      "unsloth/Qwen3-8B-GGUF; 99.7 % BF16-default control (engine#3847)",
+    # engine#3847 #3741 arm (b) slice XL row #90 measured 2026-12-25 on
+    # ornith-ai/Ornith-1.5-35B-A3B-GGUF@12393612fd4f730ff5aadc23e9b8f9648aa49ceb : Ornith-1.5-35B-Q4_K_M.gguf
+    # (21,713,463,040 B, sha256 42739874...): official ornith-ai/Ornith-1.5-35B-A3B@10fbf86fed7ecee4a061f8b499a618f46001cac1
+    # (MIT; LICENSE URL 404 at this revision noted) checked; BF16 source same official GGUF repo/rev :
+    # Ornith-1.5-35B-BF16.gguf 71,066,994,400 B sha256 044d7f8b...; build-mb instrument (fork eaa35a3bc), 16 x 512
+    # wikitext-2, CPU -t 4; same top-1 88.358 % +- 0.502 (4,096 scored positions; 95 % Wilson 87.340-89.304), mean KLD
+    # 0.069840 +- 0.002539, max 3.825989, RMS dp 7.013 +- 0.264 %, PPL(Q) 8.862477 vs base 8.780116 (ratio 1.009380 +-
+    # 0.007099); BF16-default control 95.686 % +- 0.318 (KLD 0.011931) PASS. Raw wikitext arm (no chat template);
+    # tokenizer 297,193/297,193 wiki IDs equal official for BF16 and row. Only llamacpp-hrx catalogue row
+    # Ornith-1.5-35B-A3B-GGUF resolves to this file; Ornith-1.5-35B-A3B-Loom is a different repo/file (unlabelled).
+    "Ornith-1.5-35B-A3B-GGUF": "below the 95 % same-top-1 bar: 88.4 % (16 x 512 wikitext-2, mean KLD 0.0698) "
+                               "against the F32-activation reference built from the BF16 "
+                               "ornith-ai/Ornith-1.5-35B-A3B-GGUF; 95.7 % BF16-default control (engine#3847)",
     # engine#3847 #3860 VideoChat-Flash-Qwen2.5-7B-NPU: VLM pack, text tower only. AMD's OGA embedding.onnx
     # demands image_features even for text-only prompts, so the text-only reference used a temporary
     # Gather(embed_tokens.weight, input_ids) graph with the pack's own weights (no images; restored/removed).
@@ -1708,6 +1721,8 @@ def self_test():
                                          "BF16-default control", "engine#3847"),
             "granite-4.0-h-tiny-HRX": ("below the 95 % same-top-1 bar", "89.9 %", "0.0451", "98.8 %",
                                         "BF16-default control", "engine#3847"),
+            "Ornith-1.5-35B-A3B-GGUF": ("below the 95 % same-top-1 bar", "88.4 %", "0.0698", "95.7 %",
+                                         "BF16-default control", "engine#3847"),
             "LFM3-1.7B-GGUF": ("below the 95 % same-top-1 bar", "82.7 %", "0.1174", "99.4 %",
                                "BF16-default control", "engine#3847"),
             "LFM3-1.7B-HRX": ("below the 95 % same-top-1 bar", "82.7 %", "0.1174", "99.4 %",

@@ -146,6 +146,8 @@ def main():
                                               "eaa35a3bc + parse_special", "engine#3847"),
         "Gemma-4-26B-A4B-it-ROCmFP4": ("86.3 %", "0.1870", "build-mb-parse",
                                                 "eaa35a3bc + parse_special", "engine#3847"),
+        "MiniCPM5-1B-GGUF": ("80.4 %", "0.1067", "BF16-default control", "99.6 %", "engine#3847"),
+        "MiniCPM5-1B-HRX": ("80.4 %", "0.1067", "BF16-default control", "99.6 %", "engine#3847"),
         "ZAYA1-8B-1bit": ("69.3 %", "0.5722"),
         "ZAYA1-8B-PM-1bit": ("69.3 %", "0.5722"),
         "nomic-embed-text-v1-GGUF": ("0.837", "0.864", "sentence-transformers", "Q8_0 control 0.998"),

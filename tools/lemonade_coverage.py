@@ -355,6 +355,24 @@ ENTRY_QUALITY_NOTES = {
     "Llama-3.2-3B-Instruct-HRX": "below the 95 % same-top-1 bar: 93.3 % (16 x 512 wikitext-2, mean KLD 0.0168) "
                                   "against the F32-activation reference built from the BF16 "
                                   "unsloth/Llama-3.2-3B-Instruct-GGUF; 99.8 % BF16-default control (engine#3847)",
+    # engine#3847 #3741 arm (b) slice M row #31 measured 2026-12-25 on
+    # janhq/Jan-v1-4B-GGUF@a567ac3b : Jan-v1-4B-Q4_K_M.gguf (2,497,281,632 B, sha256 5c083ee3...):
+    # official janhq/Jan-v1-4B@3a6fedb2 (ungated Apache-2.0; Qwen3ForCausalLM 36 layers/2560 hidden/32:8
+    # heads/vocab 151936/ctx 262144 bf16; based on Qwen/Qwen3-4B-Thinking-2507); BF16 source official
+    # safetensors shards 4,967,215,360 B sha256 7e3287a8... + 3,077,766,632 B sha256 65c78b4f...,
+    # converted to BF16 GGUF 8.05 GB sha256 af891bd2... with fork eaa35a3bc converter; official tokenizer
+    # == row == BF16 299,078 wiki ids sha256 eed91a9e...; chat_template sha256 f3b4425d... official==row==BF16;
+    # build-mb fork eaa35a3bc, 16 x 512 wikitext-2, CPU -t 4; same top-1 89.877 % +- 0.472 (4,096 scored
+    # positions; 95 % Wilson 88.916-90.764), mean KLD 0.046094 +- 0.005817, max 15.520402, RMS dp
+    # 6.202 +- 0.386 %, PPL(Q) 13.396355 vs base 12.886730 (ratio 1.039546 +- 0.008100); BF16-default
+    # control 99.632 % +- 0.095 (KLD 0.000027). Same file served as Jan-v1-4B-GGUF (llamacpp) and
+    # Jan-v1-4B-HRX (llamacpp-hrx); no Loom row.
+    "Jan-v1-4B-GGUF": "below the 95 % same-top-1 bar: 89.9 % (16 x 512 wikitext-2, mean KLD 0.0461) "
+                       "against the F32-activation reference built from the BF16 janhq/Jan-v1-4B; "
+                       "99.6 % BF16-default control (engine#3847)",
+    "Jan-v1-4B-HRX": "below the 95 % same-top-1 bar: 89.9 % (16 x 512 wikitext-2, mean KLD 0.0461) "
+                      "against the F32-activation reference built from the BF16 janhq/Jan-v1-4B; "
+                      "99.6 % BF16-default control (engine#3847)",
     # engine#3847 #3741 arm (b) slice S row #28 measured 2026-12-25 on
     # mistralai/Ministral-3-3B-Instruct-2512-GGUF@eb599d40 : Ministral-3-3B-Instruct-2512-Q4_K_M.gguf (2,147,023,008 B, sha256 9ed150d4...):
     # official mistralai/Ministral-3-3B-Instruct-2512@d07744a1 (ungated Apache-2.0; Mistral3/ministral3 text
@@ -2154,6 +2172,10 @@ def self_test():
                                             "BF16-default control", "engine#3847"),
             "Llama-3.2-3B-Instruct-HRX": ("below the 95 % same-top-1 bar", "93.3 %", "0.0168", "99.8 %",
                                            "BF16-default control", "engine#3847"),
+            "Jan-v1-4B-GGUF": ("below the 95 % same-top-1 bar", "89.9 %", "0.0461", "99.6 %",
+                               "BF16-default control", "engine#3847"),
+            "Jan-v1-4B-HRX": ("below the 95 % same-top-1 bar", "89.9 %", "0.0461", "99.6 %",
+                              "BF16-default control", "engine#3847"),
             "Ministral-3-3B-Instruct-2512-GGUF": ("below the 95 % same-top-1 bar", "92.1 %", "0.0251", "99.8 %",
                                                    "BF16-default control", "engine#3847"),
             "Ministral-3-3B-Instruct-2512-HRX": ("below the 95 % same-top-1 bar", "92.1 %", "0.0251", "99.8 %",

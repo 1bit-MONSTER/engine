@@ -839,6 +839,22 @@ ENTRY_QUALITY_NOTES = {
     "Qwen3.5-4B-MTP-GGUF": "below the 95 % same-top-1 bar: 92.8 % (16 x 512 wikitext-2, mean KLD 0.0178) "
                            "against the F32-activation reference built from the BF16 "
                            "unsloth/Qwen3.5-4B-MTP-GGUF; 99.9 % BF16-default control (engine#3847)",
+    # engine#3847 #3741 arm (b) slice M row 10 measured 2026-12-25 on
+    # ggml-org/gemma-3-4b-it-GGUF@d0976223747697cb51e056d85c532013931fe52e : gemma-3-4b-it-Q4_K_M.gguf
+    # (2,489,757,856 B, sha256 882e8d2d...): official google/gemma-3-4b-it@093f9f388b31de276ce2de164b2081324b9767 is gated
+    # manual (raw config/README 401); config/tokenizer mirror unsloth/gemma-3-4b-it@bf46152c4... read (gemma3_text hidden 2560,
+    # 34L, 8:4 heads, head_dim 256, ffn 10240, vocab 262208, ctx 131072). Reference = F16 (no BF16 published in
+    # worklist/source path): ggml-org/gemma-3-4b-it-GGUF@d0976223:gemma-3-4b-it-f16.gguf 7,767,474,336 B sha256 29f4b518...;
+    # build-mb instrument rebuild (fork eaa35a3bc) with common_tokenize(..., false, true) only (owner: pi-glmacc build-mb-parse),
+    # 16 x 512 wikitext-2, CPU -t 4; same top-1 87.745 % +- 0.513 (4,096 positions; 95 % Wilson 86.705-88.714), mean KLD
+    # 0.124311 +- 0.007435, max 15.088567, RMS dp 9.114 +- 0.360 %, PPL(Q) 19.222576 vs base 19.122435; F16 self-control
+    # 100.000 % +- 0.000 PASS (KLD -0.000000). Same file served as Gemma-3-4b-it-GGUF (llamacpp) and Gemma-3-4b-it-HRX.
+    "Gemma-3-4b-it-GGUF": "below the 95 % same-top-1 bar: 87.7 % (16 x 512 wikitext-2, mean KLD 0.1243) "
+                           "against the F16 reference (no BF16 published) ggml-org/gemma-3-4b-it-GGUF; "
+                           "100.0 % F16 self-control (engine#3847)",
+    "Gemma-3-4b-it-HRX": "below the 95 % same-top-1 bar: 87.7 % (16 x 512 wikitext-2, mean KLD 0.1243) "
+                          "against the F16 reference (no BF16 published) ggml-org/gemma-3-4b-it-GGUF; "
+                          "100.0 % F16 self-control (engine#3847)",
     # engine#3847 #3860 VideoChat-Flash-Qwen2.5-7B-NPU: VLM pack, text tower only. AMD's OGA embedding.onnx
     # demands image_features even for text-only prompts, so the text-only reference used a temporary
     # Gather(embed_tokens.weight, input_ids) graph with the pack's own weights (no images; restored/removed).
@@ -2393,6 +2409,10 @@ def self_test():
                                 "BF16-default control", "engine#3847"),
             "SmolLM3-3B-128K-HRX": ("below the 95 % same-top-1 bar", "90.3 %", "0.0318", "99.5 %",
                                     "BF16-default control", "engine#3847"),
+            "Gemma-3-4b-it-GGUF": ("below the 95 % same-top-1 bar", "87.7 %", "0.1243", "100.0 %",
+                                    "F16 self-control", "engine#3847"),
+            "Gemma-3-4b-it-HRX": ("below the 95 % same-top-1 bar", "87.7 %", "0.1243", "100.0 %",
+                                   "F16 self-control", "engine#3847"),
             "ZAYA1-8B-1bit": ("below the 95 % same-top-1 bar", "69.3 %", "0.5722"),
             "ZAYA1-8B-PM-1bit": ("below the 95 % same-top-1 bar", "69.3 %", "0.5722"),
             "nomic-embed-text-v1-GGUF": ("below the 0.999 embedding cosine bar", "0.837", "0.864",

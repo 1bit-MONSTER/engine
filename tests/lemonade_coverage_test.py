@@ -219,6 +219,8 @@ def main():
         "VideoChat-Flash-Qwen2.5-7B-NPU": ("88.641 %", "teacher-forced, 1,074 positions", "AMD's own 1.9 runtime", "engine#3847"),
         "gpt-oss-20b-mxfp4-GGUF": ("84.8 %", "0.0593", "F16", "100.0 % F16 self-control", "engine#3847"),
         "gpt-oss-20b-mxfp4-HRX": ("84.8 %", "0.0593", "F16", "100.0 % F16 self-control", "engine#3847"),
+        "LFM2-8B-A1B-GGUF": ("75.6 %", "0.2343", "93.2 %", "BF16-default control", "also below bar", "engine#3847"),
+        "LFM2-8B-A1B-HRX": ("75.6 %", "0.2343", "93.2 %", "BF16-default control", "also below bar", "engine#3847"),
     }
     # AT THE BAR (within 1 SE) under cl-closer's interim rule: listed separately, not labelled below-bar
     # until the owner's bar ruling; they are absent from ENTRY_QUALITY_NOTES and the catalogue detail.

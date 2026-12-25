@@ -687,6 +687,24 @@ ENTRY_QUALITY_NOTES = {
     "gpt-oss-20b-mxfp4-HRX": "below the 95 % same-top-1 bar: 84.8 % (16 x 512 wikitext-2, mean KLD 0.0593) "
                               "against the F16 reference gpt-oss-20b-F16.gguf (reference = F16, no BF16 "
                               "published; 100.0 % F16 self-control) (engine#3847)",
+    # engine#3847 #3741 arm (b) slice M row #54 measured 2026-12-25 on
+    # LiquidAI/LFM2-8B-A1B-GGUF@145e98524a2ed11d35a45e0080febcee063749b6 : LFM2-8B-A1B-Q4_K_M.gguf
+    # (5,044,779,712 B, sha256 d2185b22...): official LiquidAI/LFM2-8B-A1B@7ed1404fdf502a5446c1b67d4fe1533158d6f2ad
+    # (ungated, LFM Open License) checked; reference is the official BF16 safetensors (4 shards 16,680,151,504 B)
+    # converted with fork eaa35a3bc convert_hf_to_gguf.py --outtype bf16 -> BF16 GGUF 16,685,564,000 B
+    # sha256 f78d91bd... (GGUF repo has F16 only; authors' BF16 per the 01:52Z ruling); build-mb instrument
+    # (fork eaa35a3bc), 16 x 512 wikitext-2, CPU -t 4; same top-1 75.613 % +- 0.672 (4,096 scored positions;
+    # 95 % Wilson 74.274-76.904), mean KLD 0.234274 +- 0.004567, max 4.079885, RMS dp 9.087 +- 0.272 %,
+    # PPL(Q) 41.164957 vs base 40.090553 (ratio 1.026799 +- 0.012796); BF16-default control 93.235 % +- 0.393
+    # (KLD 0.019112) is ALSO BELOW the 95 % bar (method-B F32-activation differs from BF16-default on lfm2moe).
+    # Tokenizer 297,608/297,608 wiki IDs equal official for row and converted BF16. Same file served as
+    # LFM2-8B-A1B-GGUF (llamacpp) and LFM2-8B-A1B-HRX (llamacpp-hrx).
+    "LFM2-8B-A1B-GGUF": "below the 95 % same-top-1 bar: 75.6 % (16 x 512 wikitext-2, mean KLD 0.2343) "
+                        "against the F32-activation reference built from the official BF16 "
+                        "LiquidAI/LFM2-8B-A1B converted to GGUF; 93.2 % BF16-default control (also below bar; engine#3847)",
+    "LFM2-8B-A1B-HRX": "below the 95 % same-top-1 bar: 75.6 % (16 x 512 wikitext-2, mean KLD 0.2343) "
+                       "against the F32-activation reference built from the official BF16 "
+                       "LiquidAI/LFM2-8B-A1B converted to GGUF; 93.2 % BF16-default control (also below bar; engine#3847)",
 }
 
 def apply_quality_note(entry, model_id):
@@ -2005,6 +2023,10 @@ def self_test():
                                         "100.0 % F16 self-control", "engine#3847"),
             "gpt-oss-20b-mxfp4-HRX": ("below the 95 % same-top-1 bar", "84.8 %", "0.0593", "F16",
                                        "100.0 % F16 self-control", "engine#3847"),
+            "LFM2-8B-A1B-GGUF": ("below the 95 % same-top-1 bar", "75.6 %", "0.2343", "93.2 %",
+                                 "BF16-default control", "also below bar", "engine#3847"),
+            "LFM2-8B-A1B-HRX": ("below the 95 % same-top-1 bar", "75.6 %", "0.2343", "93.2 %",
+                                "BF16-default control", "also below bar", "engine#3847"),
         }
         def has_note(detail, needles):
             return all(n in (detail or "") for n in needles)

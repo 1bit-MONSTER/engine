@@ -228,6 +228,20 @@ ENTRY_QUALITY_NOTES = {
                                      "mean KLD 0.0491) against the method-B F32-activation reference built from "
                                      "the BF16 unsloth/Qwen3.8-27B-GGUF with build-mb-parse (eaa35a3bc + "
                                      "parse_special) (engine#3847)",
+    # engine#3847 #3741 arm (b) slice S row #15 measured 2026-12-25 on
+    # LiquidAI/LFM2.5-1.2B-Instruct-GGUF@8ed28802 : LFM2.5-1.2B-Instruct-Q4_K_M.gguf (730,895,168 B, sha256 b1b3de11...):
+    # official BF16 GGUF LiquidAI/LFM2.5-1.2B-Instruct-GGUF@8ed28802 (LFM2.5-1.2B-Instruct-BF16.gguf
+    # 2,343,326,528 B, sha256 3d80914b...); build-mb instrument (fork eaa35a3bc), 16 x 512 wikitext-2, CPU -t 4;
+    # same top-1 83.162 % +- 0.586 (4,096 scored positions; 95 % Wilson 81.985-84.277), mean KLD 0.103993 +- 0.002444,
+    # max 3.204681, RMS dp 6.996 +- 0.204 %, PPL(Q) 22.442102 vs base 20.174972 (ratio 1.112373 +- 0.009733);
+    # BF16-default control 99.461 % +- 0.115 (KLD 0.000064). Same file served as LFM2.5-1.2B-Instruct-GGUF
+    # (llamacpp) and LFM2.5-1.2B-Instruct-HRX (llamacpp-hrx); both rows carry it.
+    "LFM2.5-1.2B-Instruct-GGUF": "below the 95 % same-top-1 bar: 83.2 % (16 x 512 wikitext-2, mean KLD 0.1040) "
+                                  "against the F32-activation reference built from the official BF16 "
+                                  "LiquidAI/LFM2.5-1.2B-Instruct-GGUF; 99.5 % BF16-default control (engine#3847)",
+    "LFM2.5-1.2B-Instruct-HRX": "below the 95 % same-top-1 bar: 83.2 % (16 x 512 wikitext-2, mean KLD 0.1040) "
+                                 "against the F32-activation reference built from the official BF16 "
+                                 "LiquidAI/LFM2.5-1.2B-Instruct-GGUF; 99.5 % BF16-default control (engine#3847)",
     "ZAYA1-8B-1bit": "below the 95 % same-top-1 bar: 69.3 % (16 x 512 wikitext-2, mean KLD 0.5722) for "
                      "1bit-MONSTER/ZAYA1-8B-GGUF:zaya1-8b-Q4_K_M.gguf against 1bit-MONSTER/ZAYA1-8B-GGUF:"
                      "zaya1-8b-f16.gguf (engine#3847)",
@@ -1487,6 +1501,10 @@ def self_test():
                                "teacher-forced, 1,344 positions", "AMD's own 1.9 runtime", "engine#3847"),
             "Qwen3.8-Flash-Next-Halogen": ("below the 95 % same-top-1 bar", "89.9 %", "0.1844"),
             "Qwen3.6-35B-A3B-Strata": ("below the 95 % same-top-1 bar", "94.8 %", "0.0146"),
+            "LFM2.5-1.2B-Instruct-GGUF": ("below the 95 % same-top-1 bar", "83.2 %", "0.1040", "99.5 %",
+                                           "BF16-default control", "engine#3847"),
+            "LFM2.5-1.2B-Instruct-HRX": ("below the 95 % same-top-1 bar", "83.2 %", "0.1040", "99.5 %",
+                                          "BF16-default control", "engine#3847"),
             "ZAYA1-8B-1bit": ("below the 95 % same-top-1 bar", "69.3 %", "0.5722"),
             "ZAYA1-8B-PM-1bit": ("below the 95 % same-top-1 bar", "69.3 %", "0.5722"),
             "nomic-embed-text-v1-GGUF": ("below the 0.999 embedding cosine bar", "0.837", "0.864",

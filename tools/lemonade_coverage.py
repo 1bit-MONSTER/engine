@@ -463,6 +463,22 @@ ENTRY_QUALITY_NOTES = {
     "LFM3-VL-2B-HRX": "below the 95 % same-top-1 bar: 78.8 % (16 x 512 wikitext-2, mean KLD 0.1504) "
                        "against the F32-activation reference built from the official BF16 LiquidAI/LFM3-VL-2B-GGUF; "
                        "99.3 % BF16-default control (engine#3847)",
+    # engine#3847 #3741 arm (b) slice S row #27 measured 2026-12-25 on
+    # unsloth/Phi-4-mini-instruct-GGUF@78eb92a4 : Phi-4-mini-instruct-Q4_K_M.gguf (2,491,874,272 B, sha256 88c00229...):
+    # official microsoft/Phi-4-mini-instruct@cfbefacb (ungated mit; Phi3ForCausalLM phi3 32 layers/hidden 3072/
+    # 24:8 heads/ffn 8192/vocab 200064/ctx 131072 longrope; first safetensors header 111/111 BF16) checked;
+    # BF16 source unsloth/Phi-4-mini-instruct-GGUF@78eb92a4 : Phi-4-mini-instruct.BF16.gguf 7,680,694,240 B
+    # sha256 1a179f22...; build-mb instrument (fork eaa35a3bc), 16 x 512 wikitext-2, CPU -t 4; same top-1
+    # 84.632 % +- 0.565 (4,096 scored positions; 95 % Wilson 83.495-85.704), mean KLD 0.069469 +- 0.001356,
+    # max 1.505520, RMS dp 6.821 +- 0.197 %, PPL(Q) 11.515210 vs base 10.711469 (ratio 1.075036 +- 0.006760);
+    # BF16-default control 99.632 % +- 0.095 (KLD 0.000060). Same file served as Phi-4-mini-instruct-GGUF (llamacpp)
+    # and Phi-4-mini-instruct-HRX (llamacpp-hrx); both rows carry it.
+    "Phi-4-mini-instruct-GGUF": "below the 95 % same-top-1 bar: 84.6 % (16 x 512 wikitext-2, mean KLD 0.0695) "
+                                "against the F32-activation reference built from the BF16 unsloth/Phi-4-mini-instruct-GGUF; "
+                                "99.6 % BF16-default control (engine#3847)",
+    "Phi-4-mini-instruct-HRX": "below the 95 % same-top-1 bar: 84.6 % (16 x 512 wikitext-2, mean KLD 0.0695) "
+                               "against the F32-activation reference built from the BF16 unsloth/Phi-4-mini-instruct-GGUF; "
+                               "99.6 % BF16-default control (engine#3847)",
     "ZAYA1-8B-1bit": "below the 95 % same-top-1 bar: 69.3 % (16 x 512 wikitext-2, mean KLD 0.5722) for "
                      "1bit-MONSTER/ZAYA1-8B-GGUF:zaya1-8b-Q4_K_M.gguf against 1bit-MONSTER/ZAYA1-8B-GGUF:"
                      "zaya1-8b-f16.gguf (engine#3847)",
@@ -1903,6 +1919,10 @@ def self_test():
                                 "BF16-default control", "engine#3847"),
             "LFM3-VL-2B-HRX": ("below the 95 % same-top-1 bar", "78.8 %", "0.1504", "99.3 %",
                                "BF16-default control", "engine#3847"),
+            "Phi-4-mini-instruct-GGUF": ("below the 95 % same-top-1 bar", "84.6 %", "0.0695", "99.6 %",
+                                         "BF16-default control", "engine#3847"),
+            "Phi-4-mini-instruct-HRX": ("below the 95 % same-top-1 bar", "84.6 %", "0.0695", "99.6 %",
+                                        "BF16-default control", "engine#3847"),
             "ZAYA1-8B-1bit": ("below the 95 % same-top-1 bar", "69.3 %", "0.5722"),
             "ZAYA1-8B-PM-1bit": ("below the 95 % same-top-1 bar", "69.3 %", "0.5722"),
             "nomic-embed-text-v1-GGUF": ("below the 0.999 embedding cosine bar", "0.837", "0.864",

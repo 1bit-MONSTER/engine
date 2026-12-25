@@ -1724,7 +1724,7 @@
   },
   "Phi-4-mini-instruct-GGUF": {
    "arch": "phi3",
-   "detail": "phi3 (Phi3ForCausalLM, +2)",
+   "detail": "phi3 (Phi3ForCausalLM, +2); below the 95 % same-top-1 bar: 84.6 % (16 x 512 wikitext-2, mean KLD 0.0695) against the F32-activation reference built from the BF16 unsloth/Phi-4-mini-instruct-GGUF; 99.6 % BF16-default control (engine#3847)",
    "file": "unsloth/Phi-4-mini-instruct-GGUF@78eb92a4:Phi-4-mini-instruct-Q4_K_M.gguf",
    "file_type": null,
    "recipe": "llamacpp",
@@ -1732,7 +1732,7 @@
   },
   "Phi-4-mini-instruct-HRX": {
    "arch": "phi3",
-   "detail": "phi3 (Phi3ForCausalLM, +2)",
+   "detail": "phi3 (Phi3ForCausalLM, +2); below the 95 % same-top-1 bar: 84.6 % (16 x 512 wikitext-2, mean KLD 0.0695) against the F32-activation reference built from the BF16 unsloth/Phi-4-mini-instruct-GGUF; 99.6 % BF16-default control (engine#3847)",
    "file": "unsloth/Phi-4-mini-instruct-GGUF@78eb92a4:Phi-4-mini-instruct-Q4_K_M.gguf",
    "file_type": null,
    "recipe": "llamacpp-hrx",

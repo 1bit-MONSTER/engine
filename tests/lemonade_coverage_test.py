@@ -183,6 +183,8 @@ def main():
         "Qwen3.5-0.8B-HRX": ("91.7 %", "0.0241", "BF16-default control", "99.6 %", "engine#3847"),
         "LFM3-VL-2B-GGUF": ("78.8 %", "0.1504", "BF16-default control", "99.3 %", "engine#3847"),
         "LFM3-VL-2B-HRX": ("78.8 %", "0.1504", "BF16-default control", "99.3 %", "engine#3847"),
+        "Phi-4-mini-instruct-GGUF": ("84.6 %", "0.0695", "BF16-default control", "99.6 %", "engine#3847"),
+        "Phi-4-mini-instruct-HRX": ("84.6 %", "0.0695", "BF16-default control", "99.6 %", "engine#3847"),
         "ZAYA1-8B-1bit": ("69.3 %", "0.5722"),
         "ZAYA1-8B-PM-1bit": ("69.3 %", "0.5722"),
         "nomic-embed-text-v1-GGUF": ("0.837", "0.864", "sentence-transformers", "Q8_0 control 0.998"),

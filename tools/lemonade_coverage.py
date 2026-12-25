@@ -156,6 +156,16 @@ ENTRY_QUALITY_NOTES = {
     "Qwen3.8-Flash-Next-Halogen": "below the 95 % same-top-1 bar: 89.9 % (16 x 512 wikitext-2, mean KLD 0.1844) "
                                   "against unsloth/Qwen3.8-Flash-Next-GGUF UD-IQ4_XS, converted with "
                                   "tools/hgn_to_gguf.py (engine#3847)",
+    # engine#3847 row measured 2026-12-25 on unsloth/Qwen3.8-Flash-Next-GGUF@f5d175de
+    # UD-Q4_K_XL 4 shards (111,334,654,778 B) + shared MTP Q8_0 2,786,568,256 B + mmproj-BF16
+    # 907,542,944 B: cl-closer's build-mb instrument (llama.cpp fork eaa35a3bc, CPU -t 4), 16 x 512
+    # wikitext-2; same top-1 92.770 % +- 0.406, mean KLD 0.077217 +- 0.004135, PPL(Q) 2.139550
+    # vs base 2.126151 (ratio 1.006302) against the F32-activation reference built from the BF16
+    # unsloth/Qwen3.8-Flash-Next-GGUF@f5d175de (354,029,930,496 B); BF16-default control
+    # 96.716 % +- 0.279 (KLD 0.016938). Row arm (a) #3723 92.641 % +- 0.204 vs Q8_0 (below bar).
+    "Qwen3.8-Flash-Next-Gufo": "below the 95 % same-top-1 bar: 92.8 % (16 x 512 wikitext-2, mean KLD 0.0772) "
+                                "against the F32-activation reference built from the BF16 "
+                                "unsloth/Qwen3.8-Flash-Next-GGUF; 96.7 % BF16-default control (engine#3847)",
     # engine#3847 owner decision (22 Dec 2026): Qwen4-35B-A3B and ZAYA rows below the 95 % bar carry the
     # measured same-top-1 and the warning wherever the row is offered. Only rows measured on the file they
     # resolve to are listed.
@@ -1665,6 +1675,8 @@ def self_test():
             "Qwen3-1.7B-NPU": ("below the 95 % same-top-1 bar", "92.485 %", "same top-1",
                                "teacher-forced, 1,344 positions", "AMD's own 1.9 runtime", "engine#3847"),
             "Qwen3.8-Flash-Next-Halogen": ("below the 95 % same-top-1 bar", "89.9 %", "0.1844"),
+            "Qwen3.8-Flash-Next-Gufo": ("below the 95 % same-top-1 bar", "92.8 %", "0.0772",
+                                         "96.7 %", "BF16-default control", "engine#3847"),
             "Qwen3.6-35B-A3B-Strata": ("below the 95 % same-top-1 bar", "94.8 %", "0.0146"),
             "Qwen3-0.6B-GGUF": ("below the 95 % same-top-1 bar", "79.3 %", "0.140", "99.7 %",
                                  "BF16-default control", "engine#3847"),

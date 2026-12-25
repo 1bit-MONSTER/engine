@@ -1,7 +1,7 @@
 {
   "about": "The reviewed boundary of this engine's GGUF architecture coverage: every architecture that drifts from upstream llama.cpp today, with why it drifts. tools/ci/arch_drift_check.py fails on an architecture that drifts and is not named here, and on an entry here that no longer drifts. Keep the entries small: class + why + the upstream commit that introduced it.",
-  "reviewed": "2026-12-21",
-  "upstream_snapshot": "6a72ead8115d17ffe8d37bd32d49cd1135548f96",
+  "reviewed": "2026-12-25",
+  "upstream_snapshot": "5090ef2882aa8c665218b633b840ef48afd186c0",
   "classes": {
     "needs-pin-bump": "text architecture upstream builds; the fork's upstream base predates it",
     "non-text": "vision/audio/TTS graph, not a text decoder a chat route serves",
@@ -27,6 +27,12 @@
       "since": "2026-12-12",
       "commit": "a48159cd9903ccaaa585f393ec086a0a921d89b5",
       "why": "Cohere's ASR v2 speech-recognition graph (upstream llama-arch.cpp:102, grouped with T5/BITNET/GEMMA3N/CLEF in the non-decoder switches at :1626 and :1669): an audio transcription architecture, not a text decoder a chat route serves. The fork's upstream base predates it; accepting it is a pin move, serving it is an audio route, neither is a census refresh."
+    },
+    "glm-loop": {
+      "class": "needs-pin-bump",
+      "since": "2026-12-24",
+      "commit": "29bf7a1b2",
+      "why": "Upstream added GLM-5.4 text support in llama.cpp#35707. The pinned fork at 377669031 lacks LLM_ARCH_GLM_LOOP, so the engine needs a pin that includes the text decoder."
     },
     "quark": {
       "class": "needs-pin-bump",

@@ -2295,7 +2295,7 @@
   },
   "Qwen3-8B-HRX": {
    "arch": "qwen3",
-   "detail": "qwen3 (Qwen3ForCausalLM, +3)",
+   "detail": "qwen3 (Qwen3ForCausalLM, +3); below the 95 % same-top-1 bar: 91.7 % (16 x 512 wikitext-2, mean KLD 0.0421) against the F32-activation reference built from the BF16 unsloth/Qwen3-8B-GGUF; 99.7 % BF16-default control (engine#3847)",
    "file": "Qwen/Qwen3-8B-GGUF@7c41481f:Qwen3-8B-Q4_K_M.gguf",
    "file_type": null,
    "recipe": "llamacpp-hrx",

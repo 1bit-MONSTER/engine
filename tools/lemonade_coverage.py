@@ -303,6 +303,17 @@ ENTRY_QUALITY_NOTES = {
                       "against AMD's own 1.9 runtime (engine#3847)",
     "Qwen3-8B-NPU": "below the 95 % same-top-1 bar: 92.485 % same top-1 (teacher-forced, 1,344 positions) "
                       "against AMD's own 1.9 runtime (engine#3847)",
+    # engine#3847 #3741 arm (b) slice M row 1 measured 2026-12-25 on
+    # Qwen/Qwen3-8B-GGUF@7c41481f57cb95916b40956ab2f0b139b296d974 : Qwen3-8B-Q4_K_M.gguf (5,027,783,488 B, sha256 d98cdcbd...):
+    # official Qwen/Qwen3-8B@b968826d9c46dd6066d109eabc6255188de91218 (ungated source checked); BF16 source
+    # unsloth/Qwen3-8B-GGUF@a6adef130ffb23ddaf1a62fec9dced968c9bc482 : Qwen3-8B-BF16.gguf 16,388,044,384 B sha256 5e416a20...;
+    # build-mb instrument (fork eaa35a3bc), 16 x 512 wikitext-2, CPU -t 4; same top-1 91.667 % +- 0.433 (4,096 scored
+    # positions; 95 % Wilson 90.781-92.475), mean KLD 0.042063 +- 0.002847, max 7.999084, RMS dp 6.413 +- 0.319 %,
+    # PPL(Q) 11.909079 vs base 11.422981 (ratio 1.042554 +- 0.006529); BF16-default control 99.681 % +- 0.088 (KLD
+    # 0.000030). Catalogue row Qwen3-8B-HRX (llamacpp-hrx) resolves to this file; Qwen3-8B-GGUF/Qwen3-8B-Loom use other files.
+    "Qwen3-8B-HRX": "below the 95 % same-top-1 bar: 91.7 % (16 x 512 wikitext-2, mean KLD 0.0421) "
+                    "against the F32-activation reference built from the BF16 "
+                    "unsloth/Qwen3-8B-GGUF; 99.7 % BF16-default control (engine#3847)",
     # engine#3847 #3860 VideoChat-Flash-Qwen2.5-7B-NPU: VLM pack, text tower only. AMD's OGA embedding.onnx
     # demands image_features even for text-only prompts, so the text-only reference used a temporary
     # Gather(embed_tokens.weight, input_ids) graph with the pack's own weights (no images; restored/removed).
@@ -1487,6 +1498,8 @@ def self_test():
                                "teacher-forced, 1,344 positions", "AMD's own 1.9 runtime", "engine#3847"),
             "Qwen3.8-Flash-Next-Halogen": ("below the 95 % same-top-1 bar", "89.9 %", "0.1844"),
             "Qwen3.6-35B-A3B-Strata": ("below the 95 % same-top-1 bar", "94.8 %", "0.0146"),
+            "Qwen3-8B-HRX": ("below the 95 % same-top-1 bar", "91.7 %", "0.0421", "99.7 %",
+                              "BF16-default control", "engine#3847"),
             "ZAYA1-8B-1bit": ("below the 95 % same-top-1 bar", "69.3 %", "0.5722"),
             "ZAYA1-8B-PM-1bit": ("below the 95 % same-top-1 bar", "69.3 %", "0.5722"),
             "nomic-embed-text-v1-GGUF": ("below the 0.999 embedding cosine bar", "0.837", "0.864",

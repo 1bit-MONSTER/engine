@@ -204,6 +204,8 @@ def main():
         "Qwen3.5-4B-MTP-GGUF": ("92.8 %", "0.0178", "BF16-default control", "99.9 %", "engine#3847"),
         "SmolLM3-3B-GGUF": ("90.3 %", "0.0318", "BF16-default control", "99.5 %", "engine#3847"),
         "SmolLM3-3B-128K-HRX": ("90.3 %", "0.0318", "BF16-default control", "99.5 %", "engine#3847"),
+        "Gemma-3-4b-it-GGUF": ("87.7 %", "0.1243", "F16 self-control", "100.0 %", "engine#3847"),
+        "Gemma-3-4b-it-HRX": ("87.7 %", "0.1243", "F16 self-control", "100.0 %", "engine#3847"),
         "ZAYA1-8B-1bit": ("69.3 %", "0.5722"),
         "ZAYA1-8B-PM-1bit": ("69.3 %", "0.5722"),
         "nomic-embed-text-v1-GGUF": ("0.837", "0.864", "sentence-transformers", "Q8_0 control 0.998"),

@@ -980,6 +980,21 @@ ENTRY_QUALITY_NOTES = {
                            "against the F32-activation reference built from the BF16 unsloth/LFM2.5-24B-A2B-GGUF; "
                            "90.1 % BF16-default control (also below bar; engine#3847)",
 
+    # engine#3847 #3741 arm (b) slice XL row #94 measured 2026-12-25 on
+    # IFM/K2-Horizon-MoVA-36B-A4B-GGUF@0dcdc277c72c7e6d9c8fae582c63d658f030f2d1 : K2-Horizon-MoVA-36B-A4B-Q4_K_M.gguf
+    # (22,368,011,616 B, sha256 513dd785...; identical file at catalogue-pinned rev ee39be74): official
+    # IFM/K2-Horizon-MoVA-36B-A4B@920c221b923a368a4d293c4652f6686b4c7fdb13 (Apache-2.0) checked; MoVA 64 value
+    # experts top-4, 100 routed experts top-8 + 1 shared, 48 layers, hidden 2560, vocab 250624, ctx 524288; BF16
+    # source same official GGUF repo/rev : K2-Horizon-36B-BF16.gguf 74,924,627,296 B sha256 6289baf9...; build-mb
+    # instrument (fork eaa35a3bc), 16 x 512 wikitext-2, CPU -t 4; same top-1 89.828 % +- 0.473 (4,096 scored
+    # positions; 95 % Wilson 88.865-90.717), mean KLD 0.069364 +- 0.003933, max 5.580252, RMS dp 6.154 +- 0.334 %,
+    # PPL(Q) 10.031564 vs base 10.034966 (ratio 0.999661 +- 0.006988); BF16-default control 95.809 % +- 0.314 (KLD
+    # 0.024381) PASS. Raw wikitext arm (no chat template); tokenizer 281,810/281,810 wiki IDs equal official for BF16
+    # and row. Only catalogue row K2-Horizon-MoVA-36B-A4B-GGUF (llamacpp-hrx) resolves to this file; -1bit is
+    # non-text onebit untouched.
+    "K2-Horizon-MoVA-36B-A4B-GGUF": "below the 95 % same-top-1 bar: 89.8 % (16 x 512 wikitext-2, mean KLD 0.0694) "
+                                     "against the F32-activation reference built from the BF16 "
+                                     "IFM/K2-Horizon-MoVA-36B-A4B-GGUF; 95.8 % BF16-default control (engine#3847)",
 }
 
 def apply_quality_note(entry, model_id):
@@ -2364,6 +2379,8 @@ def self_test():
                                      "BF16-default control", "also below bar", "engine#3847"),
             "LFM2.5-24B-A2B-HRX": ("below the 95 % same-top-1 bar", "81.0 %", "0.1506", "90.1 %",
                                     "BF16-default control", "also below bar", "engine#3847"),
+            "K2-Horizon-MoVA-36B-A4B-GGUF": ("below the 95 % same-top-1 bar", "89.8 %", "0.0694", "95.8 %",
+                                               "BF16-default control", "engine#3847"),
         }
         def has_note(detail, needles):
             return all(n in (detail or "") for n in needles)

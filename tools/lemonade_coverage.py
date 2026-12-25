@@ -768,6 +768,22 @@ ENTRY_QUALITY_NOTES = {
     "Ornith-1.5-9B-HRX": "below the 95 % same-top-1 bar: 91.3 % (16 x 512 wikitext-2, mean KLD 0.0470) "
                          "against the F32-activation reference built from the BF16 "
                          "ornith-ai/Ornith-1.5-9B-GGUF; 99.7 % BF16-default control (engine#3847)",
+    # engine#3847 #3741 arm (b) slice L row #70 measured 2026-12-25 on
+    # LiquidAI/LFM2-24B-A2B-GGUF@6247d03b87c27c05a258feb5acdfb4d5efbf0bd8 : LFM2-24B-A2B-Q4_K_M.gguf
+    # (14,415,473,952 B, sha256 eb4d2d4d...): official LiquidAI/LFM2-24B-A2B@20052c41d2a7ccca3d5325331dd54de0c4d9021e
+    # (ungated) Lfm2MoeForCausalLM 23,843,659,008 BF16 params checked; BF16 source same repo/rev :
+    # LFM2-24B-A2B-BF16.gguf 47,700,397,344 B sha256 111d7812...; build-mb instrument (fork eaa35a3bc), 16 x 512
+    # wikitext-2, CPU -t 4; same top-1 70.392 % +- 0.715 (4,096 scored positions; 95 % Wilson 68.975-71.770),
+    # mean KLD 0.548365 +- 0.014560, max 14.108685, RMS dp 14.134 +- 0.416 %, PPL(Q) 155.512261 vs base
+    # 147.421909 (ratio 1.054879 +- 0.023245); **BF16-default control 88.431 % +- 0.501 (KLD 0.094121) ALSO
+    # BELOW the 95 % bar** (lfm2moe method-B vs BF16-default caveat, same class as LFM2.5-8B). Same file served as
+    # LFM2-24B-A2B-GGUF (llamacpp) and LFM2-24B-A2B-HRX (llamacpp-hrx).
+    "LFM2-24B-A2B-GGUF": "below the 95 % same-top-1 bar: 70.4 % (16 x 512 wikitext-2, mean KLD 0.5484) "
+                         "against the F32-activation reference built from the BF16 LiquidAI/LFM2-24B-A2B-GGUF; "
+                         "88.4 % BF16-default control (also below bar; engine#3847)",
+    "LFM2-24B-A2B-HRX": "below the 95 % same-top-1 bar: 70.4 % (16 x 512 wikitext-2, mean KLD 0.5484) "
+                        "against the F32-activation reference built from the BF16 LiquidAI/LFM2-24B-A2B-GGUF; "
+                        "88.4 % BF16-default control (also below bar; engine#3847)",
 }
 
 def apply_quality_note(entry, model_id):
@@ -2104,6 +2120,10 @@ def self_test():
                                    "BF16-default control", "engine#3847"),
             "Ornith-1.5-9B-HRX": ("below the 95 % same-top-1 bar", "91.3 %", "0.0470", "99.7 %",
                                   "BF16-default control", "engine#3847"),
+            "LFM2-24B-A2B-GGUF": ("below the 95 % same-top-1 bar", "70.4 %", "0.5484", "88.4 %",
+                                   "BF16-default control", "also below bar", "engine#3847"),
+            "LFM2-24B-A2B-HRX": ("below the 95 % same-top-1 bar", "70.4 %", "0.5484", "88.4 %",
+                                  "BF16-default control", "also below bar", "engine#3847"),
         }
         def has_note(detail, needles):
             return all(n in (detail or "") for n in needles)

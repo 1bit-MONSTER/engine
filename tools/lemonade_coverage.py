@@ -753,6 +753,27 @@ ENTRY_QUALITY_NOTES = {
     "Qwen3.5-9B-GGUF": "below the 95 % same-top-1 bar: 94.6 % (16 x 512 wikitext-2, mean KLD 0.0166) "
                        "against the F32-activation reference built from the BF16 "
                        "unsloth/Qwen3.5-9B-GGUF; 99.7 % BF16-default control (engine#3847)",
+    # engine#3847 #3741 arm (b) slice M row #33 measured 2026-12-25 on
+    # unsloth/Qwen3-4B-Instruct-2507-GGUF@a06e946bb6b655725eafa393f4a9745d460374c9 : Qwen3-4B-Instruct-2507-Q4_K_M.gguf
+    # (2,497,281,120 B, sha256 3605803b...): official Qwen/Qwen3-4B-Instruct-2507@cdbee75f17c01a7cc42f958dc650907174af0554
+    # (ungated apache-2.0) checked; reference is the official BF16 safetensors (3 shards 8,043,797,000 B)
+    # converted with fork eaa35a3bc convert_hf_to_gguf.py --outtype bf16 -> BF16 GGUF 8,051,283,392 B
+    # sha256 e759e13b... (unsloth GGUF repo has only F16; authors' BF16 used per the 01:52Z ruling);
+    # build-mb instrument (fork eaa35a3bc), 16 x 512 wikitext-2, CPU -t 4; same top-1 92.475 % +- 0.413
+    # (4,096 scored positions; 95 % Wilson 91.627-93.244), mean KLD 0.030418 +- 0.001774, max 6.048212,
+    # RMS dp 5.155 +- 0.263 %, PPL(Q) 12.554332 vs base 12.199297 (ratio 1.029103 +- 0.005632);
+    # BF16-default control 99.706 % +- 0.085 (KLD 0.000025) PASS. Raw wikitext arm (no chat template);
+    # tokenizer 299,078/299,078 wiki IDs equal official for row and converted BF16. All three catalogue
+    # rows Qwen3-4B-Instruct-2507-GGUF / -HRX / -Loom resolve to this same file; -1bit and -NPU unaffected.
+    "Qwen3-4B-Instruct-2507-GGUF": "below the 95 % same-top-1 bar: 92.5 % (16 x 512 wikitext-2, mean KLD 0.0304) "
+                                   "against the F32-activation reference built from the official BF16 "
+                                   "Qwen/Qwen3-4B-Instruct-2507 converted to GGUF; 99.7 % BF16-default control (engine#3847)",
+    "Qwen3-4B-Instruct-2507-HRX": "below the 95 % same-top-1 bar: 92.5 % (16 x 512 wikitext-2, mean KLD 0.0304) "
+                                  "against the F32-activation reference built from the official BF16 "
+                                  "Qwen/Qwen3-4B-Instruct-2507 converted to GGUF; 99.7 % BF16-default control (engine#3847)",
+    "Qwen3-4B-Instruct-2507-Loom": "below the 95 % same-top-1 bar: 92.5 % (16 x 512 wikitext-2, mean KLD 0.0304) "
+                                   "against the F32-activation reference built from the official BF16 "
+                                   "Qwen/Qwen3-4B-Instruct-2507 converted to GGUF; 99.7 % BF16-default control (engine#3847)",
     # engine#3847 #3860 VideoChat-Flash-Qwen2.5-7B-NPU: VLM pack, text tower only. AMD's OGA embedding.onnx
     # demands image_features even for text-only prompts, so the text-only reference used a temporary
     # Gather(embed_tokens.weight, input_ids) graph with the pack's own weights (no images; restored/removed).
@@ -2098,6 +2119,12 @@ def self_test():
                                 "BF16-default control", "engine#3847"),
             "Qwen3.5-2B-HRX": ("below the 95 % same-top-1 bar", "92.3 %", "0.0170", "99.6 %",
                                "BF16-default control", "engine#3847"),
+            "Qwen3-4B-Instruct-2507-GGUF": ("below the 95 % same-top-1 bar", "92.5 %", "0.0304", "99.7 %",
+                                            "BF16-default control", "engine#3847"),
+            "Qwen3-4B-Instruct-2507-HRX": ("below the 95 % same-top-1 bar", "92.5 %", "0.0304", "99.7 %",
+                                           "BF16-default control", "engine#3847"),
+            "Qwen3-4B-Instruct-2507-Loom": ("below the 95 % same-top-1 bar", "92.5 %", "0.0304", "99.7 %",
+                                            "BF16-default control", "engine#3847"),
             "gpt-oss-20b-GGUF": ("below the 95 % same-top-1 bar", "54.7 %", "0.2794", "F16",
                                    "100.0 % F16 self-control", "engine#3847"),
             "gpt-oss-20b-HRX": ("below the 95 % same-top-1 bar", "54.7 %", "0.2794", "F16",

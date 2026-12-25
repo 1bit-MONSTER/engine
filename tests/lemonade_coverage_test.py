@@ -268,6 +268,7 @@ def main():
         "K2-Horizon-MoVA-36B-A4B-GGUF": ("89.8 %", "0.0694", "BF16-default control", "95.8 %", "engine#3847"),
         "Gemma-4-26B-A4B-it-GGUF": ("95.6 %", "0.0322", "BF16-default control", "98.4 %", "engine#3847"),
         "Gemma-4-26B-A4B-it-MTP-GGUF": ("95.6 %", "0.0322", "BF16-default control", "98.4 %", "engine#3847"),
+        "Flint-GGUF": ("87.6 %", "0.1230", "BF16-default control", "95.0 %", "at the bar", "engine#3847"),
     }
     # AT THE BAR (within 1 SE) under cl-closer's interim rule: listed separately, not labelled below-bar
     # until the owner's bar ruling; they are absent from ENTRY_QUALITY_NOTES and the catalogue detail.

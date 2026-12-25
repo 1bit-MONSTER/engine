@@ -1001,6 +1001,24 @@ ENTRY_QUALITY_NOTES = {
     "K2-Horizon-3.7B-HRX": "below the 95 % same-top-1 bar: 83.7 % (16 x 512 wikitext-2, mean KLD 0.1012) "
                            "against the F32-activation reference built from the BF16 "
                            "IFM/K2-Horizon-3.7B-GGUF; 99.5 % BF16-default control (engine#3847)",
+    # engine#3847 #3741 arm (b) slice M row #43 measured 2026-12-26 on
+    # ggml-org/Qwen2.5-Omni-3B-GGUF@75f1b73b : Qwen2.5-Omni-3B-Q4_K_M.gguf (2,104,931,648 B, sha256 4b0bd358...):
+    # official Qwen/Qwen2.5-Omni-3B@f75b40e3 (ungated; license "other" per card) checked; qwen2_5_omni /
+    # Qwen2_5OmniModel (text tower: hidden 2048, 36 layers, 16:2 heads, ffn 11008, vocab 151936, ctx 32768,
+    # bf16). Reference = BF16 GGUF converted from the official BF16 safetensors (3 shards 11,972,663,208 B;
+    # fork-llama ba8cc9a5a convert_hf_to_gguf.py --outtype bf16, 6,800,645,376 B), run with
+    # GGML_CPU_BF16_ACT_F32=1; build-mb instrument (fork eaa35a3bc), 16 x 512 wikitext-2, CPU -t 4; same
+    # top-1 82.770 % +- 0.591 (4,096 scored positions; 95 % Wilson 81.583-83.896), mean KLD 0.206106 +-
+    # 0.010681, max 12.768660, RMS dp 13.347 +- 0.548 %, PPL(Q) 14.470919 vs base 11.683583 (ratio 1.238569
+    # +- 0.016465); BF16-default control 99.657 % +- 0.092 (KLD 0.000029) PASS. Raw wikitext arm (no chat
+    # template); tokenizer 299,078/299,078 wiki IDs equal official for row and BF16. Same file served as
+    # Qwen2.5-Omni-3B-GGUF (llamacpp) and Qwen2.5-Omni-3B-HRX (llamacpp-hrx).
+    "Qwen2.5-Omni-3B-GGUF": "below the 95 % same-top-1 bar: 82.8 % (16 x 512 wikitext-2, mean KLD 0.2061) "
+                            "against the BF16 reference built from Qwen/Qwen2.5-Omni-3B; 99.7 % BF16-default "
+                            "control (engine#3847)",
+    "Qwen2.5-Omni-3B-HRX": "below the 95 % same-top-1 bar: 82.8 % (16 x 512 wikitext-2, mean KLD 0.2061) "
+                           "against the BF16 reference built from Qwen/Qwen2.5-Omni-3B; 99.7 % BF16-default "
+                           "control (engine#3847)",
     # engine#3847 #3741 arm (b) slice M row #46 measured 2026-12-25 on
     # unsloth/gemma-4-E4B-it-GGUF@bfc15c38 : gemma-4-E4B-it-Q4_K_M.gguf (4,977,171,584 B, sha256 85a896a0...):
     # official google/gemma-4-E4B-it@4ecc2ba63bcac23ba4a767fc87025b1450f84c9c (ungated, apache-2.0 card) checked;
@@ -2520,6 +2538,10 @@ def self_test():
                                      "BF16-default control", "engine#3847"),
             "K2-Horizon-3.7B-HRX": ("below the 95 % same-top-1 bar", "83.7 %", "0.1012", "99.5 %",
                                     "BF16-default control", "engine#3847"),
+            "Qwen2.5-Omni-3B-GGUF": ("below the 95 % same-top-1 bar", "82.8 %", "0.2061", "99.7 %",
+                                      "BF16-default control", "engine#3847"),
+            "Qwen2.5-Omni-3B-HRX": ("below the 95 % same-top-1 bar", "82.8 %", "0.2061", "99.7 %",
+                                     "BF16-default control", "engine#3847"),
             "Gemma-4-E4B-it-GGUF": ("below the 95 % same-top-1 bar", "86.3 %", "0.0957", "99.6 %",
                                      "BF16-default control", "engine#3847"),
             "Gemma-4-E4B-it-HRX": ("below the 95 % same-top-1 bar", "86.3 %", "0.0957", "99.6 %",

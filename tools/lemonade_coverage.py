@@ -698,6 +698,17 @@ ENTRY_QUALITY_NOTES = {
     "LFM2.5-8B-A1B-HRX": "below the 95 % same-top-1 bar: 73.5 % (16 x 512 wikitext-2, mean KLD 0.2545) "
                           "against the F32-activation reference built from the BF16 "
                           "LiquidAI/LFM2.5-8B-A1B-GGUF; 92.7 % BF16-default control (also below bar; engine#3847)",
+    # engine#3847 #3741 arm (b) slice M row 7 measured 2026-12-25 on
+    # unsloth/Qwen3.5-4B-GGUF@e87f176479d0855a907a41277aca2f8ee7a09523 : Qwen3.5-4B-UD-Q4_K_XL.gguf
+    # (2,912,109,728 B, sha256 b252c561...): official Qwen/Qwen3.5-4B@851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a
+    # (ungated apache-2.0) checked; BF16 source same unsloth repo/rev : Qwen3.5-4B-BF16.gguf 8,424,393,632 B sha256
+    # 9e6e2841...; build-mb instrument (fork eaa35a3bc), 16 x 512 wikitext-2, CPU -t 4; same top-1 93.162 % +- 0.395
+    # (4,096 scored positions; 95 % Wilson 92.348-93.895), mean KLD 0.016929 +- 0.001371, max 5.159793, RMS dp 3.310
+    # +- 0.168 %, PPL(Q) 11.190988 vs base 10.976710 (ratio 1.019521 +- 0.004072); BF16-default control 99.877 % +-
+    # 0.055 (KLD 0.000028) PASS. Catalogue row Qwen3.5-4B-GGUF only resolves to this UD-Q4_K_XL file; Qwen3.5-4B-Loom uses Q4_K_M.
+    "Qwen3.5-4B-GGUF": "below the 95 % same-top-1 bar: 93.2 % (16 x 512 wikitext-2, mean KLD 0.0169) "
+                       "against the F32-activation reference built from the BF16 "
+                       "unsloth/Qwen3.5-4B-GGUF; 99.9 % BF16-default control (engine#3847)",
     # engine#3847 #3860 VideoChat-Flash-Qwen2.5-7B-NPU: VLM pack, text tower only. AMD's OGA embedding.onnx
     # demands image_features even for text-only prompts, so the text-only reference used a temporary
     # Gather(embed_tokens.weight, input_ids) graph with the pack's own weights (no images; restored/removed).
@@ -2035,6 +2046,8 @@ def self_test():
                                "BF16-default control", "also below bar", "engine#3847"),
             "LFM2.5-8B-A1B-HRX": ("below the 95 % same-top-1 bar", "73.5 %", "0.2545", "92.7 %",
                                    "BF16-default control", "also below bar", "engine#3847"),
+            "Qwen3.5-4B-GGUF": ("below the 95 % same-top-1 bar", "93.2 %", "0.0169", "99.9 %",
+                                "BF16-default control", "engine#3847"),
             "ZAYA1-8B-1bit": ("below the 95 % same-top-1 bar", "69.3 %", "0.5722"),
             "ZAYA1-8B-PM-1bit": ("below the 95 % same-top-1 bar", "69.3 %", "0.5722"),
             "nomic-embed-text-v1-GGUF": ("below the 0.999 embedding cosine bar", "0.837", "0.864",

@@ -3361,6 +3361,22 @@
    "recipe": "llamacpp",
    "status": "supported"
   },
+  "Uni-Merge-Qwen3.5-0.8B-DomainMix-16in1-1bit": {
+   "arch": "",
+   "detail": "recipe onebit does not serve a GGUF",
+   "file": "",
+   "file_type": null,
+   "recipe": "onebit",
+   "status": "non-text"
+  },
+  "Uni-Merge-Qwen3.5-0.8B-General-10in1-1bit": {
+   "arch": "",
+   "detail": "recipe onebit does not serve a GGUF",
+   "file": "",
+   "file_type": null,
+   "recipe": "onebit",
+   "status": "non-text"
+  },
   "Uni-Merge-Qwen3.5-2B-DomainMix-16in1-1bit": {
    "arch": "",
    "detail": "recipe onebit does not serve a GGUF",
@@ -8955,6 +8971,27 @@
    "recipe": "llamacpp",
    "size": 0.18,
    "suggested": false
+  },
+  "Uni-Merge-Qwen3.5-0.8B-DomainMix-16in1-1bit": {
+   "checkpoint": "1bit-MONSTER/Uni-Merge-Qwen3.5-0.8B-DomainMix-16in1-GGUF:Uni-Merge-Qwen3.5-0.8B-DomainMix-16in1-Q8_0.gguf",
+   "labels": [
+    "chat",
+    "reasoning",
+    "tool-calling"
+   ],
+   "recipe": "onebit",
+   "size": 0.83,
+   "suggested": true
+  },
+  "Uni-Merge-Qwen3.5-0.8B-General-10in1-1bit": {
+   "checkpoint": "1bit-MONSTER/Uni-Merge-Qwen3.5-0.8B-General-10in1-GGUF:Uni-Merge-Qwen3.5-0.8B-General-10in1-Q8_0.gguf",
+   "labels": [
+    "chat",
+    "reasoning"
+   ],
+   "recipe": "onebit",
+   "size": 0.83,
+   "suggested": true
   },
   "Uni-Merge-Qwen3.5-2B-DomainMix-16in1-1bit": {
    "checkpoint": "1bit-MONSTER/Uni-Merge-Qwen3.5-2B-DomainMix-16in1-GGUF:Uni-Merge-Qwen3.5-2B-DomainMix-16in1-Q8_0.gguf",

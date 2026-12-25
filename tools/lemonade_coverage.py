@@ -816,6 +816,24 @@ ENTRY_QUALITY_NOTES = {
     "LFM2-24B-A2B-HRX": "below the 95 % same-top-1 bar: 70.4 % (16 x 512 wikitext-2, mean KLD 0.5484) "
                         "against the F32-activation reference built from the BF16 LiquidAI/LFM2-24B-A2B-GGUF; "
                         "88.4 % BF16-default control (also below bar; engine#3847)",
+    # engine#3847 #3741 arm (b) slice M row #41 measured 2026-12-25 on
+    # IFM/K2-Horizon-3.7B-GGUF@839b82cd : K2-Horizon-4B-Q4_K_M.gguf (3,156,598,144 B, sha256 07773aed...):
+    # official IFM/K2-Horizon-3.7B@be17816c7c029f94a87ffd45602019cc1dfc750c (ungated apache-2.0) checked;
+    # k2_horizon / K2HorizonForCausalLM dense: hidden 2560, 36 layers, 32:8 heads, head_dim 128, ffn 10240,
+    # vocab 250624, ctx 524288, tie false, bos 0 <|ifm|begin_of_text|>, eos 1 <|ifm|endoftext|>;
+    # BF16 source same official GGUF repo/rev : K2-Horizon-4B-BF16.gguf 10,128,343,424 B sha256 372ecf99...
+    # (real BF16 GGUF, no conversion); build-mb instrument (fork eaa35a3bc), 16 x 512 wikitext-2, CPU -t 4;
+    # same top-1 83.725 % +- 0.578 (4,096 scored positions; 95 % Wilson 82.563-84.824), mean KLD 0.101245 +-
+    # 0.002095, max 1.878719, RMS dp 7.695 +- 0.247 %, PPL(Q) 14.863014 vs base 13.341679 (ratio 1.114029 +-
+    # 0.008883); BF16-default control 99.534 % +- 0.107 (KLD 0.000047) PASS. Raw wikitext arm (no chat template);
+    # tokenizer 281,810/281,810 wiki IDs equal official for row and BF16. Same file served as
+    # K2-Horizon-3.7B-GGUF (llamacpp) and K2-Horizon-3.7B-HRX (llamacpp-hrx).
+    "K2-Horizon-3.7B-GGUF": "below the 95 % same-top-1 bar: 83.7 % (16 x 512 wikitext-2, mean KLD 0.1012) "
+                            "against the F32-activation reference built from the BF16 "
+                            "IFM/K2-Horizon-3.7B-GGUF; 99.5 % BF16-default control (engine#3847)",
+    "K2-Horizon-3.7B-HRX": "below the 95 % same-top-1 bar: 83.7 % (16 x 512 wikitext-2, mean KLD 0.1012) "
+                           "against the F32-activation reference built from the BF16 "
+                           "IFM/K2-Horizon-3.7B-GGUF; 99.5 % BF16-default control (engine#3847)",
 }
 
 def apply_quality_note(entry, model_id):
@@ -2164,6 +2182,10 @@ def self_test():
                                    "BF16-default control", "also below bar", "engine#3847"),
             "LFM2-24B-A2B-HRX": ("below the 95 % same-top-1 bar", "70.4 %", "0.5484", "88.4 %",
                                   "BF16-default control", "also below bar", "engine#3847"),
+            "K2-Horizon-3.7B-GGUF": ("below the 95 % same-top-1 bar", "83.7 %", "0.1012", "99.5 %",
+                                     "BF16-default control", "engine#3847"),
+            "K2-Horizon-3.7B-HRX": ("below the 95 % same-top-1 bar", "83.7 %", "0.1012", "99.5 %",
+                                    "BF16-default control", "engine#3847"),
         }
         def has_note(detail, needles):
             return all(n in (detail or "") for n in needles)

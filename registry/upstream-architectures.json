@@ -3,9 +3,9 @@
  "upstream": {
   "repo": "ggml-org/llama.cpp",
   "branch": "master",
-  "commit": "d5805a310531ead22814f7be4c148252bb0bcb4b",
+  "commit": "5090ef2882aa8c665218b633b840ef48afd186c0",
   "source": "src/llama-arch.cpp",
-  "sampled": "2026-12-24"
+  "sampled": "2026-12-25"
  },
  "architectures": [
   "clip",
@@ -99,6 +99,7 @@
   "glm4",
   "glm4moe",
   "glm-dsa",
+  "glm-loop",
   "bitnet",
   "t5",
   "t5encoder",

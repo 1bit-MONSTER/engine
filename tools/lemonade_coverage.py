@@ -370,6 +370,26 @@ ENTRY_QUALITY_NOTES = {
     "LFM3-1.7B-HRX": "below the 95 % same-top-1 bar: 82.7 % (16 x 512 wikitext-2, mean KLD 0.1174) "
                      "against the F32-activation reference built from the official BF16 LiquidAI/LFM3-1.7B-GGUF; "
                      "99.4 % BF16-default control (engine#3847)",
+    # engine#3847 #3741 arm (b) slice L row #67 measured 2026-12-25 on
+    # unsloth/gpt-oss-20b-GGUF@d449b42d : gpt-oss-20b-Q4_K_M.gguf (11,624,759,488 B, sha256 c2753664...):
+    # official openai/gpt-oss-20b@6cee5e81 is MXFP4-native (original/dtypes.json: 267 BF16 + 48 FP4 + 48 UE8;
+    # README MXFP4; authors publish no BF16/F16 full model), so orchestrator 12-25 01:52Z ruling applies:
+    # reference = F16 (no BF16 published) = unsloth/gpt-oss-20b-GGUF@d449b42d : gpt-oss-20b-F16.gguf
+    # 13,792,639,168 B sha256 4e4f9cd8..., CPU F32-activation path where kernel has one; self-control F16 vs
+    # itself 100.000 +- 0.000 (KLD 0.000000); build-mb instrument (fork eaa35a3bc), 16 x 512 wikitext-2,
+    # CPU -t 4; same top-1 54.681 % +- 0.779 (4,096 scored positions; 95 % Wilson 53.153-56.200), mean KLD
+    # 0.279406 +- 0.006674, max 8.181852, RMS dp 7.986 +- 0.411 %, PPL(Q) 234.568114 vs base 368.340080
+    # (ratio 0.636825 +- 0.009711; raw-wikitext reference PPL high). Same file served as gpt-oss-20b-GGUF
+    # (llamacpp), gpt-oss-20b-HRX (llamacpp-hrx), gpt-oss-20b-Loom (loom).
+    "gpt-oss-20b-GGUF": "below the 95 % same-top-1 bar: 54.7 % (16 x 512 wikitext-2, mean KLD 0.2794) "
+                        "against the F16 reference gpt-oss-20b-F16.gguf (reference = F16, no BF16 published; "
+                        "100.0 % F16 self-control) (engine#3847)",
+    "gpt-oss-20b-HRX": "below the 95 % same-top-1 bar: 54.7 % (16 x 512 wikitext-2, mean KLD 0.2794) "
+                       "against the F16 reference gpt-oss-20b-F16.gguf (reference = F16, no BF16 published; "
+                       "100.0 % F16 self-control) (engine#3847)",
+    "gpt-oss-20b-Loom": "below the 95 % same-top-1 bar: 54.7 % (16 x 512 wikitext-2, mean KLD 0.2794) "
+                        "against the F16 reference gpt-oss-20b-F16.gguf (reference = F16, no BF16 published; "
+                        "100.0 % F16 self-control) (engine#3847)",
     "ZAYA1-8B-1bit": "below the 95 % same-top-1 bar: 69.3 % (16 x 512 wikitext-2, mean KLD 0.5722) for "
                      "1bit-MONSTER/ZAYA1-8B-GGUF:zaya1-8b-Q4_K_M.gguf against 1bit-MONSTER/ZAYA1-8B-GGUF:"
                      "zaya1-8b-f16.gguf (engine#3847)",
@@ -1714,6 +1734,12 @@ def self_test():
                               "BF16-default control", "engine#3847"),
             "Qwen3-8B-GGUF": ("below the 95 % same-top-1 bar", "92.3 %", "0.0327", "99.7 %",
                               "BF16-default control", "engine#3847"),
+            "gpt-oss-20b-GGUF": ("below the 95 % same-top-1 bar", "54.7 %", "0.2794", "F16",
+                                   "100.0 % F16 self-control", "engine#3847"),
+            "gpt-oss-20b-HRX": ("below the 95 % same-top-1 bar", "54.7 %", "0.2794", "F16",
+                                  "100.0 % F16 self-control", "engine#3847"),
+            "gpt-oss-20b-Loom": ("below the 95 % same-top-1 bar", "54.7 %", "0.2794", "F16",
+                                   "100.0 % F16 self-control", "engine#3847"),
             "ZAYA1-8B-1bit": ("below the 95 % same-top-1 bar", "69.3 %", "0.5722"),
             "ZAYA1-8B-PM-1bit": ("below the 95 % same-top-1 bar", "69.3 %", "0.5722"),
             "nomic-embed-text-v1-GGUF": ("below the 0.999 embedding cosine bar", "0.837", "0.864",

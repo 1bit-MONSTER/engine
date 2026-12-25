@@ -3670,7 +3670,7 @@
   },
   "gpt-oss-20b-GGUF": {
    "arch": "gpt-oss",
-   "detail": "gpt-oss (GPTOSSForCausalLM, +1)",
+   "detail": "gpt-oss (GPTOSSForCausalLM, +1); below the 95 % same-top-1 bar: 54.7 % (16 x 512 wikitext-2, mean KLD 0.2794) against the F16 reference gpt-oss-20b-F16.gguf (reference = F16, no BF16 published; 100.0 % F16 self-control) (engine#3847)",
    "file": "unsloth/gpt-oss-20b-GGUF@d449b42d:gpt-oss-20b-Q4_K_M.gguf",
    "file_type": null,
    "recipe": "llamacpp",
@@ -3678,7 +3678,7 @@
   },
   "gpt-oss-20b-HRX": {
    "arch": "gpt-oss",
-   "detail": "gpt-oss (GPTOSSForCausalLM, +1)",
+   "detail": "gpt-oss (GPTOSSForCausalLM, +1); below the 95 % same-top-1 bar: 54.7 % (16 x 512 wikitext-2, mean KLD 0.2794) against the F16 reference gpt-oss-20b-F16.gguf (reference = F16, no BF16 published; 100.0 % F16 self-control) (engine#3847)",
    "file": "unsloth/gpt-oss-20b-GGUF@d449b42d:gpt-oss-20b-Q4_K_M.gguf",
    "file_type": null,
    "recipe": "llamacpp-hrx",
@@ -3687,7 +3687,7 @@
   "gpt-oss-20b-Loom": {
    "arch": "gpt-oss",
    "card": "loom-fun/unsloth-gpt-oss-20b-loom",
-   "detail": "gpt-oss (GPTOSSForCausalLM, +1)",
+   "detail": "gpt-oss (GPTOSSForCausalLM, +1); below the 95 % same-top-1 bar: 54.7 % (16 x 512 wikitext-2, mean KLD 0.2794) against the F16 reference gpt-oss-20b-F16.gguf (reference = F16, no BF16 published; 100.0 % F16 self-control) (engine#3847)",
    "file": "unsloth/gpt-oss-20b-GGUF@d449b42d:gpt-oss-20b-Q4_K_M.gguf",
    "file_type": null,
    "recipe": "loom",

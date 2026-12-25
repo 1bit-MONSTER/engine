@@ -139,7 +139,7 @@
   },
   "DeepSeek-Qwen3-8B-GGUF": {
    "arch": "qwen3",
-   "detail": "qwen3 (Qwen3ForCausalLM, +3)",
+   "detail": "qwen3 (Qwen3ForCausalLM, +3); below the 95 % same-top-1 bar: 87.8 % (16 x 512 wikitext-2, mean KLD 0.0783) against the F32-activation reference built from the BF16 unsloth/DeepSeek-R1-0528-Qwen3-8B-GGUF; 99.5 % BF16-default control (engine#3847)",
    "file": "unsloth/DeepSeek-R1-0528-Qwen3-8B-GGUF@eb48357c:DeepSeek-R1-0528-Qwen3-8B-Q4_1.gguf",
    "file_type": null,
    "recipe": "llamacpp",
@@ -147,7 +147,7 @@
   },
   "DeepSeek-Qwen3-8B-HRX": {
    "arch": "qwen3",
-   "detail": "qwen3 (Qwen3ForCausalLM, +3)",
+   "detail": "qwen3 (Qwen3ForCausalLM, +3); below the 95 % same-top-1 bar: 87.8 % (16 x 512 wikitext-2, mean KLD 0.0783) against the F32-activation reference built from the BF16 unsloth/DeepSeek-R1-0528-Qwen3-8B-GGUF; 99.5 % BF16-default control (engine#3847)",
    "file": "unsloth/DeepSeek-R1-0528-Qwen3-8B-GGUF@eb48357c:DeepSeek-R1-0528-Qwen3-8B-Q4_1.gguf",
    "file_type": null,
    "recipe": "llamacpp-hrx",

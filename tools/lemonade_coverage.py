@@ -637,6 +637,20 @@ ENTRY_QUALITY_NOTES = {
     "Ornith-1.5-35B-A3B-GGUF": "below the 95 % same-top-1 bar: 88.4 % (16 x 512 wikitext-2, mean KLD 0.0698) "
                                "against the F32-activation reference built from the BF16 "
                                "ornith-ai/Ornith-1.5-35B-A3B-GGUF; 95.7 % BF16-default control (engine#3847)",
+    # engine#3847 #3741 arm (b) slice M row 6 measured 2026-12-25 on
+    # unsloth/DeepSeek-R1-0528-Qwen3-8B-GGUF@eb48357c179d34dbf515983f798dfb8752a0f261 : DeepSeek-R1-0528-Qwen3-8B-Q4_1.gguf
+    # (5,247,756,800 B, sha256 a06b2a52...): official deepseek-ai/DeepSeek-R1-0528-Qwen3-8B@6e8885a6ff5c1dc5201574c8fd700323f23c25fa
+    # (ungated MIT) checked; BF16 source same unsloth repo/rev : DeepSeek-R1-0528-Qwen3-8B-BF16.gguf 16,388,045,056 B sha256
+    # 0f9c0b82...; build-mb instrument (fork eaa35a3bc), 16 x 512 wikitext-2, CPU -t 4; same top-1 87.770 % +- 0.513
+    # (4,096 scored positions; 95 % Wilson 86.731-88.738), mean KLD 0.078311 +- 0.002384, max 3.351110, RMS dp 7.245
+    # +- 0.316 %, PPL(Q) 13.026242 vs base 12.609472 (ratio 1.033052 +- 0.007773); BF16-default control 99.485 % +-
+    # 0.112 (KLD 0.000071) PASS. Same file served as DeepSeek-Qwen3-8B-GGUF (llamacpp) and DeepSeek-Qwen3-8B-HRX (llamacpp-hrx).
+    "DeepSeek-Qwen3-8B-GGUF": "below the 95 % same-top-1 bar: 87.8 % (16 x 512 wikitext-2, mean KLD 0.0783) "
+                               "against the F32-activation reference built from the BF16 "
+                               "unsloth/DeepSeek-R1-0528-Qwen3-8B-GGUF; 99.5 % BF16-default control (engine#3847)",
+    "DeepSeek-Qwen3-8B-HRX": "below the 95 % same-top-1 bar: 87.8 % (16 x 512 wikitext-2, mean KLD 0.0783) "
+                              "against the F32-activation reference built from the BF16 "
+                              "unsloth/DeepSeek-R1-0528-Qwen3-8B-GGUF; 99.5 % BF16-default control (engine#3847)",
     # engine#3847 #3860 VideoChat-Flash-Qwen2.5-7B-NPU: VLM pack, text tower only. AMD's OGA embedding.onnx
     # demands image_features even for text-only prompts, so the text-only reference used a temporary
     # Gather(embed_tokens.weight, input_ids) graph with the pack's own weights (no images; restored/removed).
@@ -1923,6 +1937,10 @@ def self_test():
                                          "BF16-default control", "engine#3847"),
             "Phi-4-mini-instruct-HRX": ("below the 95 % same-top-1 bar", "84.6 %", "0.0695", "99.6 %",
                                         "BF16-default control", "engine#3847"),
+            "DeepSeek-Qwen3-8B-GGUF": ("below the 95 % same-top-1 bar", "87.8 %", "0.0783", "99.5 %",
+                                        "BF16-default control", "engine#3847"),
+            "DeepSeek-Qwen3-8B-HRX": ("below the 95 % same-top-1 bar", "87.8 %", "0.0783", "99.5 %",
+                                       "BF16-default control", "engine#3847"),
             "ZAYA1-8B-1bit": ("below the 95 % same-top-1 bar", "69.3 %", "0.5722"),
             "ZAYA1-8B-PM-1bit": ("below the 95 % same-top-1 bar", "69.3 %", "0.5722"),
             "nomic-embed-text-v1-GGUF": ("below the 0.999 embedding cosine bar", "0.837", "0.864",

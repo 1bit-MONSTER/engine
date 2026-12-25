@@ -170,6 +170,8 @@ def main():
         "LFM3-1.7B-GGUF": ("82.7 %", "0.1174", "BF16-default control", "99.4 %", "engine#3847"),
         "LFM3-1.7B-HRX": ("82.7 %", "0.1174", "BF16-default control", "99.4 %", "engine#3847"),
         "Qwen3-8B-GGUF": ("92.3 %", "0.0327", "BF16-default control", "99.7 %", "engine#3847"),
+        "Qwen2.5-VL-3B-Instruct-GGUF": ("87.2 %", "0.0794", "BF16-default control", "99.8 %", "engine#3847"),
+        "Qwen2.5-VL-3B-Instruct-HRX": ("87.2 %", "0.0794", "BF16-default control", "99.8 %", "engine#3847"),
         "Qwen3.5-2B-GGUF": ("92.3 %", "0.0170", "BF16-default control", "99.6 %", "engine#3847"),
         "Qwen3.5-2B-HRX": ("92.3 %", "0.0170", "BF16-default control", "99.6 %", "engine#3847"),
         "gpt-oss-20b-GGUF": ("54.7 %", "0.2794", "F16", "100.0 % F16 self-control", "engine#3847"),

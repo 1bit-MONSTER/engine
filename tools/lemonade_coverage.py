@@ -546,6 +546,23 @@ ENTRY_QUALITY_NOTES = {
     "Qwen3-8B-GGUF": "below the 95 % same-top-1 bar: 92.3 % (16 x 512 wikitext-2, mean KLD 0.0327) "
                      "against the F32-activation reference built from the BF16 "
                      "unsloth/Qwen3-8B-GGUF; 99.7 % BF16-default control (engine#3847)",
+    # engine#3847 #3741 arm (b) slice S row #26 measured 2026-12-25 on
+    # ggml-org/Qwen2.5-VL-3B-Instruct-GGUF@5037fcf163dd95d1e41d1974465f0898ed108ca2 : Qwen2.5-VL-3B-Instruct-Q4_K_M.gguf
+    # (1,929,901,056 B, sha256 d02fe9b6...): official Qwen/Qwen2.5-VL-3B-Instruct@66285546d2b821cf421d4f5eb2576359d3770cd3
+    # (ungated; model_type qwen2_5_vl, torch_dtype bfloat16; BF16 safetensors 2 shards 7,509,337,976 B); official
+    # tokenizer.json 7,031,645 B; BF16 text-tower GGUF converted with fork converter ba8cc9a5a (434 tensors,
+    # 6,178,315,360 B sha256 d8898e21...); build-mb instrument (fork eaa35a3bc), 16 x 512 wikitext-2, CPU -t 4;
+    # official tokenizer parity 299,078 / 299,078 ids (row and BF16); same top-1 87.230 % +- 0.523 (4,096 scored
+    # positions; 95 % Wilson 86.173-88.217), mean KLD 0.079415 +- 0.004472, max 8.389892, RMS dp 6.386 +- 0.325 %,
+    # PPL(Q) 14.920505 vs base 14.389880 (ratio 1.036875 +- 0.006480); BF16-default control 99.755 % +- 0.077 (KLD
+    # 0.000079) PASS. Same file served as Qwen2.5-VL-3B-Instruct-GGUF (llamacpp) and Qwen2.5-VL-3B-Instruct-HRX
+    # (llamacpp-hrx); Qwen2.5-VL-3B-Instruct-1bit is a onebit recipe row and untouched.
+    "Qwen2.5-VL-3B-Instruct-GGUF": "below the 95 % same-top-1 bar: 87.2 % (16 x 512 wikitext-2, mean KLD 0.0794) "
+                                   "against the F32-activation reference built from the official BF16 "
+                                   "Qwen/Qwen2.5-VL-3B-Instruct text tower converted to GGUF; 99.8 % BF16-default control (engine#3847)",
+    "Qwen2.5-VL-3B-Instruct-HRX": "below the 95 % same-top-1 bar: 87.2 % (16 x 512 wikitext-2, mean KLD 0.0794) "
+                                  "against the F32-activation reference built from the official BF16 "
+                                  "Qwen/Qwen2.5-VL-3B-Instruct text tower converted to GGUF; 99.8 % BF16-default control (engine#3847)",
     # engine#3847 #3741 arm (b) slice S row #23 measured 2026-12-25 on
     # unsloth/Qwen3.5-2B-GGUF@f6d5376be1edb4d416d56da11e5397a961aca8ae : Qwen3.5-2B-UD-Q4_K_XL.gguf
     # (1,339,752,704 B, sha256 0af96165...): official Qwen/Qwen3.5-2B@15852e8c16360a2fea060d615a32b45270f8a8fc
@@ -1815,6 +1832,10 @@ def self_test():
                               "BF16-default control", "engine#3847"),
             "Qwen3-8B-GGUF": ("below the 95 % same-top-1 bar", "92.3 %", "0.0327", "99.7 %",
                               "BF16-default control", "engine#3847"),
+            "Qwen2.5-VL-3B-Instruct-GGUF": ("below the 95 % same-top-1 bar", "87.2 %", "0.0794", "99.8 %",
+                                            "BF16-default control", "engine#3847"),
+            "Qwen2.5-VL-3B-Instruct-HRX": ("below the 95 % same-top-1 bar", "87.2 %", "0.0794", "99.8 %",
+                                           "BF16-default control", "engine#3847"),
             "Qwen3.5-2B-GGUF": ("below the 95 % same-top-1 bar", "92.3 %", "0.0170", "99.6 %",
                                 "BF16-default control", "engine#3847"),
             "Qwen3.5-2B-HRX": ("below the 95 % same-top-1 bar", "92.3 %", "0.0170", "99.6 %",

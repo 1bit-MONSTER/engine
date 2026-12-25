@@ -565,6 +565,22 @@ ENTRY_QUALITY_NOTES = {
     "Phi-4-mini-instruct-HRX": "below the 95 % same-top-1 bar: 84.6 % (16 x 512 wikitext-2, mean KLD 0.0695) "
                                "against the F32-activation reference built from the BF16 unsloth/Phi-4-mini-instruct-GGUF; "
                                "99.6 % BF16-default control (engine#3847)",
+    # engine#3847 #3741 arm (b) slice S row #24 measured 2026-12-25 on
+    # unsloth/SmolLM3-3B-128K-GGUF@3d9d3591 : SmolLM3-3B-128K-UD-Q4_K_XL.gguf (1,940,419,168 B, sha256 0e4e5765...):
+    # official HuggingFaceTB/SmolLM3-3B@fcdab600 (ungated apache-2.0; SmolLM3ForCausalLM 36 layers/
+    # hidden 2048/vocab 128256/ctx 65536 native + README YaRN 128K; official safetensors 258/258 BF16) checked;
+    # BF16 source unsloth/SmolLM3-3B-128K-GGUF@3d9d3591 : SmolLM3-3B-128K-BF16.gguf 6,158,340,448 B sha256 716a43ad...;
+    # build-mb instrument (fork eaa35a3bc), 16 x 512 wikitext-2, CPU -t 4; same top-1 90.319 % +- 0.463
+    # (4,096 scored positions; 95 % Wilson 89.375-91.187), mean KLD 0.031822 +- 0.000768, max 0.973925,
+    # RMS dp 4.736 +- 0.142 %, PPL(Q) 10.284081 vs base 10.102609 (ratio 1.017963 +- 0.004493);
+    # BF16-default control 99.510 % +- 0.109 (KLD 0.000047). Same file served as SmolLM3-3B-GGUF (llamacpp)
+    # and SmolLM3-3B-128K-HRX (llamacpp-hrx); both rows carry it.
+    "SmolLM3-3B-GGUF": "below the 95 % same-top-1 bar: 90.3 % (16 x 512 wikitext-2, mean KLD 0.0318) "
+                       "against the F32-activation reference built from the BF16 unsloth/SmolLM3-3B-128K-GGUF; "
+                       "99.5 % BF16-default control (engine#3847)",
+    "SmolLM3-3B-128K-HRX": "below the 95 % same-top-1 bar: 90.3 % (16 x 512 wikitext-2, mean KLD 0.0318) "
+                            "against the F32-activation reference built from the BF16 unsloth/SmolLM3-3B-128K-GGUF; "
+                            "99.5 % BF16-default control (engine#3847)",
     "ZAYA1-8B-1bit": "below the 95 % same-top-1 bar: 69.3 % (16 x 512 wikitext-2, mean KLD 0.5722) for "
                      "1bit-MONSTER/ZAYA1-8B-GGUF:zaya1-8b-Q4_K_M.gguf against 1bit-MONSTER/ZAYA1-8B-GGUF:"
                      "zaya1-8b-f16.gguf (engine#3847)",
@@ -2283,6 +2299,10 @@ def self_test():
             "Qwen3.5-9B-GGUF": ("below the 95 % same-top-1 bar", "94.6 %", "0.0166", "99.7 %",
                                 "BF16-default control", "engine#3847"),
             "Qwen3.5-4B-MTP-GGUF": ("below the 95 % same-top-1 bar", "92.8 %", "0.0178", "99.9 %",
+                                    "BF16-default control", "engine#3847"),
+            "SmolLM3-3B-GGUF": ("below the 95 % same-top-1 bar", "90.3 %", "0.0318", "99.5 %",
+                                "BF16-default control", "engine#3847"),
+            "SmolLM3-3B-128K-HRX": ("below the 95 % same-top-1 bar", "90.3 %", "0.0318", "99.5 %",
                                     "BF16-default control", "engine#3847"),
             "ZAYA1-8B-1bit": ("below the 95 % same-top-1 bar", "69.3 %", "0.5722"),
             "ZAYA1-8B-PM-1bit": ("below the 95 % same-top-1 bar", "69.3 %", "0.5722"),

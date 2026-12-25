@@ -240,6 +240,8 @@ def main():
         "gpt-oss-20b-mxfp4-HRX": ("84.8 %", "0.0593", "F16", "100.0 % F16 self-control", "engine#3847"),
         "LFM2-8B-A1B-GGUF": ("75.6 %", "0.2343", "93.2 %", "BF16-default control", "also below bar", "engine#3847"),
         "LFM2-8B-A1B-HRX": ("75.6 %", "0.2343", "93.2 %", "BF16-default control", "also below bar", "engine#3847"),
+        "K2-Horizon-7B-GGUF": ("85.5 %", "0.0731", "BF16-default control", "99.5 %", "engine#3847"),
+        "K2-Horizon-7B-HRX": ("85.5 %", "0.0731", "BF16-default control", "99.5 %", "engine#3847"),
         "Ornith-1.5-9B-GGUF": ("91.3 %", "0.0470", "BF16-default control", "99.7 %", "engine#3847"),
         "Ornith-1.5-9B-HRX": ("91.3 %", "0.0470", "BF16-default control", "99.7 %", "engine#3847"),
         "LFM2-24B-A2B-GGUF": ("70.4 %", "0.5484", "BF16-default control", "88.4 %", "also below bar", "engine#3847"),

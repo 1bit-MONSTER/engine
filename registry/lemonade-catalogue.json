@@ -250,7 +250,7 @@
   },
   "Devstral-Small-2507-GGUF": {
    "arch": "llama",
-   "detail": "llama (Eagle3DraftModel, +25)",
+   "detail": "llama (Eagle3DraftModel, +25); below the 95 % same-top-1 bar: 92.5 % (16 x 512 wikitext-2, mean KLD 0.0281) against the F32-activation reference built from the BF16 mistralai/Devstral-Small-2507_gguf; 99.8 % BF16-default control (engine#3847)",
    "file": "mistralai/Devstral-Small-2507_gguf@ee2f0c00:Devstral-Small-2507-Q4_K_M.gguf",
    "file_type": null,
    "recipe": "llamacpp",
@@ -258,7 +258,7 @@
   },
   "Devstral-Small-2507-HRX": {
    "arch": "llama",
-   "detail": "llama (Eagle3DraftModel, +25)",
+   "detail": "llama (Eagle3DraftModel, +25); below the 95 % same-top-1 bar: 92.5 % (16 x 512 wikitext-2, mean KLD 0.0281) against the F32-activation reference built from the BF16 mistralai/Devstral-Small-2507_gguf; 99.8 % BF16-default control (engine#3847)",
    "file": "mistralai/Devstral-Small-2507_gguf@ee2f0c00:Devstral-Small-2507-Q4_K_M.gguf",
    "file_type": null,
    "recipe": "llamacpp-hrx",

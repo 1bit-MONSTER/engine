@@ -1764,7 +1764,7 @@
   },
   "Playable1-GGUF": {
    "arch": "qwen2",
-   "detail": "qwen2 (AudioFlamingo3ForConditionalGeneration, +6)",
+   "detail": "qwen2 (AudioFlamingo3ForConditionalGeneration, +6); below the 95 % same-top-1 bar: 88.6 % (16 x 512 wikitext-2, mean KLD 0.0614) against the F32-activation reference built from the BF16 Qwen/Qwen2.5-Coder-7B-Instruct; 99.8 % BF16-default control (engine#3847)",
    "file": "playable/Playable1-GGUF@4763506d:Playable1-q4_k_m.gguf",
    "file_type": null,
    "recipe": "llamacpp",
@@ -1772,7 +1772,7 @@
   },
   "Playable1-HRX": {
    "arch": "qwen2",
-   "detail": "qwen2 (AudioFlamingo3ForConditionalGeneration, +6)",
+   "detail": "qwen2 (AudioFlamingo3ForConditionalGeneration, +6); below the 95 % same-top-1 bar: 88.6 % (16 x 512 wikitext-2, mean KLD 0.0614) against the F32-activation reference built from the BF16 Qwen/Qwen2.5-Coder-7B-Instruct; 99.8 % BF16-default control (engine#3847)",
    "file": "playable/Playable1-GGUF@4763506d:Playable1-q4_k_m.gguf",
    "file_type": null,
    "recipe": "llamacpp-hrx",

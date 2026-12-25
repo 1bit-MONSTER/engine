@@ -391,6 +391,25 @@ ENTRY_QUALITY_NOTES = {
     "Jan-v1-4B-HRX": "below the 95 % same-top-1 bar: 89.9 % (16 x 512 wikitext-2, mean KLD 0.0461) "
                       "against the F32-activation reference built from the BF16 janhq/Jan-v1-4B; "
                       "99.6 % BF16-default control (engine#3847)",
+    # engine#3847 #3741 arm (b) slice M row #45 measured 2026-12-25 on
+    # playable/Playable1-GGUF@4763506d : Playable1-q4_k_m.gguf (4,683,073,344 B, sha256 52e8125c...):
+    # row card: q4_k_m quant of official Qwen/Qwen2.5-Coder-7B-Instruct fine-tuned with the iat-05-1 adapter (Apache-2.0).
+    # official Qwen/Qwen2.5-Coder-7B-Instruct@c03e6d35 (ungated Apache-2.0; Qwen2ForCausalLM 28 layers/3584 hidden/28:4
+    # heads/vocab 152064/config ctx 32768 bf16; README recommends vLLM, transformers >= 4.37; no Llama/SGLang GGUF claim on row card);
+    # BF16 source official safetensors shards 4,877,660,776 B sha256 0b6f0699... + 4,932,751,008 B sha256 c3d46733... +
+    # 4,330,865,200 B sha256 9fe45dac... + 1,089,994,880 B sha256 5aa6e5cb..., converted to BF16 GGUF 15,237,853,856 B
+    # sha256 a6806b0a... with fork eaa35a3bc converter; official tokenizer == row == BF16 299,078 wiki ids sha256
+    # f422718d...; row==BF16 chat_template 2,506 B sha256 55b2f4a2... equals official (2,507 B sha256 cd8e9439...) minus
+    # trailing newline; build-mb fork eaa35a3bc, 16 x 512 wikitext-2, CPU -t 4; same top-1 88.578 % +- 0.498 (4,096
+    # scored positions; 95 % Wilson 87.568-89.516), mean KLD 0.061420 +- 0.001135, max 0.902212, RMS dp 6.209 +- 0.155 %,
+    # PPL(Q) 12.433515 vs base 11.398420 (ratio 1.090810 +- 0.007345); BF16-default control 99.779 % +- 0.073 (KLD 0.000015).
+    # Same file served as Playable1-GGUF (llamacpp) and Playable1-HRX (llamacpp-hrx); Playable1-1bit is separate non-text.
+    "Playable1-GGUF": "below the 95 % same-top-1 bar: 88.6 % (16 x 512 wikitext-2, mean KLD 0.0614) "
+                       "against the F32-activation reference built from the BF16 Qwen/Qwen2.5-Coder-7B-Instruct; "
+                       "99.8 % BF16-default control (engine#3847)",
+    "Playable1-HRX": "below the 95 % same-top-1 bar: 88.6 % (16 x 512 wikitext-2, mean KLD 0.0614) "
+                      "against the F32-activation reference built from the BF16 Qwen/Qwen2.5-Coder-7B-Instruct; "
+                      "99.8 % BF16-default control (engine#3847)",
     # engine#3847 #3741 arm (b) slice S row #28 measured 2026-12-25 on
     # mistralai/Ministral-3-3B-Instruct-2512-GGUF@eb599d40 : Ministral-3-3B-Instruct-2512-Q4_K_M.gguf (2,147,023,008 B, sha256 9ed150d4...):
     # official mistralai/Ministral-3-3B-Instruct-2512@d07744a1 (ungated Apache-2.0; Mistral3/ministral3 text
@@ -2509,6 +2528,10 @@ def self_test():
                                          "BF16-default control", "98.4 %", "engine#3847"),
             "Gemma-4-26B-A4B-it-MTP-GGUF": ("below the 95 % same-top-1 bar", "95.6 %", "0.0322",
                                              "BF16-default control", "98.4 %", "engine#3847"),
+            "Playable1-GGUF": ("below the 95 % same-top-1 bar", "88.6 %", "0.0614",
+                               "BF16-default control", "99.8 %", "engine#3847"),
+            "Playable1-HRX": ("below the 95 % same-top-1 bar", "88.6 %", "0.0614",
+                              "BF16-default control", "99.8 %", "engine#3847"),
         }
         def has_note(detail, needles):
             return all(n in (detail or "") for n in needles)

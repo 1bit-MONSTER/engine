@@ -2280,10 +2280,9 @@ No GGUF repack of Dory 1.0 exists on HF today; fix/gguf repacks only exist for t
 `mistral-dory-12b` models. Recorded as reviewed, `watch: "report"`; revisit if a backend ports the converter or a
 repack appears.
 
-## 2026-12-24: `GlmLoopForConditionalGeneration` and `Dory2ForCausalLM` — two looped decoders with open upstream PRs, not aliases (engine#4847)
+## 2026-12-24: `GlmLoopForConditionalGeneration` and `Dory2ForCausalLM` — two looped decoders (engine#4847)
 
-The 2026-12-24 census left two `!! UNCOVERED` classes, both looped decoders whose upstream llama.cpp support is an
-open PR rather than a merged backend (engine#4847). Neither is an alias of a mapped family, and neither is in the
+The 2026-12-24 census left two `!! UNCOVERED` classes (engine#4847). Neither is an alias of a mapped family, and neither is in the
 pinned backend (`registry/sources`: fork `21d201d75`), so both are recorded as reviewed, `watch: "report"`.
 
 **`GlmLoopForConditionalGeneration` (GLM-5.4; 11 models in the 2026-12-24 census; watcher alert
@@ -2293,10 +2292,10 @@ layers = 26 prelude + 28 recurrent x 2 loop cycles + 24 coda, 64 heads / 64 KV, 
 layer_types all `indexed_attention` (DSA indexer topk 2048, full+shared pattern), `loop_swa_window` 128, 1 nextn
 predict layer, plus a `glm_loop_vision` tower (depth 24, hidden 1024, image_size 448). GGUF repacks exist with
 `general.architecture` `glm-loop` (`AtomicChat/GLM-5.4-GSQ-RCO-GGUF`, `ahnafnafee/GLM-5.4-Uncensored-GGUF`), built
-against the unmerged Atomic Bot fork. No pinned or upstream converter registers the class: the pinned fork
-`21d201d75`, fork main and `ggml-org/llama.cpp` master have no `glm-loop`/`glm_loop`, and Transformers main has
-no `GlmLoopForConditionalGeneration`. Upstream support is open PR `ggml-org/llama.cpp#35707` (28 layers run twice,
-separate attention state per pass). Real support = that port plus the vision tower route.
+against the unmerged Atomic Bot fork. Upstream merged GLM-5.4 text support on 2026-12-24 in
+`ggml-org/llama.cpp#35707` (`29bf7a1b2`). The 2026-12-25 upstream snapshot includes `glm-loop`.
+The pinned fork at `377669031` still lacks this decoder. Text support requires a pin update.
+Vision support also requires a route for the vision tower.
 
 **`Dory2ForCausalLM` (NVIDIA Nemotron-Labs Dory 2.0 4B; 25 models in the 2026-12-24 census; watcher alert
 `javiermtinez/NVIDIA-Nemotron-Labs-Dory2.0-4B-BF16-abliterated`).** Official

@@ -162,6 +162,8 @@ def main():
         "Llama-3.2-1B-Instruct-HRX": ("91.4 %", "0.0283", "BF16-default control", "99.8 %", "engine#3847"),
         "Llama-3.2-3B-Instruct-GGUF": ("93.3 %", "0.0168", "BF16-default control", "99.8 %", "engine#3847"),
         "Llama-3.2-3B-Instruct-HRX": ("93.3 %", "0.0168", "BF16-default control", "99.8 %", "engine#3847"),
+        "Ministral-3-3B-Instruct-2512-GGUF": ("92.1 %", "0.0251", "BF16-default control", "99.8 %", "engine#3847"),
+        "Ministral-3-3B-Instruct-2512-HRX": ("92.1 %", "0.0251", "BF16-default control", "99.8 %", "engine#3847"),
         "Qwen3-14B-GGUF": ("90.1 %", "0.0524", "BF16-default control", "99.8 %", "engine#3847"),
         "Qwen3-14B-HRX": ("90.1 %", "0.0524", "BF16-default control", "99.8 %", "engine#3847"),
         "MiniCPM-V-4.6-GGUF": ("85.9 %", "0.0777", "BF16-default control", "99.7 %", "engine#3847"),

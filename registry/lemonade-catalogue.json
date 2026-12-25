@@ -1484,7 +1484,7 @@
   },
   "Ministral-3-3B-Instruct-2512-GGUF": {
    "arch": "mistral3",
-   "detail": "mistral3 (Ministral3ForCausalLM, +4)",
+   "detail": "mistral3 (Ministral3ForCausalLM, +4); below the 95 % same-top-1 bar: 92.1 % (16 x 512 wikitext-2, mean KLD 0.0251) against the F32-activation reference built from the BF16 mistralai/Ministral-3-3B-Instruct-2512-GGUF; 99.8 % BF16-default control (engine#3847)",
    "file": "mistralai/Ministral-3-3B-Instruct-2512-GGUF@eb599d40:Ministral-3-3B-Instruct-2512-Q4_K_M.gguf",
    "file_type": null,
    "recipe": "llamacpp",
@@ -1492,7 +1492,7 @@
   },
   "Ministral-3-3B-Instruct-2512-HRX": {
    "arch": "mistral3",
-   "detail": "mistral3 (Ministral3ForCausalLM, +4)",
+   "detail": "mistral3 (Ministral3ForCausalLM, +4); below the 95 % same-top-1 bar: 92.1 % (16 x 512 wikitext-2, mean KLD 0.0251) against the F32-activation reference built from the BF16 mistralai/Ministral-3-3B-Instruct-2512-GGUF; 99.8 % BF16-default control (engine#3847)",
    "file": "mistralai/Ministral-3-3B-Instruct-2512-GGUF@eb599d40:Ministral-3-3B-Instruct-2512-Q4_K_M.gguf",
    "file_type": null,
    "recipe": "llamacpp-hrx",

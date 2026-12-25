@@ -2654,7 +2654,7 @@
   },
   "Qwen3.5-4B-GGUF": {
    "arch": "qwen35",
-   "detail": "qwen35 (H2OLightningModel, +15)",
+   "detail": "qwen35 (H2OLightningModel, +15); below the 95 % same-top-1 bar: 93.2 % (16 x 512 wikitext-2, mean KLD 0.0169) against the F32-activation reference built from the BF16 unsloth/Qwen3.5-4B-GGUF; 99.9 % BF16-default control (engine#3847)",
    "file": "unsloth/Qwen3.5-4B-GGUF@e87f1764:Qwen3.5-4B-UD-Q4_K_XL.gguf",
    "file_type": null,
    "recipe": "llamacpp",

@@ -581,6 +581,22 @@ ENTRY_QUALITY_NOTES = {
     "SmolLM3-3B-128K-HRX": "below the 95 % same-top-1 bar: 90.3 % (16 x 512 wikitext-2, mean KLD 0.0318) "
                             "against the F32-activation reference built from the BF16 unsloth/SmolLM3-3B-128K-GGUF; "
                             "99.5 % BF16-default control (engine#3847)",
+    # engine#3847 #3741 arm (b) slice M row #30 measured 2026-12-25 on
+    # Menlo/Jan-nano-128k-gguf@128a8fea : jan-nano-128k-Q4_K_M.gguf (2,497,280,640 B, sha256 78204c17...):
+    # official Menlo/Jan-nano-128k@f731a56f (ungated apache-2.0; Qwen3ForCausalLM qwen3 36 layers/hidden 2560/
+    # 32:8 heads/ffn 9728/vocab 151936/ctx 131072 yarn factor 3.2; safetensors header 229/229 BF16) checked;
+    # BF16 reference = official safetensors converted to BF16 GGUF with fork eaa35a3bc; build-mb instrument,
+    # 16 x 512 wikitext-2, CPU -t 4; same top-1 89.804 % +- 0.474 (4,096 scored positions; 95 % Wilson
+    # 88.840-90.694), mean KLD 0.050573 +- 0.004148, max 10.667311, RMS dp 6.824 +- 0.463 %,
+    # PPL(Q) 13.301035 vs base 12.735449 (ratio 1.044410 +- 0.007188); BF16-default control
+    # 99.926 % +- 0.042 (KLD 0.000026). Same file served as Jan-nano-128k-GGUF (llamacpp) and
+    # Jan-nano-128k-HRX (llamacpp-hrx); both rows carry it.
+    "Jan-nano-128k-GGUF": "below the 95 % same-top-1 bar: 89.8 % (16 x 512 wikitext-2, mean KLD 0.0506) "
+                          "against the F32-activation reference built from the official BF16 Menlo/Jan-nano-128k "
+                          "converted to GGUF; 99.9 % BF16-default control (engine#3847)",
+    "Jan-nano-128k-HRX": "below the 95 % same-top-1 bar: 89.8 % (16 x 512 wikitext-2, mean KLD 0.0506) "
+                         "against the F32-activation reference built from the official BF16 Menlo/Jan-nano-128k "
+                         "converted to GGUF; 99.9 % BF16-default control (engine#3847)",
     "ZAYA1-8B-1bit": "below the 95 % same-top-1 bar: 69.3 % (16 x 512 wikitext-2, mean KLD 0.5722) for "
                      "1bit-MONSTER/ZAYA1-8B-GGUF:zaya1-8b-Q4_K_M.gguf against 1bit-MONSTER/ZAYA1-8B-GGUF:"
                      "zaya1-8b-f16.gguf (engine#3847)",
@@ -2413,6 +2429,10 @@ def self_test():
                                     "F16 self-control", "engine#3847"),
             "Gemma-3-4b-it-HRX": ("below the 95 % same-top-1 bar", "87.7 %", "0.1243", "100.0 %",
                                    "F16 self-control", "engine#3847"),
+            "Jan-nano-128k-GGUF": ("below the 95 % same-top-1 bar", "89.8 %", "0.0506", "99.9 %",
+                                   "BF16-default control", "engine#3847"),
+            "Jan-nano-128k-HRX": ("below the 95 % same-top-1 bar", "89.8 %", "0.0506", "99.9 %",
+                                  "BF16-default control", "engine#3847"),
             "ZAYA1-8B-1bit": ("below the 95 % same-top-1 bar", "69.3 %", "0.5722"),
             "ZAYA1-8B-PM-1bit": ("below the 95 % same-top-1 bar", "69.3 %", "0.5722"),
             "nomic-embed-text-v1-GGUF": ("below the 0.999 embedding cosine bar", "0.837", "0.864",

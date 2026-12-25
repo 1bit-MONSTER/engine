@@ -1029,6 +1029,39 @@ ENTRY_QUALITY_NOTES = {
     "K2-Horizon-MoVA-36B-A4B-GGUF": "below the 95 % same-top-1 bar: 89.8 % (16 x 512 wikitext-2, mean KLD 0.0694) "
                                      "against the F32-activation reference built from the BF16 "
                                      "IFM/K2-Horizon-MoVA-36B-A4B-GGUF; 95.8 % BF16-default control (engine#3847)",
+    # engine#3847 #3741 arm (b) slice L row #7 (+ row #8 same file) measured 2026-12-25 on
+    # unsloth/gemma-4-26B-A4B-it-GGUF@c099eb48e663fd284577b04978a94ffccb261841 :
+    # gemma-4-26B-A4B-it-UD-Q4_K_M.gguf (16,947,541,728 B, sha256 f2c28b3d...): official
+    # google/gemma-4-26B-A4B-it@4d7ae4984b7db7de8f8457170b3f1a419ee76d52 (ungated) checked:
+    # Gemma4ForConditionalGeneration / gemma4 25,805,936,206 BF16 params, 30 text layers, hidden 2816,
+    # 16 heads / 8 KV, key/value 512 (SWA 256), 128 experts top-8, expert ffn 704, ffn 2112, vocab+ctx
+    # 262144, sliding 1024, softcap 30, tie true; BF16 source same repo/rev shards
+    # BF16/gemma-4-26B-A4B-it-BF16-00001-of-00002.gguf 49,923,215,552 B sha256 56fb42ad... +
+    # -00002-of-00002.gguf 581,922,272 B sha256 c79ca03d... (BF16 total 50,505,137,824 B); official
+    # tokenizer 0.23.3 wiki.test.raw (sha 173c87a5...) = 295,215 ids == row and BF16 llama-tokenize --no-bos
+    # 295,215/295,215. Raw WikiText is invalid for Gemma-4 (family-wide near-uniform PPL; raw R 26,216
+    # discarded): arm (b) uses template-aware rendered chat 4x512 corpus (row template 845f1ee4...,
+    # tokenizer cc8d3a0c..., corpus.txt sha256 86cc360b..., expected token stream sha256 c1f67e19...,
+    # 1,020 scored positions). Instrument: build-mb fork eaa35a3bc rebuilt with only
+    # common_tokenize(..., false, true) tokenization patch (parse_special=true, add_special=false; Gemma4
+    # loader forces add_bos, add_special=true gives duplicate BOS and was discarded), CPU -t4; R =
+    # BF16 + GGML_CPU_BF16_ACT_F32=1 PPL 24.4358 +- 3.66625; BF16-default control same top-1
+    # 98.431 % +- 0.389 (mean KLD 0.002040 +- 0.000366) PASS; row vs R same top-1 95.588 % +- 0.643
+    # (975/1020; 95 % Wilson 94.148-96.687; value-SE 94.945 < 95), mean KLD 0.032220 +- 0.004964,
+    # max 3.347582, RMS dp 5.460 +- 0.718 %, PPL(Q) 24.505106 vs base 24.435828 (ratio 1.002835 +-
+    # 0.014014). Same file serves Gemma-4-26B-A4B-it-GGUF (llamacpp) and Gemma-4-26B-A4B-it-MTP-GGUF
+    # (llamacpp); gemma-4-26B-A4B-it-Loom is another file (lmstudio Q4_K_M) unlabelled; ROCmFP4 separately
+    # warned (#4830).
+    "Gemma-4-26B-A4B-it-GGUF": "below the 95 % same-top-1 bar: 95.6 % (4 x 512 rendered chat corpus, "
+                                "mean KLD 0.0322, value-SE 94.9 < 95) against the method-B F32-activation "
+                                "reference built from the BF16 unsloth/gemma-4-26B-A4B-it-GGUF with "
+                                "build-mb-parse (eaa35a3bc + parse_special, add_special=false); "
+                                "98.4 % BF16-default control (engine#3847)",
+    "Gemma-4-26B-A4B-it-MTP-GGUF": "below the 95 % same-top-1 bar: 95.6 % (4 x 512 rendered chat corpus, "
+                                    "mean KLD 0.0322, value-SE 94.9 < 95) against the method-B F32-activation "
+                                    "reference built from the BF16 unsloth/gemma-4-26B-A4B-it-GGUF with "
+                                    "build-mb-parse (eaa35a3bc + parse_special, add_special=false); "
+                                    "98.4 % BF16-default control (engine#3847)",
 }
 
 def apply_quality_note(entry, model_id):
@@ -2423,6 +2456,10 @@ def self_test():
                                     "BF16-default control", "also below bar", "engine#3847"),
             "K2-Horizon-MoVA-36B-A4B-GGUF": ("below the 95 % same-top-1 bar", "89.8 %", "0.0694", "95.8 %",
                                                "BF16-default control", "engine#3847"),
+            "Gemma-4-26B-A4B-it-GGUF": ("below the 95 % same-top-1 bar", "95.6 %", "0.0322",
+                                         "BF16-default control", "98.4 %", "engine#3847"),
+            "Gemma-4-26B-A4B-it-MTP-GGUF": ("below the 95 % same-top-1 bar", "95.6 %", "0.0322",
+                                             "BF16-default control", "98.4 %", "engine#3847"),
         }
         def has_note(detail, needles):
             return all(n in (detail or "") for n in needles)

@@ -443,7 +443,7 @@
   },
   "Gemma-4-26B-A4B-it-GGUF": {
    "arch": "gemma4",
-   "detail": "gemma4 (Gemma4ForCausalLM, +1)",
+   "detail": "gemma4 (Gemma4ForCausalLM, +1); below the 95 % same-top-1 bar: 95.6 % (4 x 512 rendered chat corpus, mean KLD 0.0322, value-SE 94.9 < 95) against the method-B F32-activation reference built from the BF16 unsloth/gemma-4-26B-A4B-it-GGUF with build-mb-parse (eaa35a3bc + parse_special, add_special=false); 98.4 % BF16-default control (engine#3847)",
    "file": "unsloth/gemma-4-26B-A4B-it-GGUF@c099eb48:gemma-4-26B-A4B-it-UD-Q4_K_M.gguf",
    "file_type": null,
    "recipe": "llamacpp-hrx",
@@ -451,7 +451,7 @@
   },
   "Gemma-4-26B-A4B-it-MTP-GGUF": {
    "arch": "gemma4",
-   "detail": "gemma4 (Gemma4ForCausalLM, +1)",
+   "detail": "gemma4 (Gemma4ForCausalLM, +1); below the 95 % same-top-1 bar: 95.6 % (4 x 512 rendered chat corpus, mean KLD 0.0322, value-SE 94.9 < 95) against the method-B F32-activation reference built from the BF16 unsloth/gemma-4-26B-A4B-it-GGUF with build-mb-parse (eaa35a3bc + parse_special, add_special=false); 98.4 % BF16-default control (engine#3847)",
    "file": "unsloth/gemma-4-26B-A4B-it-GGUF@c099eb48:gemma-4-26B-A4B-it-UD-Q4_K_M.gguf",
    "file_type": null,
    "recipe": "llamacpp",

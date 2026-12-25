@@ -88,13 +88,30 @@ bool is_package(const std::string& dir) {
     if (!fs::is_directory(root, ec)) return false;
     const fs::path cfg = root / "genai_config.json";
     if (!fs::is_regular_file(cfg, ec)) return false;
-    // An OGA pack is also a genai_config.json directory; it carries compiled dd_metastate_* programs and is
-    // `1bit npu-pack`'s (npu/pack_import.h). Those are what serve must NOT repack as a GGUF, so the programs
-    // decide: present means the other route owns it.
-    for (const auto& entry : fs::directory_iterator(root, ec)) {
-        const std::string name = entry.path().filename().string();
-        if (name.rfind("dd_metastate_", 0) == 0) return false;
+    // An OGA pack is also a genai_config.json directory and is `1bit npu-pack`'s (npu/pack_import.h); serve must
+    // NOT repack one as a GGUF. Two facts say so, matching app/oga_pack.h: compiled dd_metastate_* programs at
+    // the root or one directory down (the 1.8 layouts keep them in decoder/, named by genai_config.json), and a
+    // `*_rai_*_hybrid` pack's model.bin (is_hybrid_pack: model.bin at the root, no Token .fconst). The root-only
+    // program scan let a 1.8 hybrid pack through as an ORT GenAI package, so `serve -m <pack> --device npu`
+    // refused it as one instead of pointing at the importer/sibling (engine#3861).
+    auto has_programs = [](const fs::path& d) {
+        std::error_code e;
+        if (!fs::is_directory(d, e)) return false;
+        for (fs::directory_iterator it(d, e), end; !e && it != end; it.increment(e)) {
+            std::error_code fec;
+            if (!it->is_regular_file(fec) || fec) continue;
+            const std::string name = it->path().filename().string();
+            if (name.rfind("dd_metastate_", 0) == 0) return true;
+        }
+        return false;
+    };
+    if (has_programs(root)) return false;
+    for (fs::directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) {
+        std::error_code dec;
+        if (!it->is_directory(dec) || dec) continue;
+        if (has_programs(it->path())) return false;
     }
+    if (fs::is_regular_file(root / "model.bin", ec) && !ec) return false;
     return !decoder_graph(root, read_json(cfg)).empty();
 }
 

@@ -243,6 +243,24 @@ ENTRY_QUALITY_NOTES = {
     "Qwen3.6-35B-A3B-GGUF": "below the 95 % same-top-1 bar: 94.951 % (16 x 512 wikitext-2, mean KLD 0.0126) "
                              "against the F32-activation reference built from the BF16 "
                              "unsloth/Qwen3.6-35B-A3B-GGUF; 98.2 % BF16-default control (engine#3847)",
+    # engine#3847 #3741 arm (b) slice XL row #93 measured 2026-12-25 on
+    # unsloth/Qwen3.6-35B-A3B-MTP-GGUF@5bc3e238d916f48a861bac2f8a1990a0e9b7e98d :
+    # Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf (22,853,663,008 B, sha256 55983c5a...): official
+    # Qwen/Qwen3.6-35B-A3B@345d467b checked (apache-2.0; qwen3_5_moe 40 layers + 1 MTP,
+    # hidden 2048, 256 experts top-8, vocab 248320, ctx 262144, add_bos false); BF16 source
+    # same unsloth repo/rev : BF16/Qwen3.6-35B-A3B-BF16-00001-of-00002.gguf
+    # 49,913,715,456 B sha256 a172dfea... + ...-00002 21,152,227,104 B sha256 b90b4d07...;
+    # build-mb instrument fork eaa35a3bc, 16 x 512 wikitext-2, CPU -t 4, raw wikitext (GGUF
+    # template 8057 B differs official 7816 B; no chat template); row and BF16 MTP blk.40
+    # tensors ignored by llama-perplexity (no drafting/MTP in arm (b)); same top-1
+    # 95.000 % +- 0.341 (4,096 scored positions; 95 % Wilson 94.289-95.626), mean KLD
+    # 0.012842 +- 0.000687, max 1.579501, RMS dp 3.164 +- 0.190 %, PPL(Q) 7.089867 vs base
+    # 7.096984 (ratio 0.998997 +- 0.002985), value-SE 94.659 < 95 -> below bar; BF16-default
+    # control 98.235 % +- 0.206 (KLD 0.002458) PASS. Catalogue row Qwen3.6-35B-A3B-MTP-GGUF
+    # only resolves to this UD-Q4_K_XL file; Loom/Strata/ROCmFP4/vLLM use different files/recipes.
+    "Qwen3.6-35B-A3B-MTP-GGUF": "below the 95 % same-top-1 bar: 95.000 % (16 x 512 wikitext-2, "
+                                 "mean KLD 0.0128) against the F32-activation reference built from the BF16 "
+                                 "unsloth/Qwen3.6-35B-A3B-MTP-GGUF; 98.2 % BF16-default control (engine#3847)",
     # engine#3847 row measured 2026-12-23 on kingjones777/Qwen3.8-27B-ROCmFP4-STRIX-MTP-GGUF@e3a9e48d
     # Qwen3.8-27B-Q4_0_ROCMFP4_STRIX.gguf (14,760,069,472 B, sha256 675010e9...):
     # build-mb-parse (llama.cpp fork eaa35a3bc + parse_special=true), template-aware 4 x 512 rendered
@@ -2144,6 +2162,8 @@ def self_test():
             "Qwen3.6-35B-A3B-Strata": ("below the 95 % same-top-1 bar", "94.8 %", "0.0146"),
             "Qwen3.6-35B-A3B-GGUF": ("below the 95 % same-top-1 bar", "94.951 %", "0.0126", "98.2 %",
                                       "BF16-default control", "engine#3847"),
+            "Qwen3.6-35B-A3B-MTP-GGUF": ("below the 95 % same-top-1 bar", "95.000 %", "0.0128", "98.2 %",
+                                          "BF16-default control", "engine#3847"),
             "Qwen3-0.6B-GGUF": ("below the 95 % same-top-1 bar", "79.3 %", "0.140", "99.7 %",
                                  "BF16-default control", "engine#3847"),
             "Qwen3-0.6B-HRX": ("below the 95 % same-top-1 bar", "79.3 %", "0.140", "99.7 %",

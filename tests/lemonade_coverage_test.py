@@ -173,6 +173,8 @@ def main():
         "gpt-oss-20b-Loom": ("54.7 %", "0.2794", "F16", "100.0 % F16 self-control", "engine#3847"),
         "Qwen3-1.7B-GGUF": ("85.0 %", "0.1169", "BF16-default control", "99.7 %", "engine#3847"),
         "Qwen3-1.7B-HRX": ("85.0 %", "0.1169", "BF16-default control", "99.7 %", "engine#3847"),
+        "Qwen3.5-0.8B-GGUF": ("91.7 %", "0.0241", "BF16-default control", "99.6 %", "engine#3847"),
+        "Qwen3.5-0.8B-HRX": ("91.7 %", "0.0241", "BF16-default control", "99.6 %", "engine#3847"),
         "ZAYA1-8B-1bit": ("69.3 %", "0.5722"),
         "ZAYA1-8B-PM-1bit": ("69.3 %", "0.5722"),
         "nomic-embed-text-v1-GGUF": ("0.837", "0.864", "sentence-transformers", "Q8_0 control 0.998"),

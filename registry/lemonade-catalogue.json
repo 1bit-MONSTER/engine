@@ -2507,7 +2507,7 @@
   },
   "Qwen3.5-0.8B-GGUF": {
    "arch": "qwen35",
-   "detail": "qwen35 (H2OLightningModel, +15)",
+   "detail": "qwen35 (H2OLightningModel, +15); below the 95 % same-top-1 bar: 91.7 % (16 x 512 wikitext-2, mean KLD 0.0241) against the F32-activation reference built from the BF16 unsloth/Qwen3.5-0.8B-GGUF; 99.6 % BF16-default control (engine#3847)",
    "file": "unsloth/Qwen3.5-0.8B-GGUF@6ab46149:Qwen3.5-0.8B-UD-Q4_K_XL.gguf",
    "file_type": null,
    "recipe": "llamacpp",
@@ -2515,7 +2515,7 @@
   },
   "Qwen3.5-0.8B-HRX": {
    "arch": "qwen35",
-   "detail": "qwen35 (H2OLightningModel, +15)",
+   "detail": "qwen35 (H2OLightningModel, +15); below the 95 % same-top-1 bar: 91.7 % (16 x 512 wikitext-2, mean KLD 0.0241) against the F32-activation reference built from the BF16 unsloth/Qwen3.5-0.8B-GGUF; 99.6 % BF16-default control (engine#3847)",
    "file": "unsloth/Qwen3.5-0.8B-GGUF@6ab46149:Qwen3.5-0.8B-UD-Q4_K_XL.gguf",
    "file_type": null,
    "recipe": "llamacpp-hrx",

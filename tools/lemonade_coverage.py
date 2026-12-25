@@ -416,6 +416,20 @@ ENTRY_QUALITY_NOTES = {
     "Qwen3-1.7B-HRX": "below the 95 % same-top-1 bar: 85.0 % (16 x 512 wikitext-2, mean KLD 0.1169) "
                        "against the F32-activation reference built from the BF16 unsloth/Qwen3-1.7B-GGUF; "
                        "99.7 % BF16-default control (engine#3847)",
+    # engine#3847 #3741 arm (b) slice S row #11 measured 2026-12-25 on
+    # unsloth/Qwen3.5-0.8B-GGUF@6ab46149 : Qwen3.5-0.8B-UD-Q4_K_XL.gguf (558,772,480 B, sha256 3177ebd6...):
+    # build-mb instrument (fork eaa35a3bc, CPU -t 4), 16 x 512 wikitext-2; same top-1 91.691 % +- 0.432
+    # (4,096 scored positions; binomial SE 0.431; 95 % Wilson 90.806-92.498), mean KLD 0.024146 +- 0.000412,
+    # max 0.438680, RMS dp 3.418 +- 0.108 %, PPL(Q) 20.873247 vs base 20.643066 (ratio 1.011151 +- 0.003724)
+    # against the F32-activation reference built from the BF16 unsloth/Qwen3.5-0.8B-GGUF; BF16-default
+    # control 99.632 % +- 0.095 (KLD 0.000030). The same file is served as Qwen3.5-0.8B-GGUF (llamacpp) and
+    # Qwen3.5-0.8B-HRX (llamacpp-hrx); both rows carry it. Qwen3.5-0.8B-Loom uses a different Q4_K_M file.
+    "Qwen3.5-0.8B-GGUF": "below the 95 % same-top-1 bar: 91.7 % (16 x 512 wikitext-2, mean KLD 0.0241) "
+                          "against the F32-activation reference built from the BF16 unsloth/Qwen3.5-0.8B-GGUF; "
+                          "99.6 % BF16-default control (engine#3847)",
+    "Qwen3.5-0.8B-HRX": "below the 95 % same-top-1 bar: 91.7 % (16 x 512 wikitext-2, mean KLD 0.0241) "
+                         "against the F32-activation reference built from the BF16 unsloth/Qwen3.5-0.8B-GGUF; "
+                         "99.6 % BF16-default control (engine#3847)",
     "ZAYA1-8B-1bit": "below the 95 % same-top-1 bar: 69.3 % (16 x 512 wikitext-2, mean KLD 0.5722) for "
                      "1bit-MONSTER/ZAYA1-8B-GGUF:zaya1-8b-Q4_K_M.gguf against 1bit-MONSTER/ZAYA1-8B-GGUF:"
                      "zaya1-8b-f16.gguf (engine#3847)",
@@ -1787,6 +1801,10 @@ def self_test():
                                 "BF16-default control", "engine#3847"),
             "Qwen3-1.7B-HRX": ("below the 95 % same-top-1 bar", "85.0 %", "0.1169", "99.7 %",
                                "BF16-default control", "engine#3847"),
+            "Qwen3.5-0.8B-GGUF": ("below the 95 % same-top-1 bar", "91.7 %", "0.0241", "99.6 %",
+                                   "BF16-default control", "engine#3847"),
+            "Qwen3.5-0.8B-HRX": ("below the 95 % same-top-1 bar", "91.7 %", "0.0241", "99.6 %",
+                                  "BF16-default control", "engine#3847"),
             "ZAYA1-8B-1bit": ("below the 95 % same-top-1 bar", "69.3 %", "0.5722"),
             "ZAYA1-8B-PM-1bit": ("below the 95 % same-top-1 bar", "69.3 %", "0.5722"),
             "nomic-embed-text-v1-GGUF": ("below the 0.999 embedding cosine bar", "0.837", "0.864",

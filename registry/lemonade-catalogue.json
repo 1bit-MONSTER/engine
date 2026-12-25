@@ -2801,7 +2801,7 @@
   },
   "Qwen3.6-35B-A3B-GGUF": {
    "arch": "qwen35moe",
-   "detail": "qwen35moe (Qwen3_5MoEForCausalLM, +2)",
+   "detail": "qwen35moe (Qwen3_5MoEForCausalLM, +2); below the 95 % same-top-1 bar: 94.951 % (16 x 512 wikitext-2, mean KLD 0.0126) against the F32-activation reference built from the BF16 unsloth/Qwen3.6-35B-A3B-GGUF; 98.2 % BF16-default control (engine#3847)",
    "file": "unsloth/Qwen3.6-35B-A3B-GGUF@a483e9e6:Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf",
    "file_type": null,
    "recipe": "llamacpp-hrx",

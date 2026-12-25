@@ -1323,7 +1323,7 @@
   },
   "MiniCPM-V-4.6-GGUF": {
    "arch": "qwen35",
-   "detail": "qwen35 (H2OLightningModel, +15)",
+   "detail": "qwen35 (H2OLightningModel, +15); below the 95 % same-top-1 bar: 85.9 % (16 x 512 wikitext-2, mean KLD 0.0777) against the F32-activation reference built from the official BF16 openbmb/MiniCPM-V-4.6 text tower converted to GGUF; 99.7 % BF16-default control (engine#3847)",
    "file": "OpenBMB/MiniCPM-V-4.6-gguf@ac0c3e02:MiniCPM-V-4_6-Q4_K_M.gguf",
    "file_type": null,
    "recipe": "llamacpp",
@@ -1331,7 +1331,7 @@
   },
   "MiniCPM-V-4.6-HRX": {
    "arch": "qwen35",
-   "detail": "qwen35 (H2OLightningModel, +15)",
+   "detail": "qwen35 (H2OLightningModel, +15); below the 95 % same-top-1 bar: 85.9 % (16 x 512 wikitext-2, mean KLD 0.0777) against the F32-activation reference built from the official BF16 openbmb/MiniCPM-V-4.6 text tower converted to GGUF; 99.7 % BF16-default control (engine#3847)",
    "file": "OpenBMB/MiniCPM-V-4.6-gguf@ac0c3e02:MiniCPM-V-4_6-Q4_K_M.gguf",
    "file_type": null,
    "recipe": "llamacpp-hrx",

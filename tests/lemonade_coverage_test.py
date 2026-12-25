@@ -160,6 +160,8 @@ def main():
         "Llama-3.2-1B-Instruct-HRX": ("91.4 %", "0.0283", "BF16-default control", "99.8 %", "engine#3847"),
         "Qwen3-14B-GGUF": ("90.1 %", "0.0524", "BF16-default control", "99.8 %", "engine#3847"),
         "Qwen3-14B-HRX": ("90.1 %", "0.0524", "BF16-default control", "99.8 %", "engine#3847"),
+        "MiniCPM-V-4.6-GGUF": ("85.9 %", "0.0777", "BF16-default control", "99.7 %", "engine#3847"),
+        "MiniCPM-V-4.6-HRX": ("85.9 %", "0.0777", "BF16-default control", "99.7 %", "engine#3847"),
         "ZAYA1-8B-1bit": ("69.3 %", "0.5722"),
         "ZAYA1-8B-PM-1bit": ("69.3 %", "0.5722"),
         "nomic-embed-text-v1-GGUF": ("0.837", "0.864", "sentence-transformers", "Q8_0 control 0.998"),

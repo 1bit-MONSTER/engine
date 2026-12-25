@@ -683,6 +683,21 @@ ENTRY_QUALITY_NOTES = {
     "DeepSeek-Qwen3-8B-HRX": "below the 95 % same-top-1 bar: 87.8 % (16 x 512 wikitext-2, mean KLD 0.0783) "
                               "against the F32-activation reference built from the BF16 "
                               "unsloth/DeepSeek-R1-0528-Qwen3-8B-GGUF; 99.5 % BF16-default control (engine#3847)",
+    # engine#3847 #3741 arm (b) slice M row 3 measured 2026-12-25 on
+    # LiquidAI/LFM2.5-8B-A1B-GGUF@49c14831707011e64d70b2ebd8462ba08d608434 : LFM2.5-8B-A1B-Q4_K_M.gguf
+    # (5,155,564,768 B, sha256 4923ec14...): official LiquidAI/LFM2.5-8B-A1B@dd83f5cb02aa2938b66bba9a9998d38d0517c1f3
+    # (ungated, licence lfm1.0) checked; BF16 source same repo/rev : LFM2.5-8B-A1B-BF16.gguf 16,947,260,640 B sha256
+    # 2b471037...; build-mb instrument (fork eaa35a3bc), 16 x 512 wikitext-2, CPU -t 4; same top-1 73.505 % +- 0.691
+    # (4,096 scored positions; 95 % Wilson 72.132-74.834), mean KLD 0.254450 +- 0.004650, max 5.059850, RMS dp 8.908
+    # +- 0.272 %, PPL(Q) 54.777557 vs base 51.664659 (ratio 1.060252 +- 0.013847); BF16-default control 92.696 % +-
+    # 0.407 (KLD 0.017122) is ALSO BELOW the 95 % bar (method-B F32-activation differs from BF16-default on lfm2moe).
+    # Same file served as LFM2.5-8B-A1B (llamacpp) and LFM2.5-8B-A1B-HRX (llamacpp-hrx).
+    "LFM2.5-8B-A1B": "below the 95 % same-top-1 bar: 73.5 % (16 x 512 wikitext-2, mean KLD 0.2545) "
+                      "against the F32-activation reference built from the BF16 "
+                      "LiquidAI/LFM2.5-8B-A1B-GGUF; 92.7 % BF16-default control (also below bar; engine#3847)",
+    "LFM2.5-8B-A1B-HRX": "below the 95 % same-top-1 bar: 73.5 % (16 x 512 wikitext-2, mean KLD 0.2545) "
+                          "against the F32-activation reference built from the BF16 "
+                          "LiquidAI/LFM2.5-8B-A1B-GGUF; 92.7 % BF16-default control (also below bar; engine#3847)",
     # engine#3847 #3860 VideoChat-Flash-Qwen2.5-7B-NPU: VLM pack, text tower only. AMD's OGA embedding.onnx
     # demands image_features even for text-only prompts, so the text-only reference used a temporary
     # Gather(embed_tokens.weight, input_ids) graph with the pack's own weights (no images; restored/removed).
@@ -1997,6 +2012,10 @@ def self_test():
                                         "BF16-default control", "engine#3847"),
             "DeepSeek-Qwen3-8B-HRX": ("below the 95 % same-top-1 bar", "87.8 %", "0.0783", "99.5 %",
                                        "BF16-default control", "engine#3847"),
+            "LFM2.5-8B-A1B": ("below the 95 % same-top-1 bar", "73.5 %", "0.2545", "92.7 %",
+                               "BF16-default control", "also below bar", "engine#3847"),
+            "LFM2.5-8B-A1B-HRX": ("below the 95 % same-top-1 bar", "73.5 %", "0.2545", "92.7 %",
+                                   "BF16-default control", "also below bar", "engine#3847"),
             "ZAYA1-8B-1bit": ("below the 95 % same-top-1 bar", "69.3 %", "0.5722"),
             "ZAYA1-8B-PM-1bit": ("below the 95 % same-top-1 bar", "69.3 %", "0.5722"),
             "nomic-embed-text-v1-GGUF": ("below the 0.999 embedding cosine bar", "0.837", "0.864",

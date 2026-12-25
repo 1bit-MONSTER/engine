@@ -198,6 +198,7 @@ def main():
         "Qwen3-8B-HRX": ("91.7 %", "0.0421", "BF16-default control", "99.7 %", "engine#3847"),
         "granite-4.0-h-tiny-GGUF": ("89.9 %", "0.0451", "BF16-default control", "98.8 %", "engine#3847"),
         "granite-4.0-h-tiny-HRX": ("89.9 %", "0.0451", "BF16-default control", "98.8 %", "engine#3847"),
+        "Ornith-1.5-35B-A3B-GGUF": ("88.4 %", "0.0698", "BF16-default control", "95.7 %", "engine#3847"),
         "VideoChat-Flash-Qwen2.5-7B-NPU": ("88.641 %", "teacher-forced, 1,074 positions", "AMD's own 1.9 runtime", "engine#3847"),
     }
     # AT THE BAR (within 1 SE) under cl-closer's interim rule: listed separately, not labelled below-bar

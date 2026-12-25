@@ -3697,7 +3697,7 @@
   },
   "granite-4.0-h-tiny-GGUF": {
    "arch": "granitehybrid",
-   "detail": "granitehybrid (BambaForCausalLM, +1)",
+   "detail": "granitehybrid (BambaForCausalLM, +1); below the 95 % same-top-1 bar: 89.9 % (16 x 512 wikitext-2, mean KLD 0.0451) against the F32-activation reference built from the BF16 unsloth/granite-4.0-h-tiny-GGUF; 98.8 % BF16-default control (engine#3847)",
    "file": "unsloth/granite-4.0-h-tiny-GGUF@56b37fdc:granite-4.0-h-tiny-Q4_K_M.gguf",
    "file_type": null,
    "recipe": "llamacpp",
@@ -3705,7 +3705,7 @@
   },
   "granite-4.0-h-tiny-HRX": {
    "arch": "granitehybrid",
-   "detail": "granitehybrid (BambaForCausalLM, +1)",
+   "detail": "granitehybrid (BambaForCausalLM, +1); below the 95 % same-top-1 bar: 89.9 % (16 x 512 wikitext-2, mean KLD 0.0451) against the F32-activation reference built from the BF16 unsloth/granite-4.0-h-tiny-GGUF; 98.8 % BF16-default control (engine#3847)",
    "file": "unsloth/granite-4.0-h-tiny-GGUF@56b37fdc:granite-4.0-h-tiny-Q4_K_M.gguf",
    "file_type": null,
    "recipe": "llamacpp-hrx",

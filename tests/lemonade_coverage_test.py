@@ -164,6 +164,8 @@ def main():
         "MiniCPM-V-4.6-HRX": ("85.9 %", "0.0777", "BF16-default control", "99.7 %", "engine#3847"),
         "MiniCPM-V-4.6-Thinking-GGUF": ("86.1 %", "0.0709", "BF16-default control", "99.7 %", "engine#3847"),
         "MiniCPM-V-4.6-Thinking-HRX": ("86.1 %", "0.0709", "BF16-default control", "99.7 %", "engine#3847"),
+        "LFM3-1.7B-GGUF": ("82.7 %", "0.1174", "BF16-default control", "99.4 %", "engine#3847"),
+        "LFM3-1.7B-HRX": ("82.7 %", "0.1174", "BF16-default control", "99.4 %", "engine#3847"),
         "ZAYA1-8B-1bit": ("69.3 %", "0.5722"),
         "ZAYA1-8B-PM-1bit": ("69.3 %", "0.5722"),
         "nomic-embed-text-v1-GGUF": ("0.837", "0.864", "sentence-transformers", "Q8_0 control 0.998"),

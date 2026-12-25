@@ -974,7 +974,7 @@
   },
   "LFM3-1.7B-GGUF": {
    "arch": "lfm3",
-   "detail": "lfm3 (Lfm3D1Model, +3)",
+   "detail": "lfm3 (Lfm3D1Model, +3); below the 95 % same-top-1 bar: 82.7 % (16 x 512 wikitext-2, mean KLD 0.1174) against the F32-activation reference built from the official BF16 LiquidAI/LFM3-1.7B-GGUF; 99.4 % BF16-default control (engine#3847)",
    "file": "LiquidAI/LFM3-1.7B-GGUF@cd0c74c5:LFM3-1.7B-Q4_K_M.gguf",
    "file_type": null,
    "recipe": "llamacpp",
@@ -982,7 +982,7 @@
   },
   "LFM3-1.7B-HRX": {
    "arch": "lfm3",
-   "detail": "lfm3 (Lfm3D1Model, +3)",
+   "detail": "lfm3 (Lfm3D1Model, +3); below the 95 % same-top-1 bar: 82.7 % (16 x 512 wikitext-2, mean KLD 0.1174) against the F32-activation reference built from the official BF16 LiquidAI/LFM3-1.7B-GGUF; 99.4 % BF16-default control (engine#3847)",
    "file": "LiquidAI/LFM3-1.7B-GGUF@cd0c74c5:LFM3-1.7B-Q4_K_M.gguf",
    "file_type": null,
    "recipe": "llamacpp-hrx",

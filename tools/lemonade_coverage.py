@@ -442,6 +442,20 @@ ENTRY_QUALITY_NOTES = {
     "Qwen3-8B-HRX": "below the 95 % same-top-1 bar: 91.7 % (16 x 512 wikitext-2, mean KLD 0.0421) "
                     "against the F32-activation reference built from the BF16 "
                     "unsloth/Qwen3-8B-GGUF; 99.7 % BF16-default control (engine#3847)",
+    # engine#3847 #3741 arm (b) slice M row 2 measured 2026-12-25 on
+    # unsloth/granite-4.0-h-tiny-GGUF@56b37fdc52891304726c4a0a8b140dd1fc1582d5 : granite-4.0-h-tiny-Q4_K_M.gguf
+    # (4,254,815,392 B, sha256 d9baffe0...): official ibm-granite/granite-4.0-h-tiny@791e0d3d28c86e106c9b6e0b4cecdee0375b6124
+    # (ungated apache-2.0) checked; BF16 source same unsloth repo/rev : granite-4.0-h-tiny-BF16.gguf 13,891,206,336 B
+    # sha256 c71f405f...; build-mb instrument (fork eaa35a3bc), 16 x 512 wikitext-2, CPU -t 4; same top-1 89.877 % +-
+    # 0.472 (4,096 scored positions; 95 % Wilson 88.916-90.764), mean KLD 0.045071 +- 0.001858, max 3.653137, RMS dp
+    # 5.975 +- 0.318 %, PPL(Q) 9.509884 vs base 9.346882 (ratio 1.017439 +- 0.005714); BF16-default control 98.775 % +-
+    # 0.172 (KLD 0.001169). Same file served as granite-4.0-h-tiny-GGUF (llamacpp) and granite-4.0-h-tiny-HRX (llamacpp-hrx).
+    "granite-4.0-h-tiny-GGUF": "below the 95 % same-top-1 bar: 89.9 % (16 x 512 wikitext-2, mean KLD 0.0451) "
+                                "against the F32-activation reference built from the BF16 "
+                                "unsloth/granite-4.0-h-tiny-GGUF; 98.8 % BF16-default control (engine#3847)",
+    "granite-4.0-h-tiny-HRX": "below the 95 % same-top-1 bar: 89.9 % (16 x 512 wikitext-2, mean KLD 0.0451) "
+                               "against the F32-activation reference built from the BF16 "
+                               "unsloth/granite-4.0-h-tiny-GGUF; 98.8 % BF16-default control (engine#3847)",
     # engine#3847 #3860 VideoChat-Flash-Qwen2.5-7B-NPU: VLM pack, text tower only. AMD's OGA embedding.onnx
     # demands image_features even for text-only prompts, so the text-only reference used a temporary
     # Gather(embed_tokens.weight, input_ids) graph with the pack's own weights (no images; restored/removed).
@@ -1664,6 +1678,10 @@ def self_test():
                                             "BF16-default control", "engine#3847"),
             "Qwen3-8B-HRX": ("below the 95 % same-top-1 bar", "91.7 %", "0.0421", "99.7 %",
                               "BF16-default control", "engine#3847"),
+            "granite-4.0-h-tiny-GGUF": ("below the 95 % same-top-1 bar", "89.9 %", "0.0451", "98.8 %",
+                                         "BF16-default control", "engine#3847"),
+            "granite-4.0-h-tiny-HRX": ("below the 95 % same-top-1 bar", "89.9 %", "0.0451", "98.8 %",
+                                        "BF16-default control", "engine#3847"),
             "ZAYA1-8B-1bit": ("below the 95 % same-top-1 bar", "69.3 %", "0.5722"),
             "ZAYA1-8B-PM-1bit": ("below the 95 % same-top-1 bar", "69.3 %", "0.5722"),
             "nomic-embed-text-v1-GGUF": ("below the 0.999 embedding cosine bar", "0.837", "0.864",

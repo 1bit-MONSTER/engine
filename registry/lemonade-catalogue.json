@@ -2197,7 +2197,7 @@
   },
   "Qwen3-4B-GGUF": {
    "arch": "qwen3",
-   "detail": "qwen3 (Qwen3ForCausalLM, +3)",
+   "detail": "qwen3 (Qwen3ForCausalLM, +3); below the 95 % same-top-1 bar: 88.1 % (16 x 512 wikitext-2, mean KLD 0.0783) against the F32-activation reference built from the BF16 unsloth/Qwen3-4B-GGUF; 99.6 % BF16-default control (engine#3847)",
    "file": "unsloth/Qwen3-4B-GGUF@22c9fc8a:Qwen3-4B-Q4_0.gguf",
    "file_type": null,
    "recipe": "llamacpp",
@@ -2205,7 +2205,7 @@
   },
   "Qwen3-4B-HRX": {
    "arch": "qwen3",
-   "detail": "qwen3 (Qwen3ForCausalLM, +3)",
+   "detail": "qwen3 (Qwen3ForCausalLM, +3); below the 95 % same-top-1 bar: 88.1 % (16 x 512 wikitext-2, mean KLD 0.0783) against the F32-activation reference built from the BF16 unsloth/Qwen3-4B-GGUF; 99.6 % BF16-default control (engine#3847)",
    "file": "unsloth/Qwen3-4B-GGUF@22c9fc8a:Qwen3-4B-Q4_0.gguf",
    "file_type": null,
    "recipe": "llamacpp-hrx",

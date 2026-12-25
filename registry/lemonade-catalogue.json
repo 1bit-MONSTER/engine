@@ -419,7 +419,7 @@
   },
   "Gemma-4-12B-it-GGUF": {
    "arch": "gemma4",
-   "detail": "gemma4 (Gemma4ForCausalLM, +1)",
+   "detail": "gemma4 (Gemma4ForCausalLM, +1); below the 95 % same-top-1 bar: 69.1 % (16 x 512 wikitext-2, mean KLD 0.7481) against the F32-activation reference built from the BF16 unsloth/gemma-4-12b-it-GGUF; 97.3 % BF16-default control (engine#3847)",
    "file": "unsloth/gemma-4-12b-it-GGUF@fc034cff:gemma-4-12b-it-Q4_K_M.gguf",
    "file_type": null,
    "recipe": "llamacpp-hrx",
@@ -427,7 +427,7 @@
   },
   "Gemma-4-12B-it-MTP-GGUF": {
    "arch": "gemma4",
-   "detail": "gemma4 (Gemma4ForCausalLM, +1)",
+   "detail": "gemma4 (Gemma4ForCausalLM, +1); below the 95 % same-top-1 bar: 69.1 % (16 x 512 wikitext-2, mean KLD 0.7481) against the F32-activation reference built from the BF16 unsloth/gemma-4-12b-it-GGUF; 97.3 % BF16-default control (engine#3847)",
    "file": "unsloth/gemma-4-12b-it-GGUF@fc034cff:gemma-4-12b-it-Q4_K_M.gguf",
    "file_type": null,
    "recipe": "llamacpp-hrx",
@@ -3597,7 +3597,7 @@
   "gemma-4-12B-it-Loom": {
    "arch": "gemma4",
    "card": "loom-fun/unsloth-gemma-4-12B-it-loom",
-   "detail": "gemma4 (Gemma4ForCausalLM, +1)",
+   "detail": "gemma4 (Gemma4ForCausalLM, +1); below the 95 % same-top-1 bar: 69.1 % (16 x 512 wikitext-2, mean KLD 0.7481) against the F32-activation reference built from the BF16 unsloth/gemma-4-12b-it-GGUF; 97.3 % BF16-default control (engine#3847)",
    "file": "unsloth/gemma-4-12B-it-GGUF@fc034cff:gemma-4-12b-it-Q4_K_M.gguf",
    "file_type": null,
    "recipe": "loom",

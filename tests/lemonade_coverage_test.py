@@ -140,6 +140,7 @@ def main():
         "Qwen3-1.7B-NPU": ("92.485 %", "same top-1", "teacher-forced, 1,344 positions",
                             "AMD's own 1.9 runtime", "engine#3847"),
         "Qwen3.8-Flash-Next-Halogen": ("89.9 %", "0.1844"),
+        "Qwen3.8-Flash-Next-Gufo": ("92.8 %", "0.0772", "BF16-default control", "96.7 %", "engine#3847"),
         "Qwen3.6-35B-A3B-Strata": ("94.8 %", "0.0146"),
         "Qwen3.6-35B-A3B-ROCmFP4-MTP": ("89.9 %", "0.0585"),
         "Qwen3.8-27B-ROCmFP4-STRIX-MTP": ("89.7 %", "0.0491", "build-mb-parse",

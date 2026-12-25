@@ -228,6 +228,20 @@ ENTRY_QUALITY_NOTES = {
                                      "mean KLD 0.0491) against the method-B F32-activation reference built from "
                                      "the BF16 unsloth/Qwen3.8-27B-GGUF with build-mb-parse (eaa35a3bc + "
                                      "parse_special) (engine#3847)",
+    # engine#3847 #3741 arm (b) slice S row #16 measured 2026-12-25 on
+    # unsloth/Llama-3.2-1B-Instruct-GGUF@b69aef11 : Llama-3.2-1B-Instruct-UD-Q4_K_XL.gguf (834,203,680 B, sha256 bb1e3013...):
+    # official meta-llama/Llama-3.2-1B-Instruct@92131767 is gated manual (raw config/README/tokenizer HTTP 401); worklist
+    # BF16 source unsloth/Llama-3.2-1B-Instruct-BF16.gguf 2,479,595,264 B sha256 f5d05e90...; build-mb instrument
+    # (fork eaa35a3bc), 16 x 512 wikitext-2, CPU -t 4; same top-1 91.397 % +- 0.439 (4,096 scored positions; 95 %
+    # Wilson 90.499-92.217), mean KLD 0.028303 +- 0.000727, max 1.424737, RMS dp 4.230 +- 0.162 %, PPL(Q)
+    # 16.361198 vs base 15.874637 (ratio 1.030650 +- 0.004333); BF16-default control 99.779 % +- 0.073 (KLD
+    # 0.000024). Same file served as Llama-3.2-1B-Instruct-GGUF (llamacpp) and Llama-3.2-1B-Instruct-HRX (llamacpp-hrx).
+    "Llama-3.2-1B-Instruct-GGUF": "below the 95 % same-top-1 bar: 91.4 % (16 x 512 wikitext-2, mean KLD 0.0283) "
+                                   "against the F32-activation reference built from the BF16 "
+                                   "unsloth/Llama-3.2-1B-Instruct-GGUF; 99.8 % BF16-default control (engine#3847)",
+    "Llama-3.2-1B-Instruct-HRX": "below the 95 % same-top-1 bar: 91.4 % (16 x 512 wikitext-2, mean KLD 0.0283) "
+                                  "against the F32-activation reference built from the BF16 "
+                                  "unsloth/Llama-3.2-1B-Instruct-GGUF; 99.8 % BF16-default control (engine#3847)",
     "ZAYA1-8B-1bit": "below the 95 % same-top-1 bar: 69.3 % (16 x 512 wikitext-2, mean KLD 0.5722) for "
                      "1bit-MONSTER/ZAYA1-8B-GGUF:zaya1-8b-Q4_K_M.gguf against 1bit-MONSTER/ZAYA1-8B-GGUF:"
                      "zaya1-8b-f16.gguf (engine#3847)",
@@ -1487,6 +1501,10 @@ def self_test():
                                "teacher-forced, 1,344 positions", "AMD's own 1.9 runtime", "engine#3847"),
             "Qwen3.8-Flash-Next-Halogen": ("below the 95 % same-top-1 bar", "89.9 %", "0.1844"),
             "Qwen3.6-35B-A3B-Strata": ("below the 95 % same-top-1 bar", "94.8 %", "0.0146"),
+            "Llama-3.2-1B-Instruct-GGUF": ("below the 95 % same-top-1 bar", "91.4 %", "0.0283", "99.8 %",
+                                            "BF16-default control", "engine#3847"),
+            "Llama-3.2-1B-Instruct-HRX": ("below the 95 % same-top-1 bar", "91.4 %", "0.0283", "99.8 %",
+                                           "BF16-default control", "engine#3847"),
             "ZAYA1-8B-1bit": ("below the 95 % same-top-1 bar", "69.3 %", "0.5722"),
             "ZAYA1-8B-PM-1bit": ("below the 95 % same-top-1 bar", "69.3 %", "0.5722"),
             "nomic-embed-text-v1-GGUF": ("below the 0.999 embedding cosine bar", "0.837", "0.864",

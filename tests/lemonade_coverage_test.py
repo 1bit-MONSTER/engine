@@ -146,6 +146,8 @@ def main():
                                               "eaa35a3bc + parse_special", "engine#3847"),
         "Gemma-4-26B-A4B-it-ROCmFP4": ("86.3 %", "0.1870", "build-mb-parse",
                                                 "eaa35a3bc + parse_special", "engine#3847"),
+        "Llama-3.2-1B-Instruct-GGUF": ("91.4 %", "0.0283", "BF16-default control", "99.8 %", "engine#3847"),
+        "Llama-3.2-1B-Instruct-HRX": ("91.4 %", "0.0283", "BF16-default control", "99.8 %", "engine#3847"),
         "ZAYA1-8B-1bit": ("69.3 %", "0.5722"),
         "ZAYA1-8B-PM-1bit": ("69.3 %", "0.5722"),
         "nomic-embed-text-v1-GGUF": ("0.837", "0.864", "sentence-transformers", "Q8_0 control 0.998"),

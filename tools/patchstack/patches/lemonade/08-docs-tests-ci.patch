@@ -11,10 +11,10 @@ index 6d41794ce234d753567ecc8130bd3ae38b8b53c4..036643dcbcd5b2be995887ed1ea9761e
      needs: [setup]
      runs-on: [self-hosted, stx-halo, Linux, X64, lemon-prod]
 diff --git a/.github/workflows/cpp_server_build_test_release.yml b/.github/workflows/cpp_server_build_test_release.yml
-index 5c1fc5969e2d0e2d2ed369f9342502fbe334d109..5ab5036b48b84c7293e130f26f8cd24182abe019 100644
+index 70ec92751d7dbc775d8cd7dcc904777b3cb245b3..531ed439885c101ed7a7bdc94e9216ed76ddac26 100644
 --- a/.github/workflows/cpp_server_build_test_release.yml
 +++ b/.github/workflows/cpp_server_build_test_release.yml
-@@ -1174,6 +1174,7 @@ jobs:
+@@ -1218,6 +1218,7 @@ jobs:
      # Self-hosted runner capacity is the binding constraint, so the merge queue runs
      # these instead of PR pushes. Label a PR `ci:backends` to opt it back in.
      if: >-
@@ -22,7 +22,7 @@ index 5c1fc5969e2d0e2d2ed369f9342502fbe334d109..5ab5036b48b84c7293e130f26f8cd241
        !startsWith(github.ref, 'refs/tags/') &&
        !startsWith(github.ref, 'refs/heads/release-v') &&
        inputs.enable_signing != true &&
-@@ -1440,6 +1441,7 @@ jobs:
+@@ -1486,6 +1487,7 @@ jobs:
      # Self-hosted runner capacity is the binding constraint, so the merge queue runs
      # these instead of PR pushes. Label a PR `ci:backends` to opt it back in.
      if: >-
@@ -30,7 +30,7 @@ index 5c1fc5969e2d0e2d2ed369f9342502fbe334d109..5ab5036b48b84c7293e130f26f8cd241
        !startsWith(github.ref, 'refs/tags/') &&
        !startsWith(github.ref, 'refs/heads/release-v') &&
        inputs.enable_signing != true &&
-@@ -1592,6 +1594,7 @@ jobs:
+@@ -1639,6 +1641,7 @@ jobs:
      runs-on: [self-hosted, Linux, devlab-dispatch, "${{ matrix.runner || 'strix-halo' }}"]
      needs: build-lemonade-deb
      if: >-
@@ -38,7 +38,7 @@ index 5c1fc5969e2d0e2d2ed369f9342502fbe334d109..5ab5036b48b84c7293e130f26f8cd241
        !startsWith(github.ref, 'refs/tags/') &&
        !startsWith(github.ref, 'refs/heads/release-v') &&
        inputs.enable_signing != true &&
-@@ -1710,6 +1713,7 @@ jobs:
+@@ -1778,6 +1781,7 @@ jobs:
      runs-on: [self-hosted, Windows, X64, devlab-dispatch, strix-halo]
      needs: build-lemonade-server-installer
      if: >-
@@ -46,7 +46,7 @@ index 5c1fc5969e2d0e2d2ed369f9342502fbe334d109..5ab5036b48b84c7293e130f26f8cd241
        !startsWith(github.ref, 'refs/tags/') &&
        !startsWith(github.ref, 'refs/heads/release-v') &&
        inputs.enable_signing != true &&
-@@ -3169,7 +3173,7 @@ jobs:
+@@ -3259,7 +3263,7 @@ jobs:
      # A stable tag points at a commit that already had a candidate build, so its artifacts
      # exist and describe the same commit range; regenerating them would only reword what the
      # release admin already read. The release job tolerates this job being skipped.
@@ -69,7 +69,7 @@ index d0964bb43075a88dc51cdb5e347a862034652c87..795d84ff5d66a8ac8b81e83e904ffa50
      timeout-minutes: 120
      strategy:
 diff --git a/.github/workflows/runner_heartbeat.yml b/.github/workflows/runner_heartbeat.yml
-index dae7d1a75fd4ab6ed6682c544cb6f706a6c3c615..9f7a889e5a40510237f56e065bda8fcff00b4883 100644
+index db93b49c82107becf40e5031674e5512ef2f77c4..d0e338f999f253b1cf46a36e64b738b70ca462ec 100644
 --- a/.github/workflows/runner_heartbeat.yml
 +++ b/.github/workflows/runner_heartbeat.yml
 @@ -31,6 +31,7 @@ jobs:
@@ -81,67 +81,67 @@ index dae7d1a75fd4ab6ed6682c544cb6f706a6c3c615..9f7a889e5a40510237f56e065bda8fcf
      strategy:
        matrix:
 diff --git a/.github/workflows/validate_llamacpp.yml b/.github/workflows/validate_llamacpp.yml
-index ef9201499937381490b01033b12e880cc5527bf1..c14c2c1cb6f9c0bb6e5afc204f03e73945f1c85e 100644
+index ab19579efee094857148433ad32ce368a7980aeb..1380e59900002030fa0c6ebce7d61dcc92a38cd4 100644
 --- a/.github/workflows/validate_llamacpp.yml
 +++ b/.github/workflows/validate_llamacpp.yml
-@@ -463,7 +463,7 @@ jobs:
+@@ -464,7 +464,7 @@ jobs:
    validate:
      name: Validate ${{ matrix.backend }}${{ matrix.channel && format(' ({0})', matrix.channel) || '' }}
      needs: [get-latest-releases, build]
--    if: always() && needs.build.result == 'success'
-+    if: always() && needs.build.result == 'success' && github.repository == 'lemonade-sdk/lemonade'
+-    if: ${{ !cancelled() && needs.build.result == 'success' }}
++    if: ${{ !cancelled() && needs.build.result == 'success' && github.repository == 'lemonade-sdk/lemonade' }}
      runs-on: ${{ matrix.runner }}
+     timeout-minutes: ${{ github.event_name == 'merge_group' && 60 || 360 }}
      strategy:
-       fail-fast: ${{ github.event_name == 'merge_group' }}
-@@ -1002,7 +1002,7 @@ jobs:
+@@ -1005,7 +1005,7 @@ jobs:
    validate-linux:
      name: Validate cuda (Linux ${{ matrix.arch }})
      needs: [get-latest-releases, build-linux]
--    if: always() && needs.build-linux.result == 'success'
-+    if: always() && needs.build-linux.result == 'success' && github.repository == 'lemonade-sdk/lemonade'
+-    if: ${{ !cancelled() && needs.build-linux.result == 'success' }}
++    if: ${{ !cancelled() && needs.build-linux.result == 'success' && github.repository == 'lemonade-sdk/lemonade' }}
      runs-on: ${{ matrix.runner }}
      timeout-minutes: 420
      strategy:
 diff --git a/.github/workflows/validate_sdcpp.yml b/.github/workflows/validate_sdcpp.yml
-index dd199a042e0fa15e3abf123a57064b444289b854..3c24c24a556574d124805165346b2726f79b5781 100644
+index 8410edf59cd524a0f93be336ac40972befcf672a..262facf599ee4d018911762cfe04a17aa8b76acc 100644
 --- a/.github/workflows/validate_sdcpp.yml
 +++ b/.github/workflows/validate_sdcpp.yml
-@@ -303,7 +303,7 @@ jobs:
+@@ -305,7 +305,7 @@ jobs:
    validate:
      name: Validate ${{ matrix.label }}
      needs: [discover-release, build]
--    if: always() && needs.build.result == 'success'
-+    if: always() && needs.build.result == 'success' && github.repository == 'lemonade-sdk/lemonade'
+-    if: ${{ !cancelled() && needs.build.result == 'success' }}
++    if: ${{ !cancelled() && needs.build.result == 'success' && github.repository == 'lemonade-sdk/lemonade' }}
      runs-on: ${{ matrix.runner }}
      timeout-minutes: 420
      strategy:
 diff --git a/.github/workflows/validate_vllm.yml b/.github/workflows/validate_vllm.yml
-index 32038929cc6fd234d2e79a17d3eced2827d9a87e..dea3885b9128a0ab959847239d472ddc1c6c2838 100644
+index f1eedb317c5041c68e95b9031f8a0a7ee1fc291a..b738dbd173520e6264891fd137828509f8d32c6c 100644
 --- a/.github/workflows/validate_vllm.yml
 +++ b/.github/workflows/validate_vllm.yml
-@@ -100,7 +100,7 @@ jobs:
+@@ -113,7 +113,7 @@ jobs:
    validate:
-     name: Validate vllm (rocm)
+     name: Validate vllm (rocm-${{ matrix.channel }})
      needs: [get-latest-releases, build]
--    if: always() && needs.build.result == 'success'
-+    if: always() && needs.build.result == 'success' && github.repository == 'lemonade-sdk/lemonade'
+-    if: ${{ !cancelled() && needs.build.result == 'success' }}
++    if: ${{ !cancelled() && needs.build.result == 'success' && github.repository == 'lemonade-sdk/lemonade' }}
      runs-on: [self-hosted, stx-halo, Linux, X64, lemon-prod]
      # A cold install downloads ~10 GB; this leaves room for ~2.3 MB/s on average.
      timeout-minutes: 90
 diff --git a/README.md b/README.md
-index dc0793b1113271996d37ce3b88d073e12c4b678a..4df92568d48ffdde053e75730349aeaeb4d83ca2 100644
+index b23d06945fc6adfb5f4e00f273c9ce359f4a0793..a877920176aa3922aaff04b7fad575f18711be02 100644
 --- a/README.md
 +++ b/README.md
 @@ -147,7 +147,7 @@ Lemonade supports multiple inference engines for LLM, speech, TTS, and image gen
    </thead>
    <tbody>
      <tr>
--      <td rowspan="22"><strong>Text generation</strong></td>
-+      <td rowspan="24"><strong>Text generation</strong></td>
+-      <td rowspan="23"><strong>Text generation</strong></td>
++      <td rowspan="25"><strong>Text generation</strong></td>
        <td rowspan="8"><code>llamacpp</code></td>
        <td><code>system</code></td>
        <td><code>x86_64</code>/ARM64 CPU, GPU</td>
-@@ -268,6 +268,17 @@ Lemonade supports multiple inference engines for LLM, speech, TTS, and image gen
+@@ -273,6 +273,17 @@ Lemonade supports multiple inference engines for LLM, speech, TTS, and image gen
        <td>AMD Strix Halo</td>
        <td>Windows, Linux</td>
      </tr>
@@ -160,10 +160,10 @@ index dc0793b1113271996d37ce3b88d073e12c4b678a..4df92568d48ffdde053e75730349aeae
        <td rowspan="6"><strong>Speech-to-text</strong></td>
        <td rowspan="5"><code>whispercpp</code></td>
 diff --git a/docs/tools/api_examples_cache.json b/docs/tools/api_examples_cache.json
-index 2aa6baec74d37402165a60f52f276d99a754055b..813a1b57bfc69a00613487ae81ea3ddc18ecfcb7 100644
+index f83d1c08d2349594b2e1465e2769bb56d5094b0a..7f2657ff93248c3796ca5eff887d21333cb075bd 100644
 --- a/docs/tools/api_examples_cache.json
 +++ b/docs/tools/api_examples_cache.json
-@@ -1469,6 +1469,74 @@
+@@ -1475,6 +1475,74 @@
        }
      }
    },
@@ -1457,7 +1457,7 @@ index 6e33cdf9db150610dfd0130bfa637acf70a1c29c..11ae45e68103351a9a445818ba4e9438
 +    return g_failures == 0 ? 0 : 1;
 +}
 diff --git a/test/server_endpoints.py b/test/server_endpoints.py
-index 4c3e625637bc07e0a0f1a8bbd66cfe75222a4bd1..3537c9853b34b2a4b4f7b5b0db6f2901f2e51e78 100644
+index 2b3aeb7bfab0d0b3f706081cb494aa8787bdf380..e2cae8b178a35dfb2b4beb4b6c048bd03416a1be 100644
 --- a/test/server_endpoints.py
 +++ b/test/server_endpoints.py
 @@ -40,6 +40,7 @@ from utils.server_base import (
@@ -1465,10 +1465,10 @@ index 4c3e625637bc07e0a0f1a8bbd66cfe75222a4bd1..3537c9853b34b2a4b4f7b5b0db6f2901
      OpenAI,
      pull_model_with_retry,
 +    unload_all_models,
+     post_pull_with_registry_retry,
      _auth_headers,
  )
- from utils.test_models import (
-@@ -2379,6 +2380,53 @@ class EndpointTests(ServerTestBase):
+@@ -2380,6 +2381,53 @@ class EndpointTests(ServerTestBase):
  
          return f"http://127.0.0.1:{port}/v1", stop
  
@@ -1522,7 +1522,7 @@ index 4c3e625637bc07e0a0f1a8bbd66cfe75222a4bd1..3537c9853b34b2a4b4f7b5b0db6f2901
      def test_012d_cloud_install_then_auth_then_chat(self):
          """End-to-end cloud workflow on the refactored server-side path.
  
-@@ -7332,8 +7380,10 @@ class EndpointTests(ServerTestBase):
+@@ -7333,8 +7381,10 @@ class EndpointTests(ServerTestBase):
              ggufs=[shard1, shard2], gguf_sizes={shard2: shard2_bytes}
          ) as extra_dir:
              shard1_bytes = os.path.getsize(os.path.join(extra_dir, *shard1.split("/")))
@@ -1535,7 +1535,7 @@ index 4c3e625637bc07e0a0f1a8bbd66cfe75222a4bd1..3537c9853b34b2a4b4f7b5b0db6f2901
  
              self.assertExtraModelsListed(extra_dir, {folder: f"{folder}/"})
  
-@@ -10015,6 +10065,78 @@ class EndpointTests(ServerTestBase):
+@@ -10024,6 +10074,78 @@ class EndpointTests(ServerTestBase):
          )
          self.assertEqual(resp.status_code, 200, f"/internal/set failed: {resp.text}")
  
@@ -1615,7 +1615,7 @@ index 4c3e625637bc07e0a0f1a8bbd66cfe75222a4bd1..3537c9853b34b2a4b4f7b5b0db6f2901
  if __name__ == "__main__":
      run_server_tests(EndpointTests, "ENDPOINT TESTS")
 diff --git a/test/server_llm.py b/test/server_llm.py
-index e648c7795309f6a9a629e3da75017ed8b12ff3d1..54c5095f94d24f7d03ae693ee730198f39b7ce70 100644
+index 36f2ac70cdc8f15251cb12c39f7dd8b6bba0ef99..4844d2674ddad91dbf02099cded8b1eadf288e04 100644
 --- a/test/server_llm.py
 +++ b/test/server_llm.py
 @@ -15,6 +15,7 @@ Usage:
@@ -1851,10 +1851,10 @@ index 48d8e38b5a36e0a515ba1b077f3a4eb0823965fa..25eaaad9a2031d9d4af1c73f505c4162
              "backends": ["npu"],
              "supports": {
 diff --git a/test/utils/server_base.py b/test/utils/server_base.py
-index 84c73d8e26b5ccfbb23a823aa13b5deafe057767..4824577be31440378369afb672db6f817c87154d 100644
+index 2da11bada258b4651bcf3d700297dd1c0bb72bd3..63eea016b59c6c0de6403911f19b3030870a61fd 100644
 --- a/test/utils/server_base.py
 +++ b/test/utils/server_base.py
-@@ -434,6 +434,8 @@ def _build_runtime_config(additional_server_args=None):
+@@ -519,6 +519,8 @@ def _build_runtime_config(additional_server_args=None):
      # Map --wrapped-server + --backend to the correct recipe option key
      if wrapped_server == "llamacpp" and backend:
          config["llamacpp"] = {"backend": backend}

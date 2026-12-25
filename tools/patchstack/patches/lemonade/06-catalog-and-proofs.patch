@@ -1,9 +1,9 @@
 diff --git a/docs/dev/hrx-catalog-proofs.md b/docs/dev/hrx-catalog-proofs.md
 new file mode 100644
-index 0000000000000000000000000000000000000000..9f4bc044d09e6def22aa8a27f8fdb9b7bfa2e98e
+index 0000000000000000000000000000000000000000..4e27c6683f1a1405348fdf1cc218baf66a320208
 --- /dev/null
 +++ b/docs/dev/hrx-catalog-proofs.md
-@@ -0,0 +1,2045 @@
+@@ -0,0 +1,2444 @@
 +<!--
 +Copyright 2026 bong-water-water-bong
 +SPDX-License-Identifier: Apache-2.0
@@ -123,25 +123,25 @@ index 0000000000000000000000000000000000000000..9f4bc044d09e6def22aa8a27f8fdb9b7
 +| MiniCPM-o-4.5-HRX | `openbmb/MiniCPM-o-4_5-gguf@47eeee5b877167846601d816a192f9a2ee62fc25 : MiniCPM-o-4_5-Q4_K_M.gguf` | `1237a97ee081b8abebc47aa7dad565701e8f5f904cdc92f6723ac4281bbc0932` | 3.1 s | 169 → 5,460 (4,793) | Paris / 391 | 45.0, 44.9, 44.8 | PASS 18, 0.031 |
 +| MiniCPM-o-2.6-HRX | `openbmb/MiniCPM-o-2_6-gguf@4659f57732eddf7996cdafbd1a646c1db5ff1084 : Model-7.6B-Q4_K_M.gguf` | `4f635fc0c0bb88d50ccd9cf1f1e5892b5cb085ff88fe0d8e1148fd9a8a836bc2` | 4.4 s | 169 → 4,848 (4,464) | Paris. / 401 (= CPU) | 47.2, 47.1, 47.1 | PASS 12, 0.096 |
 +| Qwen3-30B-A3B-HRX | `Qwen/Qwen3-30B-A3B-GGUF@e4d4bafdfb96a411a163846265362aceb0b9c63a : Qwen3-30B-A3B-Q4_K_M.gguf` | `0d003f6662faee786ed5da3e31b29c978de5ae5d275c8794c606a7f3c01aa8f5` | 35.8 s | 169 → 18,329 (17,697) | Paris / 391 | 86.3, 88.9, 91.6 | PASS 11, 0.628 |
-+| K2-Horizon-3.7B-HRX | `IFM/K2-Horizon-3.7B-GGUF@839b82cdd4e8b7c824b509172ae0cd1fab56576e : K2-Horizon-4B-Q4_K_M.gguf` | `07773aed93890d4f5d08b421430000d5c8d73cefc74fbdc32e67d820f23207b2` | 1.7 s | 169 → 3,630 (3,010) | Paris / 391 | 70.6, 71.5, 70.7 | PASS 7, 0.183 (BOS-less golden; see the BOS note) |
++| K2-Horizon-3.7B-HRX | `IFM/K2-Horizon-3.7B-GGUF@839b82cdd4e8b7c824b509172ae0cd1fab56576e : K2-Horizon-4B-Q4_K_M.gguf` | `07773aed93890d4f5d08b421430000d5c8d73cefc74fbdc32e67d820f23207b2` | 1.7 s | 169 → 3,630 (3,010) | Paris / 391 | 70.6, 71.5, 70.7 | PASS 11, 0.211 (with BOS, 12-19 re-run; BOS-less was PASS 7, 0.183; see the BOS note) |
 +| K2-Horizon-0.9B-HRX | `IFM/K2-Horizon-0.9B-GGUF@8055ef2dc1d1577663e03b64f0aaa06ac036d8ef : K2-Horizon-1B-Q4_K_M.gguf` | `78bff592aeba235c767c93a0bda5870d5a4a8dca21c2a2d502930dd3078c79f2` | 1.1 s | 169 → 1,153 (635) | Paris / 391 | 249.7, 250.9, 255.6 | PASS 11, 0.31 |
 +| LFM3-1.7B-HRX | `LiquidAI/LFM3-1.7B-GGUF@cd0c74c575b5c416f3011b5b4c298077f26ca8c2 : LFM3-1.7B-Q4_K_M.gguf` | `3793e1e6e2266919d6e015287221b41100175a98eddaba92e111aed3b05c93c4` | 5.1 s | 169 → 1,466 (1,049) | Paris / 391 | 134.9, 130.2, 142.0 | PASS 11, 0.138 |
-+| LFM2.5-24B-A2B-HRX | `unsloth/LFM2.5-24B-A2B-GGUF@aacc77834f6aa568c93b4dbd6d295059736be98c : LFM2.5-24B-A2B-UD-Q4_K_XL.gguf` | `a235d23638cc5549cb1ff61da7522c8a7e97f056f27093462a1e56f35aba91d8` | 2.4 s | 169 → 14,643 (14,188) | Paris / 391 | 82.4, 81.6, 80.2 | PASS 5, 0.356 (BOS-less golden; see the BOS note) |
-+| K2-Horizon-7B-HRX | `IFM/K2-Horizon-7B-GGUF@d263b697e5b882110bba9f7213107e8c2368ef34 : K2-Horizon-7B-Q4_K_M.gguf` | `eb89c15a0ae9712be2ee462bf43802de14200f20f93b73da6eb68c2ebdd28e4e` | 2.1 s | 169 → 5,778 (5,333) | Paris / 391 | 42.0, 42.2, 42.3 | PASS 9, 0.13 (BOS-less golden; see the BOS note) |
-+| MiniCPM4-8B-HRX | `OpenBMB/MiniCPM4-8B-GGUF@5e4751f57b110a0318cee65ec82109bad89c12b8 : MiniCPM4-8B-Q4_K_M.gguf` | `80b99ec4ceac302e7d474c8659e96b9f6c3bbeb73c41b2ef841c7fcb6d8250f3` | 1.6 s | 169 → 5,153 (4,735) | Paris / 391 | 42.1, 42.3, 42.2 | PASS 9, 0.255 (BOS-less golden; see the BOS note) |
-+| MiniCPM4.1-8B-HRX | `OpenBMB/MiniCPM4.1-8B-GGUF@ebb834d0ad9acfa98bd16bc963ec51be5f7e08c1 : MiniCPM4.1-8B-Q4_K_M.gguf` | `9d2ffb9145bf7a88ddb94b2542b42d925293666c42962aa158eeb62fc9708654` | 6.3 s | 169 → 5,160 (4,735) | Paris / 391 | 42.0, 42.7, 41.9 | PASS 13, 0.157 (BOS-less golden; see the BOS note) |
-+| LFM2.5-8B-A1B-HRX | `LiquidAI/LFM2.5-8B-A1B-GGUF@49c14831707011e64d70b2ebd8462ba08d608434 : LFM2.5-8B-A1B-Q4_K_M.gguf` | `4923ec14f06b968b74d663e5949867d2d9c3bf13a20b8be1a9f9af39989b2bb0` | 1.9 s | 169 → 5,319 (4,917) | Paris / 391 | 141.8, 145.5, 141.8 | PASS 11, 0.455 (BOS-less golden; see the BOS note) |
-+| LFM2-8B-A1B-HRX | `LiquidAI/LFM2-8B-A1B-GGUF@145e98524a2ed11d35a45e0080febcee063749b6 : LFM2-8B-A1B-Q4_K_M.gguf` | `d2185b22630fc68043dac7182f12e86e5ad14990229a90b6c9ad3f4421ddaf82` | 1.3 s | 169 → 5,218 (4,811) | Paris / 391 | 145.8, 153.2, 151.2 | PASS 13, 0.474 (BOS-less golden; see the BOS note) |
++| LFM2.5-24B-A2B-HRX | `unsloth/LFM2.5-24B-A2B-GGUF@aacc77834f6aa568c93b4dbd6d295059736be98c : LFM2.5-24B-A2B-UD-Q4_K_XL.gguf` | `a235d23638cc5549cb1ff61da7522c8a7e97f056f27093462a1e56f35aba91d8` | 2.4 s | 169 → 14,643 (14,188) | Paris / 391 | 82.4, 81.6, 80.2 | PASS 9, 0.356 (with BOS, 12-19 re-run; BOS-less was PASS 5, 0.356; see the BOS note) |
++| K2-Horizon-7B-HRX | `IFM/K2-Horizon-7B-GGUF@d263b697e5b882110bba9f7213107e8c2368ef34 : K2-Horizon-7B-Q4_K_M.gguf` | `eb89c15a0ae9712be2ee462bf43802de14200f20f93b73da6eb68c2ebdd28e4e` | 2.1 s | 169 → 5,778 (5,333) | Paris / 391 | 42.0, 42.2, 42.3 | PASS 16, 0.062 (with BOS, 12-19 re-run; BOS-less was PASS 9, 0.13; see the BOS note) |
++| MiniCPM4-8B-HRX | `OpenBMB/MiniCPM4-8B-GGUF@5e4751f57b110a0318cee65ec82109bad89c12b8 : MiniCPM4-8B-Q4_K_M.gguf` | `80b99ec4ceac302e7d474c8659e96b9f6c3bbeb73c41b2ef841c7fcb6d8250f3` | 1.6 s | 169 → 5,153 (4,735) | Paris / 391 | 42.1, 42.3, 42.2 | PASS 12, 0.09 (with BOS, 12-19 re-run; BOS-less was PASS 9, 0.255; see the BOS note) |
++| MiniCPM4.1-8B-HRX | `OpenBMB/MiniCPM4.1-8B-GGUF@ebb834d0ad9acfa98bd16bc963ec51be5f7e08c1 : MiniCPM4.1-8B-Q4_K_M.gguf` | `9d2ffb9145bf7a88ddb94b2542b42d925293666c42962aa158eeb62fc9708654` | 6.3 s | 169 → 5,160 (4,735) | Paris / 391 | 42.0, 42.7, 41.9 | PASS 19, 0.157 (with BOS, 12-19 re-run; BOS-less was PASS 13, 0.157; see the BOS note) |
++| LFM2.5-8B-A1B-HRX | `LiquidAI/LFM2.5-8B-A1B-GGUF@49c14831707011e64d70b2ebd8462ba08d608434 : LFM2.5-8B-A1B-Q4_K_M.gguf` | `4923ec14f06b968b74d663e5949867d2d9c3bf13a20b8be1a9f9af39989b2bb0` | 1.9 s | 169 → 5,319 (4,917) | Paris / 391 | 141.8, 145.5, 141.8 | PASS 13, 0.504 (with BOS, 12-19 re-run; BOS-less was PASS 11, 0.455; see the BOS note) |
++| LFM2-8B-A1B-HRX | `LiquidAI/LFM2-8B-A1B-GGUF@145e98524a2ed11d35a45e0080febcee063749b6 : LFM2-8B-A1B-Q4_K_M.gguf` | `d2185b22630fc68043dac7182f12e86e5ad14990229a90b6c9ad3f4421ddaf82` | 1.3 s | 169 → 5,218 (4,811) | Paris / 391 | 145.8, 153.2, 151.2 | PASS 13, 0.474 (with BOS, 12-19 re-run; BOS-less was PASS 13, 0.474; see the BOS note) |
 +| DeepSeek-Qwen3-8B-HRX | `unsloth/DeepSeek-R1-0528-Qwen3-8B-GGUF@eb48357c179d34dbf515983f798dfb8752a0f261 : DeepSeek-R1-0528-Qwen3-8B-Q4_1.gguf` | `a06b2a5256eaaeeb3f1b66d6a36c68bb8600d0ad5560ad7565218e0f4e5b10c0` | 2.2 s | 169 → 5,624 (5,005) | Paris / 391 (339 / 1,601 tok, reasoning) | 42.9, 42.9, 43.0 | PASS 6, 0.255 |
 +| Qwen3-14B-HRX | `unsloth/Qwen3-14B-GGUF@a04a82c4739b3ef5fa6da7d10261db2c67dd1985 : Qwen3-14B-Q4_0.gguf` | `009f54ffc8d8082e7921139924229d4deea61c9174a0a357d91384bd299ff78e` | 2.1 s | 169 → 8,831 (8,147) | Paris / 391 | 25.2, 25.0, 25.1 | PASS 13, 0.068 |
 +| gpt-oss-20b-HRX | `unsloth/gpt-oss-20b-GGUF@d449b42d93e1c2c7bda5312f5c25c8fb91dfa9b4 : gpt-oss-20b-Q4_K_M.gguf` | `c27536640e410032865dc68781d80a08b98f8db5e93575919af8ccc0568aeb4f` | 3.5 s | 169 → 11,213 (11,085) | Paris / 391 | 77.0, 77.3, 77.2 | PASS 10, 0.67 |
-+| LFM2-24B-A2B-HRX | `LiquidAI/LFM2-24B-A2B-GGUF@6247d03b87c27c05a258feb5acdfb4d5efbf0bd8 : LFM2-24B-A2B-Q4_K_M.gguf` | `eb4d2d4d4e61b795726c2f526c4434ca6bc725ad7a783691b58681f025cf58f2` | 3.0 s | 169 → 14,215 (13,748) | Paris / 391 | 109.8, 109.2, 107.1 | PASS 11, 0.708 (BOS-less golden; see the BOS note) |
++| LFM2-24B-A2B-HRX | `LiquidAI/LFM2-24B-A2B-GGUF@6247d03b87c27c05a258feb5acdfb4d5efbf0bd8 : LFM2-24B-A2B-Q4_K_M.gguf` | `eb4d2d4d4e61b795726c2f526c4434ca6bc725ad7a783691b58681f025cf58f2` | 3.0 s | 169 → 14,215 (13,748) | Paris / 391 | 109.8, 109.2, 107.1 | PASS 6, 0.81 (with BOS, 12-19 re-run; BOS-less was PASS 11, 0.708; see the BOS note) |
 +| granite-4.0-h-tiny-HRX | `unsloth/granite-4.0-h-tiny-GGUF@56b37fdc52891304726c4a0a8b140dd1fc1582d5 : granite-4.0-h-tiny-Q4_K_M.gguf` | `d9baffe0c4c061e699ddeb8a51271f1e1bab29579a27ad3f213bf621a30b24ee` | 1.7 s | 169 → 4,500 (4,058) | Paris. / 391 | 123.9, 121.8, 126.0 | PASS 13, 0.315 |
 +| Playable1-HRX | `playable/Playable1-GGUF@4763506d9ce9e6487eac5d9459f50561c01c40fd : Playable1-q4_k_m.gguf` | `52e8125c08b55cf37f48488640295c1f4bfd62f0814677368ff1a594d167d2e8` | 1.4 s | 169 → 4,849 (4,466) | Paris / 391 | 47.8, 47.2, 46.9 | PASS 17, 0.065 |
 +| gpt-oss-20b-mxfp4-HRX | `ggml-org/gpt-oss-20b-GGUF@41e8a94d15d62070b36cf4553a0250717ecf46b8 : gpt-oss-20b-MXFP4.gguf` | `27cd6c432c7672cb812a92f611cf3ba7bbc35928262bb1e1253ff4ee6ae35901` | 2.4 s | 169 → 11,466 (11,549) | Paris / 391 | 68.7, 69.1, 68.4 | PASS 11, 0.155 |
-+| Devstral-Small-2507-HRX | `mistralai/Devstral-Small-2507_gguf@ee2f0c00c5c86862f471fbf533268cf01b80d4a6 : Devstral-Small-2507-Q4_K_M.gguf` | `1bcc2b1b7b7ea3168ba2dbe782432c464f2240598bd193930122c41b117c1796` | 12.7 s | 169 → 14,508 (13,670) | Paris / 391 | 15.0, 14.9, 14.9 | PASS 14, 0.085 (BOS-less golden; see the BOS note) |
++| Devstral-Small-2507-HRX | `mistralai/Devstral-Small-2507_gguf@ee2f0c00c5c86862f471fbf533268cf01b80d4a6 : Devstral-Small-2507-Q4_K_M.gguf` | `1bcc2b1b7b7ea3168ba2dbe782432c464f2240598bd193930122c41b117c1796` | 12.7 s | 169 → 14,508 (13,670) | Paris / 391 | 15.0, 14.9, 14.9 | PASS 14, 0.145 (with BOS, 12-19 re-run; BOS-less was PASS 14, 0.085; see the BOS note) |
 +| GLM-4.7-Flash-HRX | `unsloth/GLM-4.7-Flash-GGUF@0d32489ecb9db6d2a4fc93bd27ef01519f95474d : GLM-4.7-Flash-UD-Q4_K_XL.gguf` | `b0d4fbc1211f891b4cfbf2a497160bfe06a49412420068904d426b7a13f4ba7f` | 62.8 s | 169 → 17,141 (16,709) | Paris / 391 | 35.2, 38.6, 39.0 | PASS 11, 0.166 |
-+| K2-Horizon-32B-HRX | `IFM/K2-Horizon-32B-GGUF@3b21146ff5b0b226b2104dc293a1796e32e3df9f : K2-Horizon-32B-Q4_K_M.gguf` | `a7736a63cdf2b90a27a7b7920ae7d3bf2d2db1b411ac659411729d7447d066c8` | 5.7 s | 169 → 20,969 (20,100) | Paris / 391 | 10.6, 10.7, 10.6 | PASS 18, 0.041 (BOS-less golden; see the BOS note) |
++| K2-Horizon-32B-HRX | `IFM/K2-Horizon-32B-GGUF@3b21146ff5b0b226b2104dc293a1796e32e3df9f : K2-Horizon-32B-Q4_K_M.gguf` | `a7736a63cdf2b90a27a7b7920ae7d3bf2d2db1b411ac659411729d7447d066c8` | 5.7 s | 169 → 20,969 (20,100) | Paris / 391 | 10.6, 10.7, 10.6 | PASS 16, 0.041 (with BOS, 12-19 re-run; BOS-less was PASS 18, 0.041; see the BOS note) |
 +
 +`dmesg` amdgpu fault/timeout/reset line count: unchanged across every entry.
 +
@@ -266,13 +266,13 @@ index 0000000000000000000000000000000000000000..9f4bc044d09e6def22aa8a27f8fdb9b7
 +| row | file (repo@revision : file) | sha256 | load | GPU mem at ready (MiB, file MiB) | answers | decode tok/s (3 runs) | golden vs b1404 (full match / 20, max gap nat) |
 +|---|---|---|---|---|---|---|---|
 +| LFM3-VL-2B-HRX | `LiquidAI/LFM3-VL-2B-GGUF@1add221a5ea6c047fcf1eaaf2d247939d7cf8849 : LFM3-VL-2B-Q4_K_M.gguf` | `56dac2e192ff0d9ab8507f4f1aeb4aed0463449bbbefaac79497f041c95f21eb` | 3.8 s | 169 → 1,456 (1,048) | Paris / 391 | 125.9, 137.7, 136.1 | PASS 17, 0.183 |
-+| MiniCPM-V-4-HRX | `OpenBMB/MiniCPM-V-4-gguf@60090eeca29c7e58492db014eebf02e9c39a96cf : ggml-model-Q4_K_M.gguf` | `b0ff610e9c92b30389ff1e0dd40fffed3c1f02a9d34a735fd5fba6a5ad25672b` | 2.4 s | 169 → 2,501 (2,088) | Paris / 371 | 93.4, 90.3, 93.4 | PASS 14, 0.287 (BOS-less golden; see the BOS note) |
++| MiniCPM-V-4-HRX | `OpenBMB/MiniCPM-V-4-gguf@60090eeca29c7e58492db014eebf02e9c39a96cf : ggml-model-Q4_K_M.gguf` | `b0ff610e9c92b30389ff1e0dd40fffed3c1f02a9d34a735fd5fba6a5ad25672b` | 2.4 s | 169 → 2,501 (2,088) | Paris / 371 | 93.4, 90.3, 93.4 | PASS 15, 0.1 (with BOS, 12-19 re-run; BOS-less was PASS 14, 0.287; see the BOS note) |
 +| Qwen2.5-VL-3B-Instruct-HRX | `ggml-org/Qwen2.5-VL-3B-Instruct-GGUF@5037fcf163dd95d1e41d1974465f0898ed108ca2 : Qwen2.5-VL-3B-Instruct-Q4_K_M.gguf` | `d02fe9b69ad8cadbbd228e387667af66612c44bed29ffc8eb1e7caf9ac486c12` | 2.2 s | 169 → 2,360 (1,840) | Paris / 401 | 95.9, 94.2, 95.2 | PASS 12, 0.117 |
 +| MiniCPM-V-4.5-HRX | `OpenBMB/MiniCPM-V-4_5-gguf@6c477db4ba2566ce10614792e91aa0cb45b061f3 : MiniCPM-V-4_5-Q4_K_M.gguf` | `c1c3c33100b15b4caf7319acce4e23c0eb0ce1cbd12f70e8d24f05aa67b7512f` | 7.2 s | 169 → 5,452 (4,793) | Paris / 391 | 39.4, 38.9, 40.0 | PASS 15, 0.101 |
 +| Qwen3-VL-4B-Instruct-HRX | `Qwen/Qwen3-VL-4B-Instruct-GGUF@1cd86afb9a95c410a6038ab3b40d8b578c892266 : Qwen3VL-4B-Instruct-Q4_K_M.gguf` | `66358cb18bb6b3b1b6675aa412c7a88ef01d228f481184d13668e5201c730a0a` | 1.2 s | 169 → 3,415 (2,382) | Paris / 391 | 76.5, 77.8, 78.3 | PASS 14, 0.201 |
-+| Gemma-3-4b-it-HRX | `ggml-org/gemma-3-4b-it-GGUF@d0976223747697cb51e056d85c532013931fe52e : gemma-3-4b-it-Q4_K_M.gguf` | `882e8d2db44dc554fb0ea5077cb7e4bc49e7342a1f0da57901c0802ea21a0863` | 1.3 s | 169 → 3,018 (2,374) | Paris / 391 | 74.1, 75.2, 75.2 | PASS 17, 0.435 (BOS-less golden; see the BOS note) |
-+| Gemma-4-E2B-it-HRX | `unsloth/gemma-4-E2B-it-GGUF@0314792d7f1f7e229411f620751375812bb9faf2 : gemma-4-E2B-it-Q4_K_M.gguf` | `740185b21d22ceb83a11c3aa62ad5842ef32c70f6096d756bbee85a1e4ec34b8` | 2.0 s | 169 → 1,872 (file 2,963; host-side table — see below) | Paris / 391 | 103.1, 102.0, 102.5 | PASS 14, 0.141 (BOS-less golden; see the BOS note) |
-+| Gemma-4-E4B-it-HRX | `unsloth/gemma-4-E4B-it-GGUF@bfc15c382204943c3a8fff0c750b94ae2364d7a3 : gemma-4-E4B-it-Q4_K_M.gguf` | `85a896a047553e842f25297ee5b031d64ff30147d9c4af17b1e4b394cd1fab87` | 2.4 s | 169 → 3,398 (file 4,747; host-side table — see below) | Paris / 391 | 56.6, 59.2, 58.7 | PASS 13, 0.126 (BOS-less golden; see the BOS note) |
++| Gemma-3-4b-it-HRX | `ggml-org/gemma-3-4b-it-GGUF@d0976223747697cb51e056d85c532013931fe52e : gemma-3-4b-it-Q4_K_M.gguf` | `882e8d2db44dc554fb0ea5077cb7e4bc49e7342a1f0da57901c0802ea21a0863` | 1.3 s | 169 → 3,018 (2,374) | Paris / 391 | 74.1, 75.2, 75.2 | PASS 14, 0.591 (with BOS, 12-19 re-run; BOS-less was PASS 17, 0.435; see the BOS note) |
++| Gemma-4-E2B-it-HRX | `unsloth/gemma-4-E2B-it-GGUF@0314792d7f1f7e229411f620751375812bb9faf2 : gemma-4-E2B-it-Q4_K_M.gguf` | `740185b21d22ceb83a11c3aa62ad5842ef32c70f6096d756bbee85a1e4ec34b8` | 2.0 s | 169 → 1,872 (file 2,963; host-side table — see below) | Paris / 391 | 103.1, 102.0, 102.5 | PASS 11, 0.744 (with BOS, 12-19 re-run; BOS-less was PASS 14, 0.141; see the BOS note) |
++| Gemma-4-E4B-it-HRX | `unsloth/gemma-4-E4B-it-GGUF@bfc15c382204943c3a8fff0c750b94ae2364d7a3 : gemma-4-E4B-it-Q4_K_M.gguf` | `85a896a047553e842f25297ee5b031d64ff30147d9c4af17b1e4b394cd1fab87` | 2.4 s | 169 → 3,398 (file 4,747; host-side table — see below) | Paris / 391 | 56.6, 59.2, 58.7 | PASS 13, 0.122 (with BOS, 12-19 re-run; BOS-less was PASS 13, 0.126; see the BOS note) |
 +| Ornith-1.5-9B-HRX | `ornith-ai/Ornith-1.5-9B-GGUF@abdd624b12ebf020b767fff532ff44fe552b28c3 : Ornith-1.5-9B-Q4_K_M.gguf` | `70c112196e0b7023803c9762752e46d29e612a92c83f995bc3ba1ceb07e8fab6` | 2.0 s | 169 → 6,666 (5,512) | Paris / 391 | 65.2, 70.8, 71.7 | PASS 14, 0.189 |
 +
 +`dmesg` amdgpu fault/timeout/reset line count: unchanged (162 → 162).
@@ -392,7 +392,7 @@ index 0000000000000000000000000000000000000000..9f4bc044d09e6def22aa8a27f8fdb9b7
 +
 +| row | file (repo@revision : file) | sha256 | load | GPU mem at ready (MiB, file MiB) | answers | decode tok/s (3 runs) | golden vs b1404 (full match / 20, max gap nat) |
 +|---|---|---|---|---|---|---|---|
-+| K2-Horizon-MoVA-36B-A4B-GGUF | `IFM/K2-Horizon-MoVA-36B-A4B-GGUF@ee39be74ac2cfe841af7895b5a420a105ad1b9a8 : K2-Horizon-MoVA-36B-A4B-Q4_K_M.gguf` | `513dd78590ac29135a7cea5a99865d57d65291b1f857a8904fb9b1878d4f4cbd` | 3.2 s | 169 → 22,167 (21,332) | Paris / 17 * 23 = 391 | 51.4, 51.5, 50.9 | PASS 10, 0.48 (BOS-less golden; see the BOS note) |
++| K2-Horizon-MoVA-36B-A4B-GGUF | `IFM/K2-Horizon-MoVA-36B-A4B-GGUF@ee39be74ac2cfe841af7895b5a420a105ad1b9a8 : K2-Horizon-MoVA-36B-A4B-Q4_K_M.gguf` | `513dd78590ac29135a7cea5a99865d57d65291b1f857a8904fb9b1878d4f4cbd` | 3.2 s | 169 → 22,167 (21,332) | Paris / 17 * 23 = 391 | 51.4, 51.5, 50.9 | PASS 10, 0.346 (with BOS, 12-19 re-run; BOS-less was PASS 10, 0.48; see the BOS note) |
 +
 +`dmesg` amdgpu fault/timeout/reset lines: 0. GPU growth at ready is 21,998 MiB, 666 MiB over the 21,332 MiB
 +model file (weights, KV/state and compute workspace). The proof exercises load, two chat answers, decode and
@@ -424,12 +424,12 @@ index 0000000000000000000000000000000000000000..9f4bc044d09e6def22aa8a27f8fdb9b7
 +
 +| row | file (repo@revision : file) | sha256 | load | GPU mem at ready (MiB, file MiB) | answers | decode tok/s (3 runs) | golden vs b1404 (full match / 20, max gap nat) |
 +|---|---|---|---|---|---|---|---|
-+| gemma-3-270m-it-HRX | `unsloth/gemma-3-270m-it-GGUF@c90975dbd40c0c7b275fefaae758c3415c906238 : gemma-3-270m-it-UD-IQ2_M.gguf` | `08b4c8b88efb38ea0b59aa0dd4c8259ada515fd66448136df737a273b7da2d47` | 3.3 s | 169 → 502 (174) | Paris / 17 * 23 = 369 | 186.0, 194.3, 201.5 | PASS 20, 0.0 (BOS-less golden; see the BOS note) |
++| gemma-3-270m-it-HRX | `unsloth/gemma-3-270m-it-GGUF@c90975dbd40c0c7b275fefaae758c3415c906238 : gemma-3-270m-it-UD-IQ2_M.gguf` | `08b4c8b88efb38ea0b59aa0dd4c8259ada515fd66448136df737a273b7da2d47` | 3.3 s | 169 → 502 (174) | Paris / 17 * 23 = 369 | 186.0, 194.3, 201.5 | PASS 8, 0.917 (with BOS, 12-19 re-run; BOS-less was PASS 20, 0.0; see the BOS note) |
 +| PromptBridge-0.6b-Alpha-HRX | `mradermacher/PromptBridge-0.6b-Alpha-GGUF@76bde20ec8a89895e94dfc528b49b1bf494d3241 : PromptBridge-0.6b-Alpha.Q4_K_M.gguf` | `35032c422dd565a192ce3600db179963126e77279cc72cdcc22a201bd6059cf4` | 4.3 s | 169 → 1,139 (378) | Seineau / 17 × 23 = 391 | 354.0, 374.7, 380.0 | PASS 7, 0.261 |
 +| Bonsai-4B-HRX | `prism-ml/Bonsai-4B-gguf@78f2c2bacd0904ffaba24b4873ed975e5818354a : Bonsai-4B-Q1_0.gguf` | `4524b3f997f0f06444e568d1f26e2efd69effa3218c7ad3047432fb171e42168` | 3.0 s | 169 → 1,501 (545) | Paris / 17 * 23 = 391 | 114.2, 123.0, 126.3 | PASS 18, 0.011 |
 +| MiniCPM5-1B-HRX | `OpenBMB/MiniCPM5-1B-GGUF@5385560dd3e232bcc3577fd9442c332cad2facbd : MiniCPM5-1B-Q4_K_M.gguf` | `81b64d05a23b17b34c475f42b3e72fbde62d4b92cc34541f7a8031d0752deafa` | 3.2 s | 169 → 976 (656) | Paris / 21 | 300.6, 307.0, 303.1 | PASS 10, 0.182 |
-+| LFM2-1.2B-HRX | `LiquidAI/LFM2-1.2B-GGUF@5399e76c648f4eb8c053feb1ab747277dea5bf8b : LFM2-1.2B-Q4_K_M.gguf` | `55175400e3f509a9616227afeffd58d87e80b9f628a5d3d54ada884d85221fed` | 2.9 s | 169 → 1,098 (697) | Paris / 391 | 241.0, 247.7, 249.1 | PASS 13, 0.093 (BOS-less golden; see the BOS note) |
-+| Llama-3.2-1B-Instruct-HRX | `unsloth/Llama-3.2-1B-Instruct-GGUF@b69aef112e9f895e6f98d7ae0949f72ff09aa401 : Llama-3.2-1B-Instruct-UD-Q4_K_XL.gguf` | `bb1e301352132cc8e804ccde1c024f78c060d2da64e260e2123e057cb0540094` | 3.2 s | 169 → 1,280 (795) | Paris / 391 | 219.7, 219.6, 216.3 | PASS 15, 0.07 (BOS-less golden; see the BOS note) |
++| LFM2-1.2B-HRX | `LiquidAI/LFM2-1.2B-GGUF@5399e76c648f4eb8c053feb1ab747277dea5bf8b : LFM2-1.2B-Q4_K_M.gguf` | `55175400e3f509a9616227afeffd58d87e80b9f628a5d3d54ada884d85221fed` | 2.9 s | 169 → 1,098 (697) | Paris / 391 | 241.0, 247.7, 249.1 | PASS 13, 0.188 (with BOS, 12-19 re-run; BOS-less was PASS 13, 0.093; see the BOS note) |
++| Llama-3.2-1B-Instruct-HRX | `unsloth/Llama-3.2-1B-Instruct-GGUF@b69aef112e9f895e6f98d7ae0949f72ff09aa401 : Llama-3.2-1B-Instruct-UD-Q4_K_XL.gguf` | `bb1e301352132cc8e804ccde1c024f78c060d2da64e260e2123e057cb0540094` | 3.2 s | 169 → 1,280 (795) | Paris / 391 | 219.7, 219.6, 216.3 | PASS 15, 0.074 (with BOS, 12-19 re-run; BOS-less was PASS 15, 0.07; see the BOS note) |
 +| MiniCPM-V-4.6-HRX | `OpenBMB/MiniCPM-V-4.6-gguf@ac0c3e0252360919973176bf63a2dbffdc67d6bd : MiniCPM-V-4_6-Q4_K_M.gguf` | `6b0c74962c44bc6bf4b655b9b02c13eda9d5a0491543ae976d1ac18e4b7892e2` | 3.5 s | 169 → 899 (504) | Paris / 391 | 258.1, 272.4, 269.7 | PASS 11, 0.401 |
 +
 +`dmesg` amdgpu fault/timeout/reset line count: unchanged (3 → 3).
@@ -477,7 +477,7 @@ index 0000000000000000000000000000000000000000..9f4bc044d09e6def22aa8a27f8fdb9b7
 +
 +| row | file (repo@revision : file) | sha256 | load | GPU mem at ready (MiB, file MiB) | answers | decode tok/s (3 runs) | golden vs b1404 (full match / 20, max gap nat) |
 +|---|---|---|---|---|---|---|---|
-+| Nemotron-3-Nano-30B-A3B-GGUF | `unsloth/Nemotron-3-Nano-30B-A3B-GGUF@9ad8b366c308f931b2a96b9306f0b41aef9cd405 : Nemotron-3-Nano-30B-A3B-UD-Q4_K_XL.gguf` | `627f5b04aedc97f967332f331bd75b7a4ed2f33ca83e6ee74b44235cc1887890` | 3.5 s | 350 → 21,994 (21,776) | Paris / 391 | 67.3, 67.2, 66.4 | PASS 12, 0.67 (BOS-less golden; see the BOS note) |
++| Nemotron-3-Nano-30B-A3B-GGUF | `unsloth/Nemotron-3-Nano-30B-A3B-GGUF@9ad8b366c308f931b2a96b9306f0b41aef9cd405 : Nemotron-3-Nano-30B-A3B-UD-Q4_K_XL.gguf` | `627f5b04aedc97f967332f331bd75b7a4ed2f33ca83e6ee74b44235cc1887890` | 3.5 s | 350 → 21,994 (21,776) | Paris / 391 | 67.3, 67.2, 66.4 | PASS 13, 0.508 (with BOS, 12-19 re-run; BOS-less was PASS 12, 0.67; see the BOS note) |
 +
 +`dmesg` amdgpu fault/timeout/reset lines: 0. The ticket started with 350 MiB already in use on the device
 +(another process's residual), so the growth measured is 21,644 MiB, 132 MiB under the 21,776 MiB model file;
@@ -827,31 +827,45 @@ index 0000000000000000000000000000000000000000..9f4bc044d09e6def22aa8a27f8fdb9b7
 +
 +**The 24 pre-existing affected entries whose GGUFs set `tokenizer.ggml.add_bos_token = true`**, read from the
 +pinned GGUF header of every proof-row file on 2026-12-17 (the new `Gemma-4-12B-it-GGUF` entry is not counted here:
-+it was recorded after the fix). Only **LFM2.5-1.2B-Instruct-HRX** and **Ministral-3-3B-Instruct-2512-HRX** have been
-+re-run with the fixed harness; the other 17 chat rows still carry their BOS-less golden, and the five endpoint
-+checks do not use the 20-prompt chat golden at all.
++it was recorded after the fix). All **19 chat rows** have now been re-run with the fixed harness, and every one passes. LFM2.5-1.2B-Instruct-HRX
++and Ministral-3-3B-Instruct-2512-HRX were re-run on 2026-12-17; the other 17, plus the three implicit-BOS rows
++below, were re-run on 2026-12-19. The five endpoint checks do not use the 20-prompt chat golden at all.
++
++**How the 2026-12-19 re-runs were done (golden step only):**
++- **Package:** the installed package `1bit 0.0.1 (engine f02aef4e5519 llama.cpp f8c98e95ae6a hrx-system
++  aa5d8466f50f, built 2026-12-19T02:00:01Z)`, child `/opt/1bit-package/1bit/hrx/llama/bin/llama-server` under
++  `GGML_HRX_STRICT=1`, as read from `/proc` on every child (638 observations, all strict).
++- **Route:** a private `lemond` loaded with this page's fork-main catalogue.
++- **Reference:** b1404, the same as every golden here.
++- **Files:** each downloaded at HF `main`, whose file sha256 equals the proof row's sha256. For the K2-Horizon
++  repos only the repo revision has moved; the file is the same.
++- **BOS:** where this lane still had the BOS-less result to compare (gemma-3-270m, LFM2-1.2B, Llama-3.2-1B,
++  MiniCPM-V-4, MiniCPM3-4B, Gemma-3-4b, K2-MoVA), every prompt is exactly one token longer, which is the BOS.
++- **Load, answers and decode** were not re-run; they never depended on BOS.
++- **gemma-3-270m-it-HRX:** its BOS-less 20/20 was an artifact of the BOS-less input. With BOS it is 8/20, max gap
++  0.917, still inside the 1.0-nat near-tie.
 +
 +| row | proof check | golden without BOS (as first entered) | golden with fixed harness |
 +|---|---|---|---|
 +| LFM2.5-1.2B-Instruct-HRX | 20-prompt chat golden | PASS 9, 0.142 | **PASS 16, 0.152** (re-run; corrected above) |
 +| Ministral-3-3B-Instruct-2512-HRX | 20-prompt chat golden | PASS 12, 0.095 | **PASS 15, 0.079** (re-run; corrected above) |
-+| MiniCPM3-4B-HRX | 20-prompt chat golden | PASS 14, 0.208 | not re-run — reads BOS-less |
-+| LFM2-1.2B-HRX | 20-prompt chat golden | PASS 13, 0.093 | not re-run — reads BOS-less |
-+| Llama-3.2-1B-Instruct-HRX | 20-prompt chat golden | PASS 15, 0.07 | not re-run — reads BOS-less |
-+| gemma-3-270m-it-HRX | 20-prompt chat golden | PASS 20, 0.0 | not re-run — reads BOS-less |
-+| Gemma-3-4b-it-HRX | 20-prompt chat golden | PASS 17, 0.435 | not re-run — reads BOS-less |
-+| MiniCPM-V-4-HRX | 20-prompt chat golden | PASS 14, 0.287 | not re-run — reads BOS-less |
-+| K2-Horizon-MoVA-36B-A4B-GGUF | 20-prompt chat golden | PASS 10, 0.48 | not re-run — reads BOS-less |
-+| K2-Horizon-3.7B-HRX | 20-prompt chat golden | PASS 7, 0.183 | not re-run — reads BOS-less |
-+| K2-Horizon-7B-HRX | 20-prompt chat golden | PASS 9, 0.13 | not re-run — reads BOS-less |
-+| MiniCPM4-8B-HRX | 20-prompt chat golden | PASS 9, 0.255 | not re-run — reads BOS-less |
-+| MiniCPM4.1-8B-HRX | 20-prompt chat golden | PASS 13, 0.157 | not re-run — reads BOS-less |
-+| LFM2-8B-A1B-HRX | 20-prompt chat golden | PASS 13, 0.474 | not re-run — reads BOS-less |
-+| LFM2-24B-A2B-HRX | 20-prompt chat golden | PASS 11, 0.708 | not re-run — reads BOS-less |
-+| Devstral-Small-2507-HRX | 20-prompt chat golden | PASS 14, 0.085 | not re-run — reads BOS-less |
-+| K2-Horizon-32B-HRX | 20-prompt chat golden | PASS 18, 0.041 | not re-run — reads BOS-less |
-+| Gemma-4-E2B-it-HRX | 20-prompt chat golden | PASS 14, 0.141 | not re-run — reads BOS-less |
-+| Gemma-4-E4B-it-HRX | 20-prompt chat golden | PASS 13, 0.126 | not re-run — reads BOS-less |
++| MiniCPM3-4B-HRX | 20-prompt chat golden | PASS 14, 0.208 | **PASS 14, 0.313** (re-run 12-19) |
++| LFM2-1.2B-HRX | 20-prompt chat golden | PASS 13, 0.093 | **PASS 13, 0.188** (re-run 12-19) |
++| Llama-3.2-1B-Instruct-HRX | 20-prompt chat golden | PASS 15, 0.07 | **PASS 15, 0.074** (re-run 12-19) |
++| gemma-3-270m-it-HRX | 20-prompt chat golden | PASS 20, 0.0 | **PASS 8, 0.917** (re-run 12-19) |
++| Gemma-3-4b-it-HRX | 20-prompt chat golden | PASS 17, 0.435 | **PASS 14, 0.591** (re-run 12-19) |
++| MiniCPM-V-4-HRX | 20-prompt chat golden | PASS 14, 0.287 | **PASS 15, 0.1** (re-run 12-19) |
++| K2-Horizon-MoVA-36B-A4B-GGUF | 20-prompt chat golden | PASS 10, 0.48 | **PASS 10, 0.346** (re-run 12-19) |
++| K2-Horizon-3.7B-HRX | 20-prompt chat golden | PASS 7, 0.183 | **PASS 11, 0.211** (re-run 12-19) |
++| K2-Horizon-7B-HRX | 20-prompt chat golden | PASS 9, 0.13 | **PASS 16, 0.062** (re-run 12-19) |
++| MiniCPM4-8B-HRX | 20-prompt chat golden | PASS 9, 0.255 | **PASS 12, 0.09** (re-run 12-19) |
++| MiniCPM4.1-8B-HRX | 20-prompt chat golden | PASS 13, 0.157 | **PASS 19, 0.157** (re-run 12-19) |
++| LFM2-8B-A1B-HRX | 20-prompt chat golden | PASS 13, 0.474 | **PASS 13, 0.474** (re-run 12-19) |
++| LFM2-24B-A2B-HRX | 20-prompt chat golden | PASS 11, 0.708 | **PASS 6, 0.81** (re-run 12-19) |
++| Devstral-Small-2507-HRX | 20-prompt chat golden | PASS 14, 0.085 | **PASS 14, 0.145** (re-run 12-19) |
++| K2-Horizon-32B-HRX | 20-prompt chat golden | PASS 18, 0.041 | **PASS 16, 0.041** (re-run 12-19) |
++| Gemma-4-E2B-it-HRX | 20-prompt chat golden | PASS 14, 0.141 | **PASS 11, 0.744** (re-run 12-19) |
++| Gemma-4-E4B-it-HRX | 20-prompt chat golden | PASS 13, 0.126 | **PASS 13, 0.122** (re-run 12-19) |
 +| nomic-embed-text-v2-moe-HRX | embedding (`/embeddings`) | n/a — endpoint check, not the 20-prompt golden | not applicable (endpoint check) |
 +| Laya-HRX | SystemOne (`/systemone` or `/v1/systemone`, `/classify`) | n/a — endpoint check, not the 20-prompt golden | not applicable (endpoint check) |
 +| Julia-1-HRX | SystemOne (`/systemone` or `/v1/systemone`, `/classify`) | n/a — endpoint check, not the 20-prompt golden | not applicable (endpoint check) |
@@ -866,9 +880,9 @@ index 0000000000000000000000000000000000000000..9f4bc044d09e6def22aa8a27f8fdb9b7
 +
 +| row | effective add_bos source | golden without BOS (as first entered) | golden with fixed harness |
 +|---|---|---|---|
-+| LFM2.5-24B-A2B-HRX | `tokenizer.ggml.pre = lfm2` default | PASS 5, 0.356 | not re-run — reads BOS-less |
-+| LFM2.5-8B-A1B-HRX | `tokenizer.ggml.pre = lfm2` default | PASS 11, 0.455 | not re-run — reads BOS-less |
-+| Nemotron-3-Nano-30B-A3B-GGUF | `tokenizer.ggml.pre = pixtral` default | PASS 12, 0.67 | not re-run — reads BOS-less |
++| LFM2.5-24B-A2B-HRX | `tokenizer.ggml.pre = lfm2` default | PASS 5, 0.356 | **PASS 9, 0.356** (re-run 12-19) |
++| LFM2.5-8B-A1B-HRX | `tokenizer.ggml.pre = lfm2` default | PASS 11, 0.455 | **PASS 13, 0.504** (re-run 12-19) |
++| Nemotron-3-Nano-30B-A3B-GGUF | `tokenizer.ggml.pre = pixtral` default | PASS 12, 0.67 | **PASS 13, 0.508** (re-run 12-19) |
 +| nomic-embed-text-v1-HRX | `tokenizer.ggml.model = bert` (WPM) default | n/a — endpoint check, not the 20-prompt golden | not applicable (endpoint check) |
 +
 +The fixed harness asks the server tokenizer (`add_special=true`), so these three chat rows also had BOS-less goldens;
@@ -925,7 +939,8 @@ index 0000000000000000000000000000000000000000..9f4bc044d09e6def22aa8a27f8fdb9b7
 +`mtp` row but, by design, no separate draft checkpoint: see `hrx_server.cpp`, "HF loading, separate draft
 +checkpoints … stay omitted". So the server looks for MTP layers inside the main GGUF. Gemma-4 ships its MTP head
 +as a separate file, so this is a launch-shape refusal, not a kernel gap. The row is moved back to `llamacpp` (its
-+upstream recipe) and listed in REVERTED. The plain `Gemma-4-12B-it-GGUF` row above is proven.
++upstream recipe) and listed in REVERTED. (Returned to `llamacpp-hrx` on 2026-12-20 after Lemonade #173 passes the
++separate MTP draft checkpoint to llama-server; proof entry below.) The plain `Gemma-4-12B-it-GGUF` row above is proven.
 +`Gemma-4-31B-it-MTP-GGUF` has the same separate-draft shape; measured on 2026-12-19 without a pull (main GGUF
 +833 tensors, blocks 0-59, no `mtp`/`nextn`/`draft` tensors), it is refused and parked below.
 +
@@ -971,6 +986,20 @@ index 0000000000000000000000000000000000000000..9f4bc044d09e6def22aa8a27f8fdb9b7
 +model file. The proof exercises load, two chat answers, decode and the 20-prompt golden against b1404; the
 +other 5 golden prompts are near-tie swaps (max gap 0.427 nat), none a full mismatch (`FAIL 0`).
 +
++**Condition 2: distribution against the same CPU f32 base logits (2026-12-19).** Windows: 512 tokens × 8
++chunks of wiki.test.raw; the base was recorded by the package `llama-perplexity` on the CPU (`--device
++none -ngl 0 -t 4` under `~/lb/thermal-run.sh`; PPL 3.5347 ± 0.17298) on the post-clamp package `1bit 0.0.1 (engine f02aef4e5519 llama.cpp f8c98e95ae6a hrx-system aa5d8466f50f built 2026-12-19T02:00:01Z)`;
++the arm logs read the base back as `Mean PPL(base) = 3.534683 ± 0.172975`, matching the base's own Final estimate at the four decimals it prints.
++
++| arm vs CPU f32 | mean KLD | median | 99 % | max | same top-1 |
++|---|---|---|---|---|---|
++| HRX (package, HRX0, strict) | 0.006851 ± 0.000371 | 0.001527 | 0.086743 | 0.206548 | 97.206 ± 0.365 % |
++| llama.cpp ROCm b1404 (`-ngl 99`) | 0.007607 ± 0.000444 | 0.001658 | 0.100753 | 0.318351 | 96.961 ± 0.380 % |
++
++HRX mean KLD is 0.006851 ± 0.000371 vs b1404 0.007607 ± 0.000444 (delta -0.000756, combined SE 0.000579
++= -1.31 SE); same top-1 is 97.206 ± 0.365 % vs 96.961 ± 0.380 % (delta +0.245 %, combined SE
++0.527 % = +0.46 SE). HRX is lower on mean KLD, median (0.001527 vs 0.001658), 99 % (0.086743 vs 0.100753) and maximum (0.206548 vs 0.318351), higher on same top-1 (+0.245 %); condition 2 PASS under the 12-18 00:45 uniform bar.
++
 +## Pre-#116 rows given their proof entries — batch 2 (2026-12-17)
 +
 +These eight further `-HRX` rows carried `llamacpp-hrx` before #116 with no proof entry (LEGACY in
@@ -985,7 +1014,7 @@ index 0000000000000000000000000000000000000000..9f4bc044d09e6def22aa8a27f8fdb9b7
 +| LFM2.5-1.2B-Instruct-HRX | `LiquidAI/LFM2.5-1.2B-Instruct-GGUF@8ed288026e23958ad9dfa92d53ed773a8eee7125 : LFM2.5-1.2B-Instruct-Q4_K_M.gguf` | `b1b3de114215d9507409a662a501a631095a479a419584e8a2ded6304b19b4f5` | 0.8 s | 169 → 1,098 (697) | Paris / 391 | 215.3, 223.7, 235.5 | PASS 16, 0.152 (with BOS; see the BOS note) |
 +| MiniCPM-V-4.6-Thinking-HRX | `OpenBMB/MiniCPM-V-4.6-Thinking-gguf@ef64beeeb2ef60d841a8a16a258fcbcccdeebace : MiniCPM-V-4_6-Thinking-Q4_K_M.gguf` | `2d15cea059289533a4e51cff895888a2afaf8ed0c88bcc11ba590d2a45c6f174` | 1.1 s | 169 → 899 (505) | Paris / 391 | 276.0, 279.8, 276.4 | PASS 12, 0.529 |
 +| SmolLM3-3B-128K-HRX | `unsloth/SmolLM3-3B-128K-GGUF@3d9d3591996644952b74d2efb7b433450fd3da82 : SmolLM3-3B-128K-UD-Q4_K_XL.gguf` | `0e4e576593099b672b02ee5b516983d35db56ed29eeef5f9135633d339bf1e74` | 1.6 s | 169 → 2,512 (1,851) | Paris / 391 | 95.7, 96.6, 96.1 | PASS 17, 0.028 |
-+| MiniCPM3-4B-HRX | `OpenBMB/MiniCPM3-4B-GGUF@816dc79b35f92827e0d2d87aacea3567e49661a8 : minicpm3-4b-q4_k_m.gguf` | `64913247e927414ecf47fd3e9ea8e3f0c9acae293f583dfa7e24b8872e20fa4c` | 1.9 s | 169 → 5,824 (2,355) | Paris / 391 | 67.0, 67.3, 66.7 | PASS 14, 0.208 (BOS-less golden; see the BOS note) |
++| MiniCPM3-4B-HRX | `OpenBMB/MiniCPM3-4B-GGUF@816dc79b35f92827e0d2d87aacea3567e49661a8 : minicpm3-4b-q4_k_m.gguf` | `64913247e927414ecf47fd3e9ea8e3f0c9acae293f583dfa7e24b8872e20fa4c` | 1.9 s | 169 → 5,824 (2,355) | Paris / 391 | 67.0, 67.3, 66.7 | PASS 14, 0.313 (with BOS, 12-19 re-run; BOS-less was PASS 14, 0.208; see the BOS note) |
 +| Phi-4-mini-instruct-HRX | `unsloth/Phi-4-mini-instruct-GGUF@78eb92a46fc37e6b524df991ed9aca9bc6aa7b80 : Phi-4-mini-instruct-Q4_K_M.gguf` | `88c00229914083cd112853aab84ed51b87bdf6b9ce42f532d8c85c7c63b1730a` | 1.7 s | 169 → 3,256 (2,376) | Paris / 391 | 75.1, 76.2, 75.8 | PASS 14, 0.275 |
 +| Jan-nano-128k-HRX | `Menlo/Jan-nano-128k-gguf@128a8feab200a0426abb8bd64da1a861683815fe : jan-nano-128k-Q4_K_M.gguf` | `78204c1789849875b2382fe10c73bc36e95ecffa6c45e5edc49548be9a79f367` | 1.8 s | 169 → 3,337 (2,382) | Paris / 391 | 76.7, 77.7, 77.3 | PASS 14, 0.454 |
 +| Ministral-3-3B-Instruct-2512-HRX | `mistralai/Ministral-3-3B-Instruct-2512-GGUF@eb599d408350ea2bb60452cb86be7c7b2fc28227 : Ministral-3-3B-Instruct-2512-Q4_K_M.gguf` | `9ed150d4367e68df0ac8e1540f6ddc65b42d0ee26378329d1ecbca60f93fc5f8` | 1.7 s | 169 → 2,844 (2,048) | Paris / 411 | 71.8, 72.1, 71.5 | PASS 15, 0.079 (with BOS; see the BOS note) |
@@ -1161,6 +1190,20 @@ index 0000000000000000000000000000000000000000..9f4bc044d09e6def22aa8a27f8fdb9b7
 +returned `Paris` / `391` stop (50 / 73 predicted tokens, reasoning 179 / 273 chars). The proof exercises
 +load, two chat answers, decode and the 20-prompt golden against b1404; the other 11 golden prompts are
 +near-tie swaps (max gap 0.344 nat), none a full mismatch (`FAIL 0`).
++
++**Condition 2: distribution against the same CPU f32 base logits (2026-12-19).** Windows: 512 tokens × 8
++chunks of wiki.test.raw; the base was recorded by the package `llama-perplexity` on the CPU (`--device
++none -ngl 0 -t 4` under `~/lb/thermal-run.sh`; PPL 25.4726 ± 2.34809) on the post-clamp package `1bit 0.0.1 (engine f02aef4e5519 llama.cpp f8c98e95ae6a hrx-system aa5d8466f50f built 2026-12-19T02:00:01Z)`;
++the arm logs read the base back as `Mean PPL(base) = 25.472523 ± 2.348089`, agreeing with the base's own Final estimate to six significant digits.
++
++| arm vs CPU f32 | mean KLD | median | 99 % | max | same top-1 |
++|---|---|---|---|---|---|
++| HRX (package, HRX0, strict) | 0.070670 ± 0.011381 | 0.008185 | 1.198525 | 16.148912 | 92.843 ± 0.571 % |
++| llama.cpp ROCm b1404 (`-ngl 99`) | 0.073247 ± 0.011607 | 0.009830 | 0.978856 | 15.962740 | 92.304 ± 0.590 % |
++
++HRX mean KLD is 0.070670 ± 0.011381 vs b1404 0.073247 ± 0.011607 (delta -0.002577, combined SE 0.016256
++= -0.16 SE); same top-1 is 92.843 ± 0.571 % vs 92.304 ± 0.590 % (delta +0.539 %, combined SE
++0.821 % = +0.66 SE). HRX is lower on mean KLD and on the median (0.008185 vs 0.009830), higher on 99 % (1.198525 vs 0.978856) and on the maximum (16.148912 vs 15.962740), and higher on same top-1 (+0.539 %); condition 2 PASS under the 12-18 00:45 uniform bar.
 +
 +## Gemma-4-31B-it-GGUF entry (2026-12-18)
 +
@@ -2049,6 +2092,362 @@ index 0000000000000000000000000000000000000000..9f4bc044d09e6def22aa8a27f8fdb9b7
 += **+0.27 SE**). Under the 2-combined-SE bar (PASS when HRX is not worse than b1404 by >2 SE on mean KLD
 +or same-top-1): **PASS**. Maximum KLD is lower for HRX (0.827569 vs 1.186111); median and 99 % tail are
 +slightly higher. Artifacts: `~/briefs/3741-rows/GLM-4.5-Air-UD-Q4K-XL-GGUF/`.
++
++## Qwen3.5-122B-A10B-GGUF proof entry (2026-12-20, engine#3741)
++
++This upstream row (`llamacpp-hrx` assigned by #116, listed PENDING since) was proven by a direct `lemond`
++proof on the installed package of 2026-12-20: `1bit 0.0.1 (engine 0f52fc4c42fe llama.cpp f8c98e95ae6a
++hrx-system aa5d8466f50f built 2026-12-19T18:12:12Z)`, under one `box-hold gpu` ticket 2026-12-20
++03:48:09–04:08:31Z. The row is a vision row (labels `chat`, `vision`, `tool-calling`; catalogue `mmproj`
++`mmproj-F16.gguf`); `lemond` pulled and hash-verified the three `UD-Q4_K_XL` shards and the projector. The
++proof exercises the text path (load, two chat answers, decode and the 20-prompt golden against b1404); the
++`vision` path is not claimed by this entry. Strict placement (in `lemond-Qwen3.5-122B-A10B-GGUF.log`)
++reports `placement: 4870 nodes, 1 off HRX (GET_ROWS x 1), 1 by design, 0 unexplained, 2 graph splits, 1
++inactive-branch node(s) not counted (GET_ROWS x 1)`. The proof ran with private lemond
++`2026.50.7+1bit.6af7ff9d8ed1` (md5 d57fed465d3f7cd95b6e5aea04e17f63); the catalogue `checkpoint` is the row
++proven below.
++
++| row | file (repo@revision : file) | sha256 | load | GPU mem at ready (MiB, file MiB) | answers | decode tok/s (3 runs) | golden vs b1404 (full match / 20, max gap nat) |
++|---|---|---|---|---|---|---|---|
++| Qwen3.5-122B-A10B-GGUF | `unsloth/Qwen3.5-122B-A10B-GGUF@51eab4d59d53f573fb9206cb3ce613f1d0aa392b : UD-Q4_K_XL/Qwen3.5-122B-A10B-UD-Q4_K_XL-00001-of-00003.gguf` | `467c9bd92ea518539cf75bf5a5fbfbd35e9a0b40d766ccaa67bf120e12041df3` | 360.9 s | 169 → 73,393 (shards 73,462, mmproj 867; see note) | Paris / 391 | 21.7, 23.1, 23.3 | PASS 15, 0.174 |
++
++The model is three shards: `...-00001-of-00003.gguf` 10,943,552 B sha256
++`467c9bd92ea518539cf75bf5a5fbfbd35e9a0b40d766ccaa67bf120e12041df3`, `...-00002-of-00003.gguf`
++49,640,779,424 B sha256 `ecdbd42d43b0df9fa0ef9a584e09e95a43966ef03a122aba0b87a99d44d9ad98`,
++`...-00003-of-00003.gguf` 27,378,273,056 B sha256
++`13300e0f059e6fa21aa0fabde2a554f9deea366c0e54f268045769b214b28c97`; the `mmproj-F16.gguf` is
++908,724,960 B sha256 `691af71bd41d437ce4a1d989f589c4b492237d702b33819ed8f897f9fae6e725`; total
++77,938,720,992 B (74,328.16 MiB, i.e. 74,328 MiB), all hashes match the HF LFS oids (verified by the streamed
++pull and again by `lemond`'s pull: pull http 200 in 169.2 s, files already present and hash verified). Load
++http 200 in 360.9 s; `1bit serve: memory: need 72.48 GiB (Qwen3.5-122B-A10B-UD-Q4_K_XL-00001-of-00003.gguf:
++weights 71.74 + KV/state 0.24 + compute 0.50) at ctx 4096, free 112.94 GiB (GTT 120.0 of 120.0 GiB free,
++MemAvailable 112.9 GiB)`. `dmesg` amdgpu fault/timeout/reset lines: 0. GPU memory at ready 73,393 MiB over a
++169 MiB baseline (growth 73,224 MiB): the three shards alone are 73,462 MiB, and the projector (867 MiB) is
++not GPU-resident for the text route (an inference from that figure and the text-only graph; no clip/mmproj
++load line appears in `lemond-Qwen3.5-122B-A10B-GGUF.log`), while the one by-design off-HRX `GET_ROWS` reads
++its weight from the loader's host mapping; the measured figure sits accordingly below shards + mmproj. Two
++chat answers: `Paris` and `391`; decode 21.7 / 23.1 / 23.3 tok/s. Golden against b1404: **PASS** — 15/20
++prompts full 64-token match, 5 near-ties (max gap 0.174 nat), FAIL 0. The `Qwen3.5-122B-A10B-MTP-GGUF`
++sibling passed on the next installed package and has its own proof entry below.
++
++**Condition 2: distribution against the same CPU f32 base logits (2026-12-20).** Windows: 512 tokens × 8
++chunks of wiki.test.raw (`-c 512 --chunks 8 -b 512 -ub 512`); the base was recorded by the package
++`llama-perplexity` on the CPU (`--device none -ngl 0 -t 4` under `~/lb/thermal-run.sh`; `Final estimate: PPL
++= 3.5056 ± 0.16255`, `.kld` 1,013,178,324 B) on the post-clamp package `1bit 0.0.1 (engine 0f52fc4c42fe
++llama.cpp f8c98e95ae6a hrx-system aa5d8466f50f built 2026-12-19T18:12:12Z)` (llama.cpp `f8c98e95` with the
++base-file clamp fix); the arm logs read the base back as `Mean PPL(base) = 3.505635 ± 0.162550`, matching the
++base's own Final estimate at the four decimals it prints. The arms ran in one `box-hold gpu` ticket
++2026-12-20 08:27:27–08:35:49Z: HRX arm `--device HRX0 -ngl 99` under `GGML_HRX_STRICT=1` (placement `1 of
++4870 nodes on the CPU (GET_ROWS x 1)`, the proof's by-design node), b1404 `-ngl 99`.
++
++| arm vs CPU f32 | mean KLD | median | 99 % | max | same top-1 |
++|---|---|---|---|---|---|
++| HRX (package, HRX0, strict) | 0.006236 ± 0.000362 | 0.001268 | 0.072781 | 0.283440 | 97.402 ± 0.352 % |
++| llama.cpp ROCm b1404 (`-ngl 99`) | 0.006977 ± 0.000512 | 0.001492 | 0.074674 | 0.811735 | 97.451 ± 0.349 % |
++
++HRX mean KLD is 0.006236 ± 0.000362 vs b1404 0.006977 ± 0.000512 (delta −0.000741, combined SE 0.000627
++= −1.18 SE); same top-1 is 97.402 ± 0.352 % vs 97.451 ± 0.349 % (delta −0.049 %, combined SE 0.496 % = −0.10
++SE). HRX is lower on mean KLD, median (0.001268 vs 0.001492), 99 % (0.072781 vs 0.074674) and maximum
++(0.283440 vs 0.811735), and 0.049 % lower on same top-1, inside the standard error; condition 2 PASS under
++the 12-18 00:45 uniform bar.
++
++## Cogito-v2-llama-109B-MoE-GGUF proof entry (2026-12-20, engine#3741)
++
++This row was unblocked by **lemonade#178** (merged `81b5ba7d5029b19855ce648652691bccfb794a3e`, 2026-12-20):
++`unsloth/cogito-v2-preview-llama-109B-MoE-GGUF@08e6eda7f1b8fdb5f4f9ca565893e85b6a7f9325` ships
++`mmproj-{BF16,F16,F32}.gguf` as 1,536 B metadata-only GGUFs (GGUF v3, `tensor_count=0`; F16 sha256
++`6475981c7c8a381ea11d68c55f8e57c8ca1d0ab0dce6ddff5330b15f75375f4c`), while the model card is text generation.
++The row drops `mmproj` and the `vision` label; the text path is the one proven here (no vision path claimed).
++
++**Package identity:** installed `/opt/1bit-package/1bit` `1bit 0.0.1 (engine 0f52fc4c42fe llama.cpp f8c98e95ae6a hrx-system aa5d8466f50f built 2026-12-19T18:12:12Z)`; private lemond `2026.51.5+1bit.e69983516326` (Lemonade `e6998351` with the #178 row resource). Route child `/opt/1bit-package/1bit/hrx/llama/bin/llama-server -m <gguf> --ctx-size 4096 --device HRX0 --jinja --metrics --parallel 1 -ngl 99 --cache-reuse 256` under `GGML_HRX_STRICT=1` (no `--mmproj`). Strict placement in the run's `lemond.log`: `placement: 2325 nodes, 1 off HRX (GET_ROWS x 1), 1 by design, 0 unexplained, 74 graph splits, 1 inactive-branch node(s) not counted (GET_ROWS x 1)`. `1bit serve: memory: need 62.12 GiB (cogito-v2-preview-llama-109B-MoE-Q4_K_M-00001-of-00002.gguf: weights 60.87 + KV/state 0.75 + compute 0.50) at ctx 4096`.
++
++| row | file (repo@revision : file) | sha256 | load | GPU mem at ready (MiB, file MiB) | answers | decode tok/s (3 runs) | golden vs b1404 (full match / 20, max gap nat) |
++|---|---|---|---|---|---|---|---|
++| Cogito-v2-llama-109B-MoE-GGUF | `unsloth/cogito-v2-preview-llama-109B-MoE-GGUF@08e6eda7f1b8fdb5f4f9ca565893e85b6a7f9325 : Q4_K_M/cogito-v2-preview-llama-109B-MoE-Q4_K_M-00001-of-00002.gguf` | `f5d9e02715b8c85f6cc9d3848d93c22f9bef6acbb0c132597006c2206b86c37c` | 58.5 s | 169 → 62,971 (60.87 GiB model) | Paris / 391 | 16.7 / 15.1 / 15.1 | PASS 17, 0.226 |
++
++The model is two shards: `Q4_K_M/cogito-v2-preview-llama-109B-MoE-Q4_K_M-00001-of-00002.gguf`
++49,841,892,192 B sha256 `f5d9e02715b8c85f6cc9d3848d93c22f9bef6acbb0c132597006c2206b86c37c` and
++`...-00002-of-00002.gguf` 15,511,520,608 B sha256 `aaf2d3ca257c4c7b44254797d8b92abb10b203ac2ebd283b6a4a7f57a819b72c`;
++total 65,353,412,800 B (60.87 GiB), both hashes match the HF LFS oids. Pulled 02:46:42–02:57:47Z at `/data` 249 GiB
++free, 185 GiB after; model deleted after the row post (DISK-LOG). `dmesg` amdgpu fault/timeout/reset lines unchanged
++(**3 → 3**).
++
++**Condition 1: golden, 64 greedy tokens per prompt.** Against b1404: **PASS**; 17/20 prompts full match, 3
++near-ties ≤0.226 nat, FAIL 0 (`full_match 17`, `bad 0`, `max_gap 0.226`). The CPU-f32 second reference was not run
++because b1404 passed.
++
++**Condition 2: distribution against the same CPU f32 base logits.** Windows: 512 tokens × 8 chunks of
++`wiki.test.raw` (sha256 `173c87a53759e0201f33e0ccf978e510c2042d7f2cb78229d9a50d79b9e7dd08`); base recorded by the
++package `llama-perplexity` on the CPU (`--device none -ngl 0 -t 4` under `~/lb/thermal-run.sh`; PPL
++**8.6488 ± 0.56610**; base sha256 `747ade34376f0a634fce65ebe8513c86bfb09804fb90ae8727934e462b30db94`). Arms ran in the
++same `box-hold gpu` ticket against that read-only base.
++
++| arm vs CPU f32 | mean KLD | median | 99 % | max | same top-1 | PPL(Q) |
++|---|---|---|---|---|---|---|
++| HRX (package, HRX0, strict) | 0.011635 ± 0.001928 | 0.003703 | 0.098739 | 2.359315 | 94.951 ± 0.485 % | 8.551081 ± 0.557007 |
++| llama.cpp ROCm b1404 (`-ngl 99`) | 0.012463 ± 0.002042 | 0.003833 | 0.121858 | 2.540266 | 94.804 ± 0.492 % | 8.542597 ± 0.555265 |
++
++HRX mean KLD is 0.011635 ± 0.001928 vs b1404 0.012463 ± 0.002042 (delta **−0.000828**, combined SE
++0.002808 = **−0.295 SE**); same top-1 is 94.951 ± 0.485 % vs 94.804 ± 0.492 % (delta **+0.147 %**, combined SE
++0.691 % = **+0.213 SE**). Median and 99 % tail are lower for HRX; maximum KLD is lower for HRX (2.359315 vs
++2.540266). Under the 2-combined-SE bar (PASS when HRX is not worse than b1404 by >2 SE on mean KLD or same-top-1):
++**PASS** — both headline deltas are inside 2 SE.
++
++This entry exercises the text path (load, two chat answers, decode, golden, distribution check); the model is
++text-only in the catalogue after #178 and its vision path is not claimed.
++
++## Inkling-2-Mini-GGUF proof entry (2026-12-20, engine#3741)
++
++This row (catalogue `llamacpp-hrx`, `unsloth/Inkling-2-Mini-GGUF:Inkling-2-Mini-UD-Q4_K_XL.gguf`,
++`mmproj-F16.gguf`, labels `chat`, `vision`, `tool-calling`, `reasoning`) was moved back to `llamacpp` in
++REVERTED after its strict load and KLD regression; it is restored to `llamacpp-hrx` here after fork **#727**
++(`9515f68955`: NVFP4 4-input `MUL_MAT_ID` f32 accumulation with per-expert F32 scale, exact refusal of
++unhandled scaled nodes, per-head mask+sink softmax, Inkling conv-state snapshot, graph-program-cache
++External/Transient kind guard) and **#737/#740/#741** in the next pin. The proof ran on the installed
++package **`1bit 0.0.1 (engine abb4f8dc6a0f llama.cpp 0cff47d097ca hrx-system aa5d8466f50f built
++2026-12-20T11:34:38Z)`** under one `box-hold gpu` ticket 2026-12-20 13:53:49–14:00:50Z. Strict placement
++(`proof-pkg-0cff.log`, private lemond) reports `placement: 11092 nodes, 1 off HRX (GET_ROWS x 1), 1 by
++design, 0 unexplained, 2 graph splits, 0 inactive-branch node(s) not counted`; no `unsupported HRX node`
++or refusal appears. The proof exercises the text path; the `vision` projector is pulled and loaded by the
++catalogue row but not claimed by this entry.
++
++| row | file (repo@revision : file) | sha256 | load | GPU mem at ready (MiB, file MiB) | answers | decode tok/s (3 runs) | golden vs b1404 + CPU f32 (full match / 20, max gap nat) |
++|---|---|---|---|---|---|---|---|
++| Inkling-2-Mini-GGUF | `unsloth/Inkling-2-Mini-GGUF@8078d149286eec7193795413b9e0643da6d11fa1 : Inkling-2-Mini-UD-Q4_K_XL.gguf` | `e64276656f072e9b2197a61723667cbdb71da66a716ffd966e572c21088f3cd3` | 6.0 s | 169 → 19,516 (16,424 main + 610 mmproj) | Paris / 391 | 21.1, 21.3, 21.3 | PASS 10, 0.300 (both 20) |
++
++Main file 17,629,760,736 B sha256 `e64276656f072e9b2197a61723667cbdb71da66a716ffd966e572c21088f3cd3`,
++`mmproj-F16.gguf` 639,348,160 B sha256 `3bff75ffeb2d6e0371ba7bd42e30d26a7d98aea681fa44b03b5a20891cfa2c5f`;
++load http 200 in 6.0 s; `1bit serve: memory: need 17.71 GiB (Inkling-2-Mini-UD-Q4_K_XL.gguf: weights
++16.42 + KV/state 0.18 + compute 1.11) at ctx 4096`, free 113.52 GiB at the time (log 2026-12-20 09:54:46 local = 13:54:46Z); GPU at ready 19,516 MiB
++over 169 MiB baseline; `dmesg` amdgpu fault/timeout/reset lines 3 → 3 (no new). Two chat answers `Paris`
++and `391`; decode 21.1 / 21.3 / 21.3 tok/s (route is the engine llama-server, `route_is_engine: true`).
++Dual-reference golden (20 prompts, 64 greedy tokens, top-5 log-probs; b1404 and the same-package CPU f32
++`--device none`, one model at a time): **PASS** — 10/20 full matches, 10 near-ties, max gap 0.300 nat,
++FAIL 0, followed **both 20**; prompts tokenized identically (`runs/golden2-result.json`).
++
++**Condition 2: distribution against the same CPU f32 base logits (2026-12-20).** Windows: 512 tokens × 8
++chunks of wiki.test.raw (`-c 512 --chunks 8 -b 512 -ub 512`); base `.kld` 816,269,364 B sha256
++`dd3a28757884e2cc0f25821fbc6e5f6648786506e08abbbd2b2d126757b2bad0` (`Final estimate: PPL = 7.6979 ±
++0.43294`, recorded on the same CPU path unchanged by #727). Arms ran on package `0cff47d0` in the same
++ticket: HRX arm `--device HRX0 -ngl 99` under `GGML_HRX_STRICT=1` (strict placement above, dispatch
++`common.mul_mat_id.scaled_nvfp4.f32_f32_wmma`), b1404 `-ngl 99`.
++
++| arm vs CPU f32 | mean KLD | median | 99 % | max | same top-1 |
++|---|---|---|---|---|---|
++| HRX (package, HRX0, strict) | 0.002433 ± 0.000293 | 0.000838 | 0.019833 | 0.414013 | 98.088 ± 0.303 % |
++| llama.cpp ROCm b1404 (`-ngl 99`) | 0.002627 ± 0.000293 | 0.000916 | 0.021089 | 0.394989 | 97.696 ± 0.332 % |
++
++HRX mean KLD is 0.002433 ± 0.000293 vs b1404 0.002627 ± 0.000293 (delta −0.000194, combined SE 0.000414
++= −0.47 SE); same top-1 is 98.088 ± 0.303 % vs 97.696 ± 0.332 % (delta +0.392 %, combined SE 0.449 % =
+++0.87 SE). HRX is lower on mean KLD, median, 99 % and higher on same top-1; condition 2 PASS under the
++12-18 00:45 uniform bar (not worse by >2 combined SE on mean KLD and same top-1). Artifacts:
++`~/briefs/3741-rows/Inkling-2-Mini-GGUF/`.
++## Qwen3.5-122B-A10B-MTP-GGUF proof entry (2026-12-20, engine#3741)
++
++This upstream row (`llamacpp-hrx` assigned by #116, listed PENDING since) was proven by a direct `lemond`
++proof on the installed package of 2026-12-20: `1bit 0.0.1 (engine abb4f8dc6a0f llama.cpp 0cff47d097ca
++hrx-system aa5d8466f50f built 2026-12-20T11:34:38Z)`, which carries fork #727/#735/#736/#737/#740/#741.
++The row is a vision/MTP row (labels `chat`, `vision`, `tool-calling`, `mtp`; catalogue `mmproj`
++`mmproj-F16.gguf`); `lemond` pulled and hash-verified the three `UD-Q4_K_XL` shards and the projector. The
++GGUF carries its own MTP head in block 48: `lemonade-hrx` started the child with
++`--spec-type draft-mtp` (log line `carries its own MTP head: drafting with it (--spec-type draft-mtp; --no-mtp
++or ONEBIT_NO_MTP=1 turns it off)`), so the proof includes MTP drafting. The proof exercises the text path
++(load, two chat answers, decode and the 20-prompt golden against b1404); the `vision` path is not claimed
++by this entry. Strict placement (`proof-row-0cff.log`, private lemond) reports `placement: 4977 nodes, 1
++off HRX (GET_ROWS x 1), 1 by design, 0 unexplained, 2 graph splits, 1 inactive-branch node(s) not counted
++(GET_ROWS x 1)`; the mmproj graph warns `uses unsupported operators by the backend` and the row's text
++route is unaffected. The catalogue `checkpoint` is the row proven below.
++
++| row | file (repo@revision : file) | sha256 | load | GPU mem at ready (MiB, file MiB) | answers | decode tok/s (3 runs) | golden vs b1404 (full match / 20, max gap nat) |
++|---|---|---|---|---|---|---|---|
++| Qwen3.5-122B-A10B-MTP-GGUF | `unsloth/Qwen3.5-122B-A10B-MTP-GGUF@907becb33103ab66b23da06a2dc74a5fca0583bd : UD-Q4_K_XL/Qwen3.5-122B-A10B-UD-Q4_K_XL-00001-of-00003.gguf` | `2faef922e80dcb9558c5a358510244a7c0bb96868b974a359dac87ce52a84316` | 33.8 s | 169 → 81,879 (shards 75,003, mmproj 867) | Paris / 391 | 24.2, 23.7, 23.6 | PASS 12, 0.164 |
++
++The model is three shards: `...-00001-of-00003.gguf` 10,943,808 B sha256
++`2faef922e80dcb9558c5a358510244a7c0bb96868b974a359dac87ce52a84316`, `...-00002-of-00003.gguf`
++49,667,346,080 B sha256 `874d464b62303257a152c15a3c813f65c56957eb6cf19f8ed596668235a53164`,
++`...-00003-of-00003.gguf` 28,968,190,016 B sha256
++`1e37527ef0e3edbbbe605956752e1be4f4bdbe4ae104701146bb33afed14244a`; the `mmproj-F16.gguf` is
++908,724,832 B sha256 `de4405930dc6f288546e274ee41945f651fa3673b2ad9044c25fcffc5bb1c56d`; total
++79,555,204,736 B (75,869.76 MiB, i.e. 75,870 MiB), all hashes match the HF LFS oids (verified after the
++download and again by `lemond`'s pull: pull http 200 in 55 s, files already present and hash verified).
++Load http 200 in 33.8 s (package 0cff47d0); `1bit serve: memory: need 73.98 GiB (Qwen3.5-122B-A10B-UD-Q4_K_XL-00001-of-00003.gguf:
++weights 73.25 + KV/state 0.24 + compute 0.50) at ctx 4096, free 111.67 GiB (GTT 120.0 of 120.0 GiB free,
++MemAvailable 111.7 GiB)`. `dmesg` amdgpu fault/timeout/reset lines 3 → 3 (no new). GPU memory at ready
++81,879 MiB over a 169 MiB baseline (growth 81,710 MiB): the three shards are 75,003 MiB and the projector
++is 867 MiB; the larger measured footprint includes the MTP draft head/context and is not further divided.
++Two chat answers: `Paris` and `391`; decode 24.2 / 23.7 / 23.6 tok/s. Golden against b1404: **PASS** —
++12/20 prompts full 64-token match, 8 near-ties (max gap 0.164 nat), FAIL 0, prompt tokens identical; the
++route drafted with its embedded MTP head and the b1404 reference ran without drafting.
++
++**Condition 2: distribution against the same CPU f32 base logits (2026-12-20).** Windows: 512 tokens × 8
++chunks of wiki.test.raw (`-c 512 --chunks 8 -b 512 -ub 512`); the base was recorded on the installed
++package at the time `1bit 0.0.1 (engine 0f52fc4c42fe llama.cpp f8c98e95ae6a hrx-system aa5d8466f50f
++built 2026-12-19T18:12:12Z)` (CPU path unchanged through `0cff47d0`), `llama-perplexity --device none
++-ngl 0 -t 4` under `~/lb/thermal-run.sh`; `Final estimate: PPL = 3.5045 ± 0.16239`, `.kld` 1,013,178,324 B
++sha256 `23e6a3b2cfedbada56e778b99dc1d598d3ae286b3bbe0cc623fbb2b2b8bf14a0`. The arms ran in one
++`box-hold gpu` ticket 2026-12-20 13:51:30–13:53:47Z on package `0cff47d0`: HRX arm `--device HRX0 -ngl 99`
++under `GGML_HRX_STRICT=1` (strict placement above; 1 of 4977 nodes on the CPU, GET_ROWS x 1), b1404 `-ngl 99`.
++
++| arm vs CPU f32 | mean KLD | median | 99 % | max | same top-1 |
++|---|---|---|---|---|---|
++| HRX (package, HRX0, strict) | 0.006008 ± 0.000333 | 0.001308 | 0.070280 | 0.338580 | 97.500 ± 0.346 % |
++| llama.cpp ROCm b1404 (`-ngl 99`) | 0.006221 ± 0.000351 | 0.001420 | 0.064153 | 0.343646 | 97.402 ± 0.352 % |
++
++HRX mean KLD is 0.006008 ± 0.000333 vs b1404 0.006221 ± 0.000351 (delta −0.000213, combined SE 0.000484
++= −0.44 SE); same top-1 is 97.500 ± 0.346 % vs 97.402 ± 0.352 % (delta +0.098 %, combined SE 0.494 % =
+++0.20 SE). HRX is lower on mean KLD, median and maximum, and 0.098 % higher on same top-1 (99 % is
++slightly higher, 0.070280 vs 0.064153); condition 2 PASS under the 12-18 00:45 uniform bar (not worse by
++>2 combined SE on mean KLD and same top-1). Artifacts:
++`~/briefs/3741-rows/Qwen3.5-122B-A10B-MTP-GGUF/`.
++
++
++## Gemma-4-12B-it-MTP-GGUF proof entry (2026-12-20, engine#3741)
++
++This row (`llamacpp-hrx`, `unsloth/gemma-4-12b-it-GGUF` checkpoints `main` Q4_K_M, `draft`
++`mtp-gemma-4-12b-it.gguf`, `mmproj` `mmproj-F16.gguf`; labels `chat`, `tool-calling`, `llamacpp`, `vision`,
++`mtp`) was moved back to `llamacpp` in REVERTED after its first proof failed at load: the separate MTP draft GGUF
++was not passed to llama-server. Lemonade **#173** (`e69983516326`, "pass a model's separate MTP draft checkpoint
++to llama-server") resolves the draft path for `mtp` rows. It is restored to `llamacpp-hrx` here after a direct
++`lemond` proof on the installed package
++`1bit 0.0.1 (engine abb4f8dc6a0f llama.cpp 0cff47d097ca hrx-system aa5d8466f50f built 2026-12-20T11:34:38Z)`
++under one `box-hold gpu` ticket 2026-12-20 18:25:48-18:29:16Z, using private `lemond` **2026.51.5+1bit.e69983516326**
++(Lemonade `e6998351`; port 13406; `GGML_HRX_STRICT=1`).
++
++| row | file (repo@revision : file) | sha256 | load | GPU mem at ready (MiB, file MiB) | answers | decode tok/s (3 runs) | golden vs b1404 (full match / 20, max gap nat) |
++|---|---|---|---|---|---|---|---|
++| Gemma-4-12B-it-MTP-GGUF | `unsloth/gemma-4-12b-it-GGUF@fc034cfff751157913579611efad8462ac1be606 : gemma-4-12b-it-Q4_K_M.gguf` | `0a270ec9fe6b34f4a0d33992b6135117b484ebc4766ab76b51d4ae8c457e4c42` | 3.8 s | 169 -> 8,681 (6,792 main + 167 mmproj) | Paris / 391 | 39.0, 37.7, 37.6 | PASS 12, 0.347 |
++
++Files (all sha256 match the HF LFS oids): main `gemma-4-12b-it-Q4_K_M.gguf` 7,121,861,440 B sha256
++`0a270ec9fe6b34f4a0d33992b6135117b484ebc4766ab76b51d4ae8c457e4c42`; draft `mtp-gemma-4-12b-it.gguf`
++465,109,248 B sha256 `145db9094bc0f85f1701e255a2ed216dcc9800fc8bc8631ad00905b456bd451b`; mmproj-F16.gguf
++175,115,840 B sha256 `91f086971e56d7a7d8d39e271873fccdb49541bd259d6e02c401a4f1cb7a219e`; total 7,762,086,528 B.
++Load http 200 in 3.8 s; route is the engine llama-server (`route_is_engine: true`) with
++`--mmproj .../mmproj-F16.gguf --model-draft .../mtp-gemma-4-12b-it.gguf --spec-type draft-mtp`;
++`1bit serve: memory: need 8.36 GiB (gemma-4-12b-it-Q4_K_M.gguf: weights 6.63 + KV/state 1.23 + compute 0.50) at
++ctx 4096, free 107.65 GiB (GTT 120.0 of 120.0 GiB free, MemAvailable 107.6 GiB)`. Strict placement:
++`placement: 1973 nodes, 1 off HRX (GET_ROWS x 1), 1 by design, 0 unexplained, 18 graph splits, 1 inactive-branch
++node(s) not counted (GET_ROWS x 1)`. GPU at ready 8,681 MiB over a 169 MiB baseline. `dmesg` amdgpu
++fault/timeout/reset lines 3 -> 3 (no new). Answers `Paris` and `391`; decode 39.0 / 37.7 / 37.6 tok/s; MTP
++drafting active (log: `common_speculative_init_result: loading draft model .../mtp-gemma-4-12b-it.gguf`, draft
++acceptance 0.36-1.00 across prompts). Golden (20 prompts, 64 greedy tokens; b1404 reference): **PASS** —
++12/20 full matches, 8 near-ties, max gap 0.347 nat, FAIL 0; the CPU f32 second reference was not needed because
++b1404 passed. The proof exercises the text path; the catalogue `mmproj` is pulled and loaded by the row, but
++vision is not claimed by this entry.
++
++**Condition 2: distribution against the same CPU f32 base logits (2026-12-20).** Windows: 512 tokens x 8 chunks
++of wiki.test.raw (`-c 512 --chunks 8 -b 512 -ub 512`); base `.kld` 1,069,580,244 B sha256
++`28d26b71f63d99a5ec3f513cd9e9c733e32998cfa000190e007f54540418f610` (`Final estimate: PPL = 539.4608 +/- 66.13444`),
++recorded on the CPU path. Arms ran in the same ticket on package `abb4f8dc`: HRX arm `--device HRX0 -ngl 99`
++under `GGML_HRX_STRICT=1`, b1404 `-ngl 99`.
++
++| arm vs CPU f32 | mean KLD | median | 99 % | max | same top-1 |
++|---|---|---|---|---|---|
++| HRX (package, HRX0, strict) | 0.249278 +/- 0.019979 | 0.051024 | 4.696171 | 13.345998 | 81.667 +/- 0.857 % |
++| llama.cpp ROCm b1404 (`-ngl 99`) | 0.278237 +/- 0.020593 | 0.059746 | 3.877595 | 13.821611 | 80.637 +/- 0.875 % |
++
++HRX mean KLD is 0.249278 +/- 0.019979 vs b1404 0.278237 +/- 0.020593 (delta -0.028959, combined SE 0.028689 =
++-1.01 SE); same top-1 is 81.667 +/- 0.857 % vs 80.637 +/- 0.875 % (delta +1.030 %, combined SE 1.225 % =
+++0.84 SE). HRX is lower on mean KLD, median and maximum; condition 2 PASS under the 2-combined-SE bar (not worse
++by >2 combined SE on mean KLD and same top-1). Artifacts: `~/briefs/3741-rows/Gemma-4-12B-it-MTP-GGUF/`.
++
++## Llama-4-Scout-17B-16E-Instruct-GGUF proof entry (2026-12-23, engine#3741)
++
++**PROVEN WITH STATED (orchestrator ruling under the owner's delegation, 2026-12-23, engine#3741 comment 7981611578): golden compare 19/20 (not rounded); one prompt diverges at one token (27960 vs 62960 in both references) at a measured routing near-tie inside top-1 MoE, not a kernel or route defect.**
++
++This legacy `llamacpp-hrx` row was proven on the installed package `1bit 0.0.1 (engine abb4f8dc6a0f
++llama.cpp 0cff47d097ca hrx-system aa5d8466f50f built 2026-12-20T11:34:38Z)`, private lemond
++`2026.53.0~2091.f2806740`, route child `/opt/1bit-package/1bit/hrx/llama/bin/llama-server -m <gguf>
++--ctx-size 4096 --device HRX0 --port 8002 --jinja --metrics --mmproj mmproj-F16.gguf --parallel 1 -ngl 99
++--cache-reuse 256` under `GGML_HRX_STRICT=1`, in one `box-hold gpu` ticket 2026-12-23 00:20:48–00:33:49Z
++(strict load, warm-up, two chat answers, decode, dual-reference golden, KLD arms). The proof exercises the
++text path; the catalogue `mmproj` is loaded by the row, but vision is not claimed by this entry.
++
++| row | file (repo@revision : file) | sha256 | load | GPU mem at ready (MiB, file MiB) | answers | decode tok/s (3 runs) | golden (followed: both / b1404 / CPU f32 / neither) |
++|---|---|---|---|---|---|---|---|
++| Llama-4-Scout-17B-16E-Instruct-GGUF | `unsloth/Llama-4-Scout-17B-16E-Instruct-GGUF@72a6853f56a66dc13a3a4b6bdc9cf7ee4c364b47 : Q4_K_S/Llama-4-Scout-17B-16E-Instruct-Q4_K_S-00001-of-00002.gguf` | `c46d39493d363f38d2e0308fff0f179b5b8eeae13d1a88bfc454299d95ff416e` | 99.3 s | 169 -> 61,031 (60,272 total) | Paris. / 391 | 16.9, 16.9, 16.2 | **PROVEN WITH STATED 19/20** (15 full matches, 4 near-ties; 1 measured routing near-tie at token 42); followed 19 both / 0 / 0 / 1 neither |
++
++Files (all sha256 match the HF LFS oids at that revision): main shard1
++`Q4_K_S/Llama-4-Scout-17B-16E-Instruct-Q4_K_S-00001-of-00002.gguf` 49,900,892,160 B sha256
++`c46d39493d363f38d2e0308fff0f179b5b8eeae13d1a88bfc454299d95ff416e`; shard2
++`Q4_K_S/Llama-4-Scout-17B-16E-Instruct-Q4_K_S-00002-of-00002.gguf` 11,552,079,552 B sha256
++`1bf74e1c43973736866d5a24c1ebfb75a192e8b984c5076d0f89e4fa070c27b7`; `mmproj-F16.gguf` 1,746,780,928 B
++sha256 `70240ddf9daa0a91570a0975c0480044cb6b84bea427feb52bc0226df682fdeb`; total 63,199,752,640 B
++(60,272 MiB). Load HTTP 200 in 99.3 s; `route_is_engine: true`; GPU memory 169 -> 61,031 MiB; two chat
++answers `Paris.` and `391`; decode 16.9 / 16.9 / 16.2 tok/s; `dmesg` amdgpu fault/timeout/reset lines
++3 -> 3 unchanged. Strict placement: `placement: 2325 nodes, 1 off HRX (GET_ROWS x 1), 1 by design, 0
++unexplained, 74 graph splits, 1 inactive-branch node(s) not counted (GET_ROWS x 1)`.
++
++**Condition 1: golden, 64 greedy tokens per prompt, dual reference (b1404 ROCm + same-package CPU f32).**
++**19/20 stated, not rounded:** 15/20 full 64-token matches and 4/20 first divergences inside the 1.0-nat
++near-tie bar against both references (followed both 19 / b1404 0 / cpu-f32 0 / neither 1). The one
++divergence is `Why is the sky blue? Keep it short.`, generated token index 42: route token `27960`
++(`scattering`), both references token `62960` (`scattered`), gap vs b1404 1.686 nat / vs CPU f32 1.650 nat.
++The owner/orchestrator ruling records this as a routing near-tie inside the top-1 MoE, not a kernel or
++route defect: the final-projection kernel is exact on the real input (within 0.0025 nats std / 0.018 max
++of the float64 product over all 202,048 rows); the CPU server is self-consistent (two runs bit-identical)
++and agrees with both references; on the HRX route the first different expert choice is at layer 23, where
++CPU router margin 0.0108 (probability gap 0.0012) is smaller than the route-vs-CPU router-logit difference
++(0.007–0.046 per layer); later flips at layers 25 and 45; the same mechanism was reproduced CPU
++against CPU (prefill 20 vs 16+4 flips an expert at a 0.0041 margin and moves the output about 3 nats).
++
++**Condition 2: distribution against the same CPU f32 base logits.** Windows: 512 tokens x 8 chunks of
++`wiki.test.raw`; base recorded on CPU (`--device none -ngl 0 -t 4` under `~/lb/thermal-run.sh`) with
++package llama.cpp `e73d0230d8db` (CPU ops unchanged to `0cff47d097ca`; `.kld` 824,388,564 B sha256
++`bb27922707a6c04b327341a04516a5e3f4baa67b39fbbce75b732c6915064914`; `Final estimate: PPL = 10.0845 +/-
++0.72168`). HRX arm `--device HRX0 -ngl 99` under `GGML_HRX_STRICT=1`; b1404 arm `-ngl 99`.
++
++| arm vs CPU f32 | mean KLD | median | 99 % | max | same top-1 |
++|---|---|---|---|---|---|
++| HRX (package, HRX0, strict) | 0.016473 +/- 0.001579 | 0.005410 | 0.190996 | 1.839017 | 95.392 +/- 0.464 % |
++| llama.cpp ROCm b1404 (`-ngl 99`) | 0.016944 +/- 0.001565 | 0.005561 | 0.189897 | 1.832063 | 95.049 +/- 0.480 % |
++
++HRX mean KLD is 0.016473 +/- 0.001579 vs b1404 0.016944 +/- 0.001565 (delta -0.000471, combined SE
++0.002223 = -0.21 SE); same top-1 is 95.392 +/- 0.464 % vs 95.049 +/- 0.480 % (delta +0.343 %, combined SE
++0.668 % = +0.51 SE); HRX is lower on mean KLD and slightly higher on same top-1, inside the 2-combined-SE
++bar. Condition 2 PASS.
++
++**Go to source (owner standing rule 17:00 AST; full check `~/briefs/SOURCE-CHECK-LLAMA.md`, 2026-12-23).**
++Official Meta sources read: `meta-llama/llama-models@0e0b8c519242d5833d8c11bffc1232b77ad7f301`
++(`models/llama4/{prompt_format.md,chat_format.py,tokenizer.py,tokenizer.model,args.py,generation.py,MODEL_CARD.md}`,
++`models/llama4/tests/api/test_chat_format.py`) and the public `README.md` of HF
++`meta-llama/Llama-4-Scout-17B-16E-Instruct@92f3b1597a195b523d8d9e5700e57e4fbb8f20d3`. That HF repo is
++`gated: manual`: its `config.json` (2,182 B), `generation_config.json` (215 B), `chat_template.jinja`
++(7,346 B) and `tokenizer.json` returned 401/403 and were **not** read (no license accepted); only their
++tree sizes/oids were read. The unsloth GGUF is a convenience conversion, never the reference;
++`general.base_model.0.repo_url` points to the Meta repo.
++
++- **Prompt encoding MATCH 20/20 (reviewer point 2).** All 20 golden prompts render byte-identical to the
++  official `ChatFormat` plain user prompt (`<|begin_of_text|><|header_start|>user<|header_end|>\n\n … <|eot|><|header_start|>assistant<|header_end|>\n\n`)
++  and tokenize identically with official `tokenizer.model` (200,000 BPE ranks; `O200K_PATTERN`; counts
++  `22,22,20,18,19,20,17,22,20,24,21,20,24,19,22,25,19,18,20,20` match the proof rows; the sky prompt's 20
++  IDs equal `seq42`). Meta's `prompt_format.md` has text examples and `tests/api/test_chat_format.py` is a
++  mocked-tokenizer tool-call test (no standalone token-ID vectors). The GGUF embedded template is 7,364 B
++  sha256 `93c6a232af67e2b3bc9218179ec3fea5176ec88b2a4a4fb66e51feb2ef63c0bd` (not byte-compared with the gated
++  official jinja; plain user path matches official `ChatFormat`); tool/system/vision branches are not
++  exercised or claimed.
++- **Metadata check.** GGUF: `llama4`, 48 blocks, 5120 dim, 40 heads / 8 KV, head dim 128, 16 experts
++  top-1 (`expert_used_count=1`, interleave step 1), expert FFN 8192, context 10,485,760 (10M), norm eps
++  f32 `925353388` = 1e-5, RoPE dim 128, freq base 1,223,959,552, vocab 202,048 (200,000 base + 2,048
++  specials); special tokens 200000 `<|begin_of_text|>`, 200001 `<|end_of_text|>`, 200005 `<|header_start|>`,
++  200006 `<|header_end|>`, 200007 `<|eom|>`, 200008 `<|eot|>`, 140680 `assistant`, 1556 `user`, 368 `\n\n`.
++  16E, 10M context, vocab/specials, norm eps 1e-5 and MoE top-1/interleave match the public official
++  `MODEL_CARD.md` / `args.py` / `tokenizer.py`; official `params.json` / `config.json` are gated, so the
++  remaining scalar architecture fields are recorded from GGUF but not independently compared.
++- **Engine features on (reviewer point 3).** All three engines received the same prompt token IDs, greedy
++  (`temperature 0`, `cache_prompt=False`, `n_predict 64`, `n_probs 5`). Route: `--cache-reuse 256`, no
++  drafting/speculative decoding, `--parallel 1`, `--jinja --metrics --mmproj mmproj-F16.gguf`, `--device HRX0
++  -ngl 99 --ctx-size 4096`, `GGML_HRX_STRICT=1` (text path only). b1404 ROCm: `-cram 0` (host prompt cache off),
++  `--cache-reuse` not passed, no drafting (`LLAMA_SPEC` unset), `-np 1`, `-ngl 99 -c 4096`, no `--jinja`
++  (token IDs sent), no mmproj, threads 16. CPU f32 arm: no `--cache-reuse` (default off), `cache_prompt=False`,
++  no drafting, `--parallel 1 -t 4`, same package `llama-server --device none -ngl 0 --ctx-size 4096 --jinja`,
++  no mmproj.
++- **Stopping-token finding reported at once (not exercised by Scout text golden).** Official
++  `tokenizer.py` `stop_tokens = [<|end_of_text|> 200001, <|eom|> 200007, <|eot|> 200008]`; the GGUF carries
++  only `eos_token_id=200008`; installed llama.cpp `0cff47d097ca` EOG auto-detects `<|eot|>` 200008 and
++  `<|end_of_text|>` 200001 but not `<|eom|>` 200007 (it looks for `<|eom_id|>`). Normal text turns stop on
++  `<|eot|>` (all Scout golden answers stop there / reach 64 tokens); a tool/end-of-message turn ending
++  `<|eom|>` would not stop generation. Reported to the orchestrator 2026-12-23 02:52Z and logged in
++  `~/fleet/BACKLOG.md`; no new issue or fix PR opened without word.
 diff --git a/docs/dev/onebit-catalog-proofs.md b/docs/dev/onebit-catalog-proofs.md
 new file mode 100644
 index 0000000000000000000000000000000000000000..128e69942a244f060d9f27a39d65928521ef9ac3
@@ -2305,10 +2704,10 @@ index 0000000000000000000000000000000000000000..128e69942a244f060d9f27a39d659285
 +Raw evidence: the runner's per-entry state (`state-run1-4b645cb.json`, `state-run2.json`), per-entry
 +Lemonade logs and the bench JSON, on the proof machine.
 diff --git a/src/cpp/resources/server_models.json b/src/cpp/resources/server_models.json
-index bba0167bf433403db3c15d9a55d998584880111e..6cb685bcd2d8a9a28ee2c5af02cc7302daae7468 100644
+index bba0167bf433403db3c15d9a55d998584880111e..c450c4a170d59106c4bfb4193f00d60cc3819ec8 100644
 --- a/src/cpp/resources/server_models.json
 +++ b/src/cpp/resources/server_models.json
-@@ -1,4476 +1,5778 @@
+@@ -1,4476 +1,5774 @@
  {
 -    "Llama-3.1-8B-NPU": {
 -        "checkpoint": "amd/Llama-3.1-8B_rai_1.9.0_npu",
@@ -7896,7 +8295,7 @@ index bba0167bf433403db3c15d9a55d998584880111e..6cb685bcd2d8a9a28ee2c5af02cc7302
 +      "draft": "unsloth/gemma-4-12b-it-GGUF:mtp-gemma-4-12b-it.gguf",
 +      "mmproj": "unsloth/gemma-4-12b-it-GGUF:mmproj-F16.gguf"
 +    },
-+    "recipe": "llamacpp",
++    "recipe": "llamacpp-hrx",
 +    "suggested": true,
 +    "labels": [
 +      "chat",
@@ -8457,7 +8856,7 @@ index bba0167bf433403db3c15d9a55d998584880111e..6cb685bcd2d8a9a28ee2c5af02cc7302
 +  "Inkling-2-Mini-GGUF": {
 +    "checkpoint": "unsloth/Inkling-2-Mini-GGUF:Inkling-2-Mini-UD-Q4_K_XL.gguf",
 +    "mmproj": "mmproj-F16.gguf",
-+    "recipe": "llamacpp",
++    "recipe": "llamacpp-hrx",
 +    "suggested": true,
 +    "labels": [
 +      "chat",
@@ -8521,12 +8920,10 @@ index bba0167bf433403db3c15d9a55d998584880111e..6cb685bcd2d8a9a28ee2c5af02cc7302
 +  },
 +  "Cogito-v2-llama-109B-MoE-GGUF": {
 +    "checkpoint": "unsloth/cogito-v2-preview-llama-109B-MoE-GGUF:Q4_K_M",
-+    "mmproj": "mmproj-F16.gguf",
 +    "recipe": "llamacpp-hrx",
 +    "suggested": false,
 +    "labels": [
-+      "chat",
-+      "vision"
++      "chat"
 +    ],
 +    "size": 65.4
 +  },
@@ -12275,12 +12672,10 @@ index bba0167bf433403db3c15d9a55d998584880111e..6cb685bcd2d8a9a28ee2c5af02cc7302
 +  },
 +  "Cogito-v2-llama-109B-MoE-1bit": {
 +    "checkpoint": "unsloth/cogito-v2-preview-llama-109B-MoE-GGUF:Q4_K_M",
-+    "mmproj": "mmproj-F16.gguf",
 +    "recipe": "onebit",
 +    "suggested": false,
 +    "labels": [
-+      "chat",
-+      "vision"
++      "chat"
 +    ],
 +    "size": 65.4
 +  },
@@ -13411,10 +13806,10 @@ index 0000000000000000000000000000000000000000..fc3d1cd51ba6648103cbb569c20bd2a0
 +    sys.exit(main())
 diff --git a/test/test_hrx_recipe_proof.py b/test/test_hrx_recipe_proof.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..45c31362ae18d4ad862db9c212f48e758bb69e84
+index 0000000000000000000000000000000000000000..0c92f2c46d8e2bb6b5d21ef7d7c56fbfa440af48
 --- /dev/null
 +++ b/test/test_hrx_recipe_proof.py
-@@ -0,0 +1,143 @@
+@@ -0,0 +1,152 @@
 +#!/usr/bin/env python3
 +# Copyright 2026 bong-water-water-bong
 +# SPDX-License-Identifier: Apache-2.0
@@ -13446,11 +13841,19 @@ index 0000000000000000000000000000000000000000..45c31362ae18d4ad862db9c212f48e75
 +    2026-12-16 20:18Z, engine `a6c9f5e5`, llama.cpp `ba31314c12fb`; `Qwen3-Coder-Next-GGUF`, `gpt-oss-120b-GGUF`, `Muse-Glimmer-30B-GGUF`, `Flint-GGUF`, `Gemma-4-31B-it-GGUF`, `Qwen3.6-35B-A3B-GGUF`, `Qwen3.6-35B-A3B-MTP-GGUF`, `Ornith-1.5-35B-A3B-GGUF` and `Gemma-4-26B-A4B-it-GGUF` on the DL=ON
 +    package of 2026-12-17, engine `1b02c13a`, llama.cpp `0d405c59`; `Qwen3.6-27B-GGUF` and `Gemma-4-12B-it-GGUF` at `0d405c59` too);
 +    `Qwen4-35B-A3B-GGUF` passed on the installed package of 2026-12-18, engine `e4957ae2`, llama.cpp `e73d0230d8`;
++    `Qwen3.5-122B-A10B-GGUF` passed on the installed package of 2026-12-20, engine `0f52fc4c`, llama.cpp `f8c98e95`;
++    `Qwen3.5-122B-A10B-MTP-GGUF` passed on the installed package of 2026-12-20, engine `abb4f8dc`, llama.cpp
++    `0cff47d0`;
 +    all carry entries in the proofs page (dropped from PENDING).
-+    `Gemma-4-12B-it-MTP-GGUF` fails its load (its MTP head is a separate draft GGUF, which the
-+    `llamacpp-hrx` launch does not pass) and is moved back to `llamacpp` in REVERTED.
-+    `Inkling-2-Mini-GGUF` fails a strict load (`CONT` F16 4-D x 48 and `SOFT_MAX` with an F16 mask x 48
-+    off HRX, `why=no-matcher`) and is moved back to `llamacpp` in REVERTED.
++    `Gemma-4-12B-it-MTP-GGUF` failed its load (its MTP head is a separate draft GGUF, which the
++    `llamacpp-hrx` launch did not pass) and was moved back to `llamacpp` in REVERTED; after Lemonade #173
++    resolved and passed the separate MTP draft checkpoint, it passed its proof on the installed package of
++    2026-12-20, engine `abb4f8dc`, llama.cpp `0cff47d0`, and is returned to `llamacpp-hrx` with its proof entry.
++    `Inkling-2-Mini-GGUF` failed a strict load (`CONT` F16 4-D x 48 and `SOFT_MAX` with an F16 mask x 48
++    off HRX, `why=no-matcher`) and was moved back to `llamacpp` in REVERTED; after fork #727 (NVFP4
++    4-input `MUL_MAT_ID`, per-head mask softmax, conv snapshot, graph-program-cache kind guard) it passed
++    its proof on the installed package of 2026-12-20, engine `abb4f8dc`, llama.cpp `0cff47d0`, and is
++    returned to `llamacpp-hrx` with its proof entry.
 +  - PARKED rows are measured HRX refusals closed for this release (`refused (parked)`): back on upstream
 +    `llamacpp`, no proof entry, measured reason recorded on the catalogue row (`hrx_status`/`hrx_reason`) and
 +    in the proofs page. They no longer count as PENDING and do not block engine#3741:
@@ -13491,12 +13894,7 @@ index 0000000000000000000000000000000000000000..45c31362ae18d4ad862db9c212f48e75
 +LEGACY = []
 +
 +# Rows #116 switched to `llamacpp-hrx` that stay on it pending their own proof entry (not gated).
-+PENDING = [
-+    "Cogito-v2-llama-109B-MoE-GGUF",
-+    "Llama-4-Scout-17B-16E-Instruct-GGUF",
-+    "Qwen3.5-122B-A10B-GGUF",
-+    "Qwen3.5-122B-A10B-MTP-GGUF",
-+]
++PENDING = []
 +
 +# Measured HRX refusals closed for this release and parked (engine#3741 owner decision 2026-12-19): back on
 +# `llamacpp` with the measured reason on the catalogue row; status "refused (parked)". Not pending, not gated.
@@ -13506,10 +13904,7 @@ index 0000000000000000000000000000000000000000..45c31362ae18d4ad862db9c212f48e75
 +}
 +
 +# Rows reverted by this PR: no proof entry, so they must not carry the recipe.
-+REVERTED = [
-+    "Gemma-4-12B-it-MTP-GGUF",
-+    "Inkling-2-Mini-GGUF",
-+]
++REVERTED = []
 +
 +
 +def proven_rows(proofs):
@@ -13546,6 +13941,15 @@ index 0000000000000000000000000000000000000000..45c31362ae18d4ad862db9c212f48e75
 +        check(row + " is not in the proofs page", row not in proven)
 +        check(row + " catalogue status is refused (parked)", d.get(row, {}).get("hrx_status") == "refused (parked)")
 +        check(row + " catalogue carries the measured reason", d.get(row, {}).get("hrx_reason") == reason)
++
++    # Hold the Scout PROVEN WITH STATED ruling in place (engine#3741 7981611578): the entry must carry
++    # the stated 19/20 (not rounded to 20/20) and the routing near-tie note.
++    scout = re.search(r"^## Llama-4-Scout-17B-16E-Instruct-GGUF proof entry.*?(?=^## |\Z)", proofs, re.M | re.S)
++    scout_text = scout.group(0) if scout else ""
++    check("Llama-4-Scout entry carries the stated 19/20",
++          "PROVEN WITH STATED 19/20" in scout_text and "19/20 stated, not rounded" in scout_text
++          and "20/20:" not in scout_text and "20/20 stated" not in scout_text)
++    check("Llama-4-Scout entry carries the routing near-tie note", "near-tie" in scout_text)
 +
 +    for f in failures:
 +        print("FAIL:", f)

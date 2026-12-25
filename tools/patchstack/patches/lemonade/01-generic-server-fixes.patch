@@ -204,10 +204,10 @@ index 6bbaa14548c972b4a4a610fbb302cb72c402ac84..f7598f187e75f8ee76b136036c96376f
 +
  } // namespace lemon
 diff --git a/src/cpp/include/lemon/server_process.h b/src/cpp/include/lemon/server_process.h
-index 0bf433f6404171834951e8f3c5acc361fee948d8..8591de7d45801b12cf5b4c5aa56bbb16827efcd4 100644
+index 0633260b1f4a45946c2bc1a383c216fc0c45ae5f..7d95076643a88b74808a672dde98072591661309 100644
 --- a/src/cpp/include/lemon/server_process.h
 +++ b/src/cpp/include/lemon/server_process.h
-@@ -44,6 +44,10 @@ public:
+@@ -45,6 +45,10 @@ public:
      utils::ProcessHandle handle() const { return handle_; }
      const std::vector<std::string>& command_line() const { return command_line_; }
  
@@ -218,7 +218,7 @@ index 0bf433f6404171834951e8f3c5acc361fee948d8..8591de7d45801b12cf5b4c5aa56bbb16
  protected:
      void spawn(std::vector<std::string> command_line, const std::string& working_dir,
                 const std::vector<std::pair<std::string, std::string>>& env);
-@@ -53,6 +57,7 @@ protected:
+@@ -54,6 +58,7 @@ protected:
  
  private:
      ProcessOutput output_;
@@ -247,10 +247,10 @@ index 72a4de3110230ddfcfed83afc7aad28d61ccf6cd..84f4c22314c195326cdf18a50e86159a
      static std::string base64_encode(const std::string& input);
  
 diff --git a/src/cpp/include/lemon/utils/process_manager.h b/src/cpp/include/lemon/utils/process_manager.h
-index b2ad14d7ce5409be82ae4c65203a43fd4f0e9a3f..f16c4976a0faabcaff357bb2431d3cf1b286022a 100644
+index 8c71cad37c95e62650414054e85f965d88427959..9664a25c1551af25f553dcc04fa44984b5f3f2d4 100644
 --- a/src/cpp/include/lemon/utils/process_manager.h
 +++ b/src/cpp/include/lemon/utils/process_manager.h
-@@ -36,7 +36,7 @@ public:
+@@ -43,7 +43,7 @@ public:
          bool capture_stderr = true,
          const std::vector<std::pair<std::string, std::string>>& env_vars = {});
  
@@ -260,12 +260,12 @@ index b2ad14d7ce5409be82ae4c65203a43fd4f0e9a3f..f16c4976a0faabcaff357bb2431d3cf1
      // Must be non-mutating: on POSIX it must not reap the child, because
      // status/health checks may call this frequently.
 diff --git a/src/cpp/include/lemon/utils/process_platform.h b/src/cpp/include/lemon/utils/process_platform.h
-index b41fa7e6fa9601897539bbff46cdeda117d70b42..23e4e554f65a6424a50f7f84b5e5957c33d9c22b 100644
+index 5cdadd1218e080cbb66f3605947debd0b148b9ce..0986a3716a7b3585b56b3e246c8cb25264e01b1a 100644
 --- a/src/cpp/include/lemon/utils/process_platform.h
 +++ b/src/cpp/include/lemon/utils/process_platform.h
-@@ -21,7 +21,10 @@ public:
-         bool filter_health_logs,
-         const std::vector<std::pair<std::string, std::string>>& env_vars) = 0;
+@@ -22,7 +22,10 @@ public:
+         const std::vector<std::pair<std::string, std::string>>& env_vars,
+         const ProcessLineClassifier& classify_line) = 0;
  
 -    virtual void terminate(ProcessHandle handle) = 0;
 +    // cleanup_wait_ms is the wait after the child exits, before the next child may start:
@@ -276,10 +276,10 @@ index b41fa7e6fa9601897539bbff46cdeda117d70b42..23e4e554f65a6424a50f7f84b5e5957c
      virtual int get_exit_code(ProcessHandle handle) = 0;
      virtual int wait_for_exit(ProcessHandle handle, int timeout_seconds) = 0;
 diff --git a/src/cpp/server/backends/fastflowlm/fastflowlm_server.cpp b/src/cpp/server/backends/fastflowlm/fastflowlm_server.cpp
-index 119c64f15a26c9522639a3003125248f170ba14b..a3fae301553467f36ee4c7027ec81dcfe988c18f 100644
+index 42881704791235c54975442ea0e4476fe56730f9..f5961d4f6b0e59ac737c1e17efb574a1fdc853ec 100644
 --- a/src/cpp/server/backends/fastflowlm/fastflowlm_server.cpp
 +++ b/src/cpp/server/backends/fastflowlm/fastflowlm_server.cpp
-@@ -39,6 +39,26 @@ namespace backends {
+@@ -40,6 +40,26 @@ namespace backends {
  
  static const std::string DRIVER_INSTALL_URL = "https://lemonade-server.ai/driver_install.html";
  
@@ -306,7 +306,7 @@ index 119c64f15a26c9522639a3003125248f170ba14b..a3fae301553467f36ee4c7027ec81dcf
  
  InstallParams FastFlowLMServer::get_install_params(const std::string& backend, const std::string& version) {
      InstallParams params;
-@@ -151,7 +171,7 @@ void FastFlowLMServer::load(const std::string& model_name,
+@@ -152,7 +172,7 @@ void FastFlowLMServer::load(const std::string& model_name,
                              bool do_not_upgrade) {
      LOG(INFO, "FastFlowLM") << "Loading model: " << model_name << std::endl;
  
@@ -315,7 +315,7 @@ index 119c64f15a26c9522639a3003125248f170ba14b..a3fae301553467f36ee4c7027ec81dcf
      std::string flm_args = options.get_option("flm_args");
      FLMArgResolution flm_arg_resolution = resolve_flm_args(flm_args, ctx_size);
  
-@@ -493,7 +513,8 @@ namespace {
+@@ -497,7 +517,8 @@ namespace {
  class FlmOps : public BackendOps {
  public:
      void populate_metadata(ModelInfo& info, const BackendOpsContext&) const override {
@@ -562,10 +562,10 @@ index 7f3697228f543003de4707c8c6cf2ee4abf2a1c8..57e026cf1ded650180d606723f9a8e9f
  }
  
 diff --git a/src/cpp/server/routes/lemonade/load/load.cpp b/src/cpp/server/routes/lemonade/load/load.cpp
-index f67847cf1a001752d6cc887a30f9079e8e2ff6e1..dfb83b8d75c0f6b056ec7bf0b01106fd49b37152 100644
+index 33807e3b883d7510ac12c9a750dd000f089f6377..efba1c7d18814f20e08b4398c120b1b31ebbae9f 100644
 --- a/src/cpp/server/routes/lemonade/load/load.cpp
 +++ b/src/cpp/server/routes/lemonade/load/load.cpp
-@@ -10,6 +10,7 @@
+@@ -11,6 +11,7 @@
  #include "lemon/recipe_options.h"
  #include "lemon/router.h"
  #include "lemon/server/api_route.h"
@@ -573,7 +573,7 @@ index f67847cf1a001752d6cc887a30f9079e8e2ff6e1..dfb83b8d75c0f6b056ec7bf0b01106fd
  #include "lemon/server/model_loader.h"
  #include "lemon/server/shared_args.h"
  
-@@ -186,6 +187,8 @@ public:
+@@ -195,6 +196,8 @@ public:
  
          auto thread_id = std::this_thread::get_id();
          LOG(DEBUG, "Server") << "===== LOAD ENDPOINT ENTERED (Thread: " << thread_id << ") =====" << std::endl;
@@ -627,10 +627,10 @@ index 1064d48147f72c5f1c3c48f9f5b58c372924b286..c3398d44501d4ac8db4b5ec6b47d80fd
                      }
                      if (is_live_process_option(key)) {
 diff --git a/src/cpp/server/server_process.cpp b/src/cpp/server/server_process.cpp
-index 127b44660e5ab34503fad278da7fa911347dae6d..8408e45d4e5b0b1f3516cb27d5af67e667605f3b 100644
+index cdd5f113e091e9e793b1ff89beadc1d566ff3c0f..b8b4bc7e521b43030412980c10d9cc99e65b4d60 100644
 --- a/src/cpp/server/server_process.cpp
 +++ b/src/cpp/server/server_process.cpp
-@@ -71,7 +71,7 @@ void ServerProcess::stop() {
+@@ -72,7 +72,7 @@ void ServerProcess::stop() {
      if (ProcessManager::is_running(handle_)) {
          LOG(INFO, "ServerProcess") << "Stopping " << command_line_.front() << " (PID "
                                     << handle_.pid << ")" << std::endl;
@@ -729,7 +729,7 @@ index 1cf1616787703691751f6508f33ad764f827e541..df66e84c5ae567c86fd8d0e226053d51
      static const char base64_chars[] =
          "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 diff --git a/src/cpp/server/utils/platform/process_linux.cpp b/src/cpp/server/utils/platform/process_linux.cpp
-index 57b0a84fcabc37b9e9a1f9576854f4d52bbde02e..1c00e21967ab3a89a5f1937afb3328eccd7f5427 100644
+index 2923ca8862430d92fdce98c88964d3e1fd398302..b48d10086ea4e3b866e17c8840dc3577c6fa8ddc 100644
 --- a/src/cpp/server/utils/platform/process_linux.cpp
 +++ b/src/cpp/server/utils/platform/process_linux.cpp
 @@ -15,6 +15,7 @@
@@ -740,16 +740,16 @@ index 57b0a84fcabc37b9e9a1f9576854f4d52bbde02e..1c00e21967ab3a89a5f1937afb3328ec
  #include <thread>
  #include <chrono>
  #include <algorithm>
-@@ -103,7 +104,7 @@ public:
-         bool filter_health_logs,
-         const std::vector<std::pair<std::string, std::string>>& env_vars) override;
+@@ -142,7 +143,7 @@ public:
+         const std::vector<std::pair<std::string, std::string>>& env_vars,
+         const ProcessLineClassifier& classify_line) override;
  
 -    void terminate(ProcessHandle handle) override;
 +    void terminate(ProcessHandle handle, int cleanup_wait_ms) override;
      bool is_running(ProcessHandle handle) override;
      int get_exit_code(ProcessHandle handle) override;
      int wait_for_exit(ProcessHandle handle, int timeout_seconds) override;
-@@ -305,7 +306,29 @@ ProcessHandle LinuxProcessPlatform::spawn(
+@@ -331,7 +332,29 @@ ProcessHandle LinuxProcessPlatform::spawn(
      return handle;
  }
  
@@ -780,7 +780,7 @@ index 57b0a84fcabc37b9e9a1f9576854f4d52bbde02e..1c00e21967ab3a89a5f1937afb3328ec
      if (handle.pid <= 0) {
          return;
      }
-@@ -319,7 +342,7 @@ void LinuxProcessPlatform::terminate(ProcessHandle handle) {
+@@ -345,7 +368,7 @@ void LinuxProcessPlatform::terminate(ProcessHandle handle) {
              LOG(INFO, "ProcessManager") << "Process already exited; reaped PID "
                                          << handle.pid << std::endl;
              LOG(INFO, "ProcessManager") << "Process terminated, waiting for GPU driver cleanup..." << std::endl;
@@ -789,7 +789,7 @@ index 57b0a84fcabc37b9e9a1f9576854f4d52bbde02e..1c00e21967ab3a89a5f1937afb3328ec
              return;
          }
      } else if (errno == ECHILD) {
-@@ -361,7 +384,7 @@ void LinuxProcessPlatform::terminate(ProcessHandle handle) {
+@@ -387,7 +410,7 @@ void LinuxProcessPlatform::terminate(ProcessHandle handle) {
      }
  
      LOG(INFO, "ProcessManager") << "Process terminated, waiting for GPU driver cleanup..." << std::endl;
@@ -799,19 +799,19 @@ index 57b0a84fcabc37b9e9a1f9576854f4d52bbde02e..1c00e21967ab3a89a5f1937afb3328ec
  
  bool LinuxProcessPlatform::is_running(ProcessHandle handle) {
 diff --git a/src/cpp/server/utils/platform/process_macos.cpp b/src/cpp/server/utils/platform/process_macos.cpp
-index 4765e8a573061614b50206e4d07a47c34654256e..8ff5de2f857d7f80f5d2065f2bb85a6218928df2 100644
+index d1f6468dd96a636b02f2e2f7b3ad803b01d29b6c..af6734a298e5403482e639ee1bbb56427dd32346 100644
 --- a/src/cpp/server/utils/platform/process_macos.cpp
 +++ b/src/cpp/server/utils/platform/process_macos.cpp
-@@ -62,7 +62,7 @@ public:
-         bool filter_health_logs,
-         const std::vector<std::pair<std::string, std::string>>& env_vars) override;
+@@ -101,7 +101,7 @@ public:
+         const std::vector<std::pair<std::string, std::string>>& env_vars,
+         const ProcessLineClassifier& classify_line) override;
  
 -    void terminate(ProcessHandle handle) override;
 +    void terminate(ProcessHandle handle, int cleanup_wait_ms) override;
      bool is_running(ProcessHandle handle) override;
      int get_exit_code(ProcessHandle handle) override;
      int wait_for_exit(ProcessHandle handle, int timeout_seconds) override;
-@@ -273,7 +273,13 @@ ProcessHandle MacOSProcessPlatform::spawn(
+@@ -286,7 +286,13 @@ ProcessHandle MacOSProcessPlatform::spawn(
  }
  
  // Reuse Unix implementations for other methods
@@ -826,7 +826,7 @@ index 4765e8a573061614b50206e4d07a47c34654256e..8ff5de2f857d7f80f5d2065f2bb85a62
      if (handle.pid <= 0) {
          return;
      }
-@@ -287,7 +293,7 @@ void MacOSProcessPlatform::terminate(ProcessHandle handle) {
+@@ -300,7 +306,7 @@ void MacOSProcessPlatform::terminate(ProcessHandle handle) {
              LOG(INFO, "ProcessManager") << "Process already exited; reaped PID "
                                          << handle.pid << std::endl;
              LOG(INFO, "ProcessManager") << "Process terminated, waiting for GPU driver cleanup..." << std::endl;
@@ -835,7 +835,7 @@ index 4765e8a573061614b50206e4d07a47c34654256e..8ff5de2f857d7f80f5d2065f2bb85a62
              return;
          }
      } else if (errno == ECHILD) {
-@@ -329,7 +335,7 @@ void MacOSProcessPlatform::terminate(ProcessHandle handle) {
+@@ -342,7 +348,7 @@ void MacOSProcessPlatform::terminate(ProcessHandle handle) {
      }
  
      LOG(INFO, "ProcessManager") << "Process terminated, waiting for GPU driver cleanup..." << std::endl;
@@ -845,10 +845,10 @@ index 4765e8a573061614b50206e4d07a47c34654256e..8ff5de2f857d7f80f5d2065f2bb85a62
  
  bool MacOSProcessPlatform::is_running(ProcessHandle handle) {
 diff --git a/src/cpp/server/utils/platform/process_windows.cpp b/src/cpp/server/utils/platform/process_windows.cpp
-index 1dfe514fded2253c43ffd16a313b6e9b2cfc632f..4f65c242c4914ccb43dd3e7d40bba6514e63314c 100644
+index a5d693beffacca5aeb601224460300818db43a32..ff453518866d5178fe3a1a9b4b52694e46e3055a 100644
 --- a/src/cpp/server/utils/platform/process_windows.cpp
 +++ b/src/cpp/server/utils/platform/process_windows.cpp
-@@ -353,7 +353,7 @@ public:
+@@ -404,7 +404,7 @@ public:
          return handle;
      }
  
@@ -858,11 +858,11 @@ index 1dfe514fded2253c43ffd16a313b6e9b2cfc632f..4f65c242c4914ccb43dd3e7d40bba651
              TerminateProcess(handle.handle, 0);
              WaitForSingleObject(handle.handle, 5000);  // Wait up to 5 seconds
 diff --git a/src/cpp/server/utils/process_manager.cpp b/src/cpp/server/utils/process_manager.cpp
-index 931f6940ba0daf514015c3f57d8dbc636a7c1d55..437fe3e69a86d84a93b49e239925eac2d1ffde10 100644
+index 289fdd517d2c4c2fa9a36f2539d505481a39e117..96bf4efdd6df4f99c9d270956ea38f8c435e06a5 100644
 --- a/src/cpp/server/utils/process_manager.cpp
 +++ b/src/cpp/server/utils/process_manager.cpp
-@@ -16,9 +16,9 @@ ProcessHandle ProcessManager::start_process(
-     return platform->spawn(executable, args, working_dir, inherit_output, filter_health_logs, env_vars);
+@@ -18,9 +18,9 @@ ProcessHandle ProcessManager::start_process(
+                            classify_line);
  }
  
 -void ProcessManager::stop_process(ProcessHandle handle) {
@@ -874,10 +874,10 @@ index 931f6940ba0daf514015c3f57d8dbc636a7c1d55..437fe3e69a86d84a93b49e239925eac2
  
  bool ProcessManager::is_running(ProcessHandle handle) {
 diff --git a/src/cpp/server/wrapped_server.cpp b/src/cpp/server/wrapped_server.cpp
-index 0a378408c3d59cd4a51e8affd9bb7548a8da2139..92dff10a567e3892d4c6d0a5e1b06e132a7826e4 100644
+index 06247a4711dd479e5faf8a6ea3dec7fe2699771e..a94961348e2bc714dc9560e75243613da8b75806 100644
 --- a/src/cpp/server/wrapped_server.cpp
 +++ b/src/cpp/server/wrapped_server.cpp
-@@ -135,7 +135,8 @@ std::string extract_backend_error_message(const json& backend_response) {
+@@ -147,7 +147,8 @@ std::string extract_backend_error_message(const json& backend_response) {
  }
  
  json create_backend_error_response(const std::string& server_name, int status_code,
@@ -887,7 +887,7 @@ index 0a378408c3d59cd4a51e8affd9bb7548a8da2139..92dff10a567e3892d4c6d0a5e1b06e13
      std::string message = extract_backend_error_message(backend_response);
      if (message.empty()) {
          message = server_name + " request failed";
-@@ -169,6 +170,16 @@ json create_backend_error_response(const std::string& server_name, int status_co
+@@ -181,6 +182,16 @@ json create_backend_error_response(const std::string& server_name, int status_co
          error["code"] = "context_length_exceeded";
      }
  
@@ -904,7 +904,7 @@ index 0a378408c3d59cd4a51e8affd9bb7548a8da2139..92dff10a567e3892d4c6d0a5e1b06e13
      return {{"error", error}};
  }
  
-@@ -667,7 +678,8 @@ json WrappedServer::forward_get_request(const std::string& endpoint, long timeou
+@@ -690,7 +701,8 @@ json WrappedServer::forward_get_request(const std::string& endpoint, long timeou
              error_details = response.body;
          }
  
@@ -914,7 +914,7 @@ index 0a378408c3d59cd4a51e8affd9bb7548a8da2139..92dff10a567e3892d4c6d0a5e1b06e13
      } catch (const std::exception& e) {
          if (was_watchdog_triggered() || has_backend_process_exited() || is_backend_connection_failure(e.what())) {
              if (!was_watchdog_triggered()) {
-@@ -731,7 +743,8 @@ Json WrappedServer::forward_body(const std::string& endpoint,
+@@ -754,7 +766,8 @@ Json WrappedServer::forward_body(const std::string& endpoint,
              return create_backend_error_response(
                  server_name_,
                  response.status_code,

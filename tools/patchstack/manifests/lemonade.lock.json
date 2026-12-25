@@ -1,21 +1,21 @@
 {
   "schema": "patchstack-lock/v1",
   "manifest": "lemonade",
-  "base": "f4080ebd4060f9fc0688336a6572a0db40c0acd6",
-  "fork_ref": "a14683cd56337a4854a54806cdbdde2b4bc52c23",
-  "fork_tree": "19cd34f5c0727313d442dc8069c56a9ab8b4367e",
-  "index_tree": "19cd34f5c0727313d442dc8069c56a9ab8b4367e",
+  "base": "de8703659375807591ec8e4ec0cee7c421f988a9",
+  "fork_ref": "d1a54e13b4781f070f7d7cc92a6ceb09ae178ce1",
+  "fork_tree": "8c0e0784bab4edb559127588d52dd55bc67da5d0",
+  "index_tree": "8c0e0784bab4edb559127588d52dd55bc67da5d0",
   "tree_equal": true,
-  "generated_at": "2026-12-19T20:10:51Z",
+  "generated_at": "2026-12-24T23:19:33Z",
   "patches_committed": true,
   "patches_committed_note": "tools/patchstack/patches/lemonade/",
-  "patches_total_bytes": 1028492,
+  "patches_total_bytes": 1068946,
   "patches": [
     {
       "id": "01-generic-server-fixes",
-      "sha256": "82f6569cec205a26cc84d1d4db44a359cc812d77de702f18387020d14f6ec639",
-      "patch_id": "7ad4437877f403e6a9cf27e9f16434e8623e20e3",
-      "bytes": 68645
+      "sha256": "7579523b2b8108a6fae9766ce083d65aad988249d8b67131884102005d6b09aa",
+      "patch_id": "4a1a4e50d3136c8ef8df4f0314036e0c8b91560d",
+      "bytes": 68642
     },
     {
       "id": "02-hold-api",
@@ -25,9 +25,9 @@
     },
     {
       "id": "03-hrx-backend",
-      "sha256": "41472a9d23803314447c3768e5143e318baa37c01d5f17dceba6d0666d59cb4b",
-      "patch_id": "dc65d392f207c14da12235dc3ad28565811d480b",
-      "bytes": 27986
+      "sha256": "1dea170f70db1400870b9e4fc279024475e40e2f34ccc74d16805c35c0a4e2af",
+      "patch_id": "28a0553c96ff5f6e0161fc8e36cc80fc69b13fb3",
+      "bytes": 27976
     },
     {
       "id": "04-onebit-backend",
@@ -37,33 +37,33 @@
     },
     {
       "id": "05-onebit-core-and-router",
-      "sha256": "f6c2e6d8661e445c480d58484e2d80ceb34af09f3e4a4c34f8d4da616a1b82c6",
-      "patch_id": "6da809ba68ecc00fa38d2f91b9729ee65e4db0e2",
-      "bytes": 70683
+      "sha256": "74a6184fbdcbb9cdd43ab6217a49702f8f376e549c7b75204c43d796ac208a77",
+      "patch_id": "2ed207b4e293d24d11a1f6068ec863edd0c38480",
+      "bytes": 72566
     },
     {
       "id": "06-catalog-and-proofs",
-      "sha256": "0f6f969fb0f2460b88b35b4f94d6edc7693986c00a6d71ffba3da013cea0e2c0",
-      "patch_id": "d7a31b84ccd5549214384d244c7a2f0c3ad11c6e",
-      "bytes": 577051
+      "sha256": "a9fda7c723870673da9e9502576c70a9ec134840fa389dbbb3a57f46aa6d2c9b",
+      "patch_id": "637573315352cf56c41c943aaefd20cb29304755",
+      "bytes": 615496
     },
     {
       "id": "07-app-ui",
-      "sha256": "183f42b1d23d0faa4a9db60471bce65806c0904d4dcb51dcee7577419a608e8d",
+      "sha256": "e4e2a83f032832dd36f2240b0b08f8ae8d54a756c5d31c78b020a69bcbe4727a",
       "patch_id": "73728659c9e5864ffd5a2e98cac120f677eb33d4",
       "bytes": 34754
     },
     {
       "id": "08-docs-tests-ci",
-      "sha256": "40a25e07c4cbfd8d7399d994fb083f02d7379b7b7e02ecde5674fd57a5d14503",
-      "patch_id": "89b127a7b7ca2099ea9c63b025d297b83d06850f",
-      "bytes": 81522
+      "sha256": "500ad77f66ff467d2899fb0bb232eb3cb9a5e33aa1133c7798d1fe765a86b3a5",
+      "patch_id": "100fa43b7f15f9b029a636e0b9a185e6ab5383a3",
+      "bytes": 81652
     },
     {
       "id": "09-docs-and-rest",
-      "sha256": "b1af130f7d4e6c9f4a78d02ce3f9665449a9df47f425f6068431421fbbd031c2",
-      "patch_id": "6832c89c6f2321bc5513188bfa4370973a95eb20",
-      "bytes": 20773
+      "sha256": "ac818d45c1bd3a1f003c8eebcfc772f8c49b3ddc3da80ecb3808f2cb9fc0620d",
+      "patch_id": "e67cd1ca2fdb71a0f26e63e12bfb21de313d56b6",
+      "bytes": 20782
     }
   ]
 }

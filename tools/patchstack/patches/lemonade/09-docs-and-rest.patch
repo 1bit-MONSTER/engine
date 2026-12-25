@@ -11,7 +11,7 @@ index 00643c89136c60837fc6af117167c97a85b8b8ba..73b620864ecde793e29147cf6852f4c8
  | `openmoss` | No | `openmoss` settings; send only the keys to change. | <sub>![Status](https://img.shields.io/badge/available-green)</sub> |
  | `port` | No | Defaults to `13305`. | <sub>![Status](https://img.shields.io/badge/available-green)</sub> |
 diff --git a/docs/api/lemonade.md b/docs/api/lemonade.md
-index 673a09dbbc555ae1c329df5c23efc00f69c58572..a1dbee366f64fde2a19a7e384aa11ef9d847cf74 100644
+index a6b42186af15f1a22bd9e2a4b51fb01ff890c2d1..a4a24eae5dda82d82caef29059eac23395020441 100644
 --- a/docs/api/lemonade.md
 +++ b/docs/api/lemonade.md
 @@ -48,6 +48,9 @@ We have designed a set of Lemonade-specific endpoints to enable client applicati
@@ -24,7 +24,7 @@ index 673a09dbbc555ae1c329df5c23efc00f69c58572..a1dbee366f64fde2a19a7e384aa11ef9
  <!-- END GENERATED: lemonade.summary -->
  
  Some Lemonade endpoints live on other pages: the per-model [`/v1/models/{id}/files`](openai.md#get-v1modelsidfiles) and [`/v1/models/{id}/options`](openai.md#get-v1modelsidoptions) extensions sit with the OpenAI models endpoints, routing and [`/v1/routing/validate`](router.md#post-v1routingvalidate) are on the [Router API](router.md) page, and endpoints for clients bundled with the server are on the [Internal API](internal.md) page.
-@@ -3595,3 +3598,164 @@ Requires `LEMONADE_API_KEY` when it is set.
+@@ -3603,3 +3606,164 @@ Requires `LEMONADE_API_KEY` when it is set.
  |--------|------|
  | `404` | `id` names no job, or a deleted one |
  <!-- END GENERATED: lemonade.jobs_delete -->
@@ -212,18 +212,18 @@ index 5c00f1a658ef5eb34e4eef8309455f4e4a83d292..a94ddaa05f171457195180d5e100dbfe
  /* END GENERATED: models-js-recipes */
  
 diff --git a/docs/dev/backends-reference.md b/docs/dev/backends-reference.md
-index b970184a41d3a51b701569a0c9c2018cbbf8b0fe..53a4b75a3464452cc7d7dbc2c8700b3306244255 100644
+index db3e0327b443ad585285a83e3579968bc2b13fee..55133bb3524c29d9c61427d604f39204154f1831 100644
 --- a/docs/dev/backends-reference.md
 +++ b/docs/dev/backends-reference.md
 @@ -19,6 +19,7 @@ the generator instead. Prose outside the markers is preserved. -->
  | `llamacpp-hrx` | HRX GPU | no | yes | hrx |
- | `loom` | Loom | no | no | hrx |
+ | `loom` | Loom | yes | no | hrx, system |
  | `moonshine` | Moonshine | no | no | cpu |
 +| `onebit` | 1bit engine (NPU, HRX) | yes | yes | hrx, npu |
  | `onnxruntime` | ONNX Runtime | no | no | cpu |
  | `openmoss` | OpenMOSS TTS | yes | no | cuda, vulkan |
  | `rocmfpx` | ROCm FPX | no | yes | rocm |
-@@ -62,6 +63,8 @@ Each backend has a tier and a format; see [Backend Tiers and Formats](../api/lem
+@@ -63,6 +64,8 @@ Each backend has a tier and a format; see [Backend Tiers and Formats](../api/lem
  | `moonshine` | cpu | core | python | windows | cpu (x86_64) |
  | `moonshine` | cpu | core | python | linux | cpu (arm64, x86_64) |
  | `moonshine` | cpu | core | python | macos | cpu (arm64) |
@@ -232,7 +232,7 @@ index b970184a41d3a51b701569a0c9c2018cbbf8b0fe..53a4b75a3464452cc7d7dbc2c8700b33
  | `onnxruntime` | cpu | experimental | native | windows | cpu (x86_64) |
  | `onnxruntime` | cpu | experimental | native | linux | cpu (arm64, x86_64) |
  | `onnxruntime` | cpu | experimental | native | macos | cpu (arm64) |
-@@ -162,6 +165,16 @@ Each backend has a tier and a format; see [Backend Tiers and Formats](../api/lem
+@@ -167,6 +170,16 @@ Each backend has a tier and a format; see [Backend Tiers and Formats](../api/lem
  |--------|----------|------|---------|-------------|
  | `moonshine_args` | `--moonshine-args` | ARGS | "" | Custom arguments to pass to moonshine-server |
  
@@ -287,10 +287,10 @@ index bd28910fd26d1995869877d89827d917ceb91279..4a0080c6bc4801503a829ecb80faa089
  A classifier condition is a band test: `{ "classifier": "<id>", "label": "<name>",
  "min_score": 0.5, "max_score": 1.0 }` (omitting both bounds defaults to
 diff --git a/docs/guide/cli.md b/docs/guide/cli.md
-index 62759fcd1c88b62de5229fcad2b3b5ad14d48fa2..a9c3a7d66b00a778b8a3e751251f2d9253dfdee7 100644
+index 33c7499ed57fa3d0bdfe0b5060ebdd6b5b217863..5e35772b96f388e6b680448480577b561e04f836 100644
 --- a/docs/guide/cli.md
 +++ b/docs/guide/cli.md
-@@ -514,6 +514,16 @@ The following options are available depending on the recipe being used:
+@@ -518,6 +518,16 @@ The following options are available depending on the recipe being used:
  |--------|-------------|---------|
  | `--openmoss-device DEVICES` | GPU to use: CUDA0, CUDA1, ... or a GPU's uuid from system-info; auto selects automatically | `""` |
  | `--openmoss BACKEND` | OpenMOSS TTS backend to use | Auto-detected |
@@ -308,10 +308,10 @@ index 62759fcd1c88b62de5229fcad2b3b5ad14d48fa2..a9c3a7d66b00a778b8a3e751251f2d92
  **Notes:**
  - Unspecified options will use the backend's default values
 diff --git a/docs/guide/configuration/README.md b/docs/guide/configuration/README.md
-index ad5c7553aa90c35fcb6f620fcec74101887eb861..dc80aa6e5bb88e83660614ecbeff6b9c3d397e99 100644
+index f1e597cb4f91ab7c91cca2b78372785a1d0f3ab4..356dc9705915fa1733e2cad38e820a764680f849 100644
 --- a/docs/guide/configuration/README.md
 +++ b/docs/guide/configuration/README.md
-@@ -111,6 +111,10 @@ When `lemond` starts, effective configuration is resolved by deep-merging settin
+@@ -113,6 +113,10 @@ When `lemond` starts, effective configuration is resolved by deep-merging settin
    },
    "no_fetch_executables": false,
    "offline": false,
@@ -336,7 +336,7 @@ index 2952fc00da83efb0560cfde70bac4b423d1308fe..70851b7efbd59bbf58775e57f84cdc6e
  | `--components MODEL [MODEL ...]` | Components for an omni collection (see below). Use with `--recipe collection.omni`. |
  
 diff --git a/docs/guide/configuration/multi-model.md b/docs/guide/configuration/multi-model.md
-index ec00acb65daf7ffd479966512693f065fe0de80f..8dfafff2e82c6d1dd99aba581b1979c4cf51fb8b 100644
+index b10e7021e7ce9731961ef720abdb4c5c40703e44..7c294294ab2782e790de6fbb08b0c92b3daccd6e 100644
 --- a/docs/guide/configuration/multi-model.md
 +++ b/docs/guide/configuration/multi-model.md
 @@ -63,7 +63,7 @@ backend's hardware slot policy:

@@ -786,6 +786,90 @@
     }
    }
   },
+  "1bit-MONSTER/Uni-Merge-Qwen3.5-2B-DomainMix-16in1-GGUF": {
+   "commit": "86dadad5f4fcd294a0bc62df9fb1c917b5c71a3e",
+   "pinned": "2026-12-24",
+   "used_for": [
+    "day0: Lemonade catalogue Uni-Merge-Qwen3.5-2B-DomainMix-16in1-1bit (onebit; Q8_0 default; Q4_K_M on HF with below-95 % warning, not a catalogue row)"
+   ],
+   "files": {
+    "Uni-Merge-Qwen3.5-2B-DomainMix-16in1-Q8_0.gguf": {
+     "lfs": true,
+     "oid": "6202bf3e4f398792d5773439a124579bcf8911574171ab17e875cab9e9bea5f3",
+     "size": 2076676992,
+     "template_sha256": "273d8e0e683b885071fb17e08d71e5f2a5ddfb5309756181681de4f5a1822d80"
+    },
+    "Uni-Merge-Qwen3.5-2B-DomainMix-16in1-Q4_K_M.gguf": {
+     "lfs": true,
+     "oid": "120b8b7112e84a47199e8c8459d15d98e477f0b4a55cc34e536fbe635912ba4c",
+     "size": 1322980224,
+     "template_sha256": "273d8e0e683b885071fb17e08d71e5f2a5ddfb5309756181681de4f5a1822d80"
+    }
+   }
+  },
+  "1bit-MONSTER/Uni-Merge-Qwen3.5-2B-General-10in1-GGUF": {
+   "commit": "081390f516b4bca185a1b24d6b46561a31b27b5d",
+   "pinned": "2026-12-24",
+   "used_for": [
+    "day0: Lemonade catalogue Uni-Merge-Qwen3.5-2B-General-10in1-1bit (onebit; Q8_0 default; Q4_K_M on HF with below-95 % warning, not a catalogue row)"
+   ],
+   "files": {
+    "Uni-Merge-Qwen3.5-2B-General-10in1-Q8_0.gguf": {
+     "lfs": true,
+     "oid": "847b62a134ff16d253c33da6e153a7e70d03f0fd757d1a5940cf8360d81b017a",
+     "size": 2076675488,
+     "template_sha256": "273d8e0e683b885071fb17e08d71e5f2a5ddfb5309756181681de4f5a1822d80"
+    },
+    "Uni-Merge-Qwen3.5-2B-General-10in1-Q4_K_M.gguf": {
+     "lfs": true,
+     "oid": "25d8f87cf0e668377f3f0e20770b982512c77c73e0acc5696feead64fadde3d7",
+     "size": 1322978720,
+     "template_sha256": "273d8e0e683b885071fb17e08d71e5f2a5ddfb5309756181681de4f5a1822d80"
+    }
+   }
+  },
+  "1bit-MONSTER/Uni-Merge-Qwen3.5-9B-DomainMix-16in1-GGUF": {
+   "commit": "8ffb50949387055e5dbc5d4e99babf0429e3f518",
+   "pinned": "2026-12-24",
+   "used_for": [
+    "day0: Lemonade catalogue Uni-Merge-Qwen3.5-9B-DomainMix-16in1-1bit (onebit; Q8_0 default; Q4_K_M on HF with below-95 % warning, not a catalogue row)"
+   ],
+   "files": {
+    "Uni-Merge-Qwen3.5-9B-DomainMix-16in1-Q8_0.gguf": {
+     "lfs": true,
+     "oid": "443717cec9b49183ae31025a4eb065de7942a9520b5b6ac7a36f1e2e981d472e",
+     "size": 9786062176,
+     "template_sha256": "a4aee8afcf2e0711942cf848899be66016f8d14a889ff9ede07bca099c28f715"
+    },
+    "Uni-Merge-Qwen3.5-9B-DomainMix-16in1-Q4_K_M.gguf": {
+     "lfs": true,
+     "oid": "4d13369dfa2258fb8dbba6af746e4c1d49050a9bbcfb15a2d8e401739aa358b2",
+     "size": 5831996768,
+     "template_sha256": "a4aee8afcf2e0711942cf848899be66016f8d14a889ff9ede07bca099c28f715"
+    }
+   }
+  },
+  "1bit-MONSTER/Uni-Merge-Qwen3.5-9B-General-10in1-GGUF": {
+   "commit": "dd7ae075817f20344592173b6cecad83c0339620",
+   "pinned": "2026-12-24",
+   "used_for": [
+    "day0: Lemonade catalogue Uni-Merge-Qwen3.5-9B-General-10in1-1bit (onebit; Q8_0 default; Q4_K_M on HF with below-95 % warning, not a catalogue row)"
+   ],
+   "files": {
+    "Uni-Merge-Qwen3.5-9B-General-10in1-Q8_0.gguf": {
+     "lfs": true,
+     "oid": "ab9283ba051fcdcd1e956f6437b05e01028b271aec7bf82500308bda35e54c20",
+     "size": 9786060576,
+     "template_sha256": "a4aee8afcf2e0711942cf848899be66016f8d14a889ff9ede07bca099c28f715"
+    },
+    "Uni-Merge-Qwen3.5-9B-General-10in1-Q4_K_M.gguf": {
+     "lfs": true,
+     "oid": "739325eb509c60e30563345524cf7c930f9e53489ba6c7fa5d877e807ef5287a",
+     "size": 5831995168,
+     "template_sha256": "a4aee8afcf2e0711942cf848899be66016f8d14a889ff9ede07bca099c28f715"
+    }
+   }
+  },
   "1bit-MONSTER/ZAYA1-74B-preview-GGUF": {
    "commit": "336e6655df38808e56d8de581499e74c015ef578",
    "pinned": "2026-11-05",

@@ -3361,6 +3361,38 @@
    "recipe": "llamacpp",
    "status": "supported"
   },
+  "Uni-Merge-Qwen3.5-2B-DomainMix-16in1-1bit": {
+   "arch": "",
+   "detail": "recipe onebit does not serve a GGUF",
+   "file": "",
+   "file_type": null,
+   "recipe": "onebit",
+   "status": "non-text"
+  },
+  "Uni-Merge-Qwen3.5-2B-General-10in1-1bit": {
+   "arch": "",
+   "detail": "recipe onebit does not serve a GGUF",
+   "file": "",
+   "file_type": null,
+   "recipe": "onebit",
+   "status": "non-text"
+  },
+  "Uni-Merge-Qwen3.5-9B-DomainMix-16in1-1bit": {
+   "arch": "",
+   "detail": "recipe onebit does not serve a GGUF",
+   "file": "",
+   "file_type": null,
+   "recipe": "onebit",
+   "status": "non-text"
+  },
+  "Uni-Merge-Qwen3.5-9B-General-10in1-1bit": {
+   "arch": "",
+   "detail": "recipe onebit does not serve a GGUF",
+   "file": "",
+   "file_type": null,
+   "recipe": "onebit",
+   "status": "non-text"
+  },
   "VideoChat-Flash-Qwen2.5-7B-NPU": {
    "arch": "",
    "detail": "recipe ryzenai-llm does not serve a GGUF; below the 95 % same-top-1 bar: 88.641 % same top-1 (teacher-forced, 1,074 positions) against AMD's own 1.9 runtime (engine#3847)",
@@ -8923,6 +8955,50 @@
    "recipe": "llamacpp",
    "size": 0.18,
    "suggested": false
+  },
+  "Uni-Merge-Qwen3.5-2B-DomainMix-16in1-1bit": {
+   "checkpoint": "1bit-MONSTER/Uni-Merge-Qwen3.5-2B-DomainMix-16in1-GGUF:Uni-Merge-Qwen3.5-2B-DomainMix-16in1-Q8_0.gguf",
+   "labels": [
+    "chat",
+    "reasoning",
+    "tool-calling"
+   ],
+   "recipe": "onebit",
+   "size": 2.08,
+   "suggested": true
+  },
+  "Uni-Merge-Qwen3.5-2B-General-10in1-1bit": {
+   "checkpoint": "1bit-MONSTER/Uni-Merge-Qwen3.5-2B-General-10in1-GGUF:Uni-Merge-Qwen3.5-2B-General-10in1-Q8_0.gguf",
+   "labels": [
+    "chat",
+    "reasoning",
+    "tool-calling"
+   ],
+   "recipe": "onebit",
+   "size": 2.08,
+   "suggested": true
+  },
+  "Uni-Merge-Qwen3.5-9B-DomainMix-16in1-1bit": {
+   "checkpoint": "1bit-MONSTER/Uni-Merge-Qwen3.5-9B-DomainMix-16in1-GGUF:Uni-Merge-Qwen3.5-9B-DomainMix-16in1-Q8_0.gguf",
+   "labels": [
+    "chat",
+    "reasoning",
+    "tool-calling"
+   ],
+   "recipe": "onebit",
+   "size": 9.79,
+   "suggested": true
+  },
+  "Uni-Merge-Qwen3.5-9B-General-10in1-1bit": {
+   "checkpoint": "1bit-MONSTER/Uni-Merge-Qwen3.5-9B-General-10in1-GGUF:Uni-Merge-Qwen3.5-9B-General-10in1-Q8_0.gguf",
+   "labels": [
+    "chat",
+    "reasoning",
+    "tool-calling"
+   ],
+   "recipe": "onebit",
+   "size": 9.79,
+   "suggested": true
   },
   "VideoChat-Flash-Qwen2.5-7B-NPU": {
    "checkpoint": "amd/VideoChat-Flash-Qwen2_5-7B_InternVideo2-1B_rai_1.9.0_npu",

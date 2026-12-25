@@ -2044,6 +2044,16 @@
    "recipe": "llamacpp",
    "status": "supported"
   },
+  "Uni-Merge-Qwen3.5-0.8B-DomainMix-16in1-1bit": {
+   "arch": "",
+   "recipe": "onebit",
+   "status": "non-text"
+  },
+  "Uni-Merge-Qwen3.5-0.8B-General-10in1-1bit": {
+   "arch": "",
+   "recipe": "onebit",
+   "status": "non-text"
+  },
   "Uni-Merge-Qwen3.5-2B-DomainMix-16in1-1bit": {
    "arch": "",
    "recipe": "onebit",

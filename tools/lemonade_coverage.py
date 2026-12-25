@@ -242,6 +242,134 @@ ENTRY_QUALITY_NOTES = {
     "Qwen3-0.6B-HRX": "below the 95 % same-top-1 bar: 79.3 % (16 x 512 wikitext-2, mean KLD 0.140) "
                        "against the F32-activation reference built from the BF16 unsloth/Qwen3-0.6B-GGUF; "
                        "99.7 % BF16-default control (engine#3847)",
+    # engine#3847 #3741 arm (b) slice S row #12 measured 2026-12-25 on
+    # IFM/K2-Horizon-0.9B-GGUF@8935f25e : K2-Horizon-1B-Q4_K_M.gguf (666,184,064 B, sha256 78bff592...):
+    # build-mb instrument (fork eaa35a3bc, CPU -t 4), 16 x 512 wikitext-2; same top-1 82.475 % +- 0.595
+    # (4,096 scored positions; binomial SE 0.594; 95 % Wilson 81.280-83.609), mean KLD 0.106858 +- 0.002104,
+    # max 2.496626, RMS dp 8.166 +- 0.239 %, PPL(Q) 17.267651 vs base 15.390819 (ratio 1.121945 +- 0.008505)
+    # against the F32-activation reference built from the BF16 IFM/K2-Horizon-0.9B-GGUF; BF16-default
+    # control 99.534 % +- 0.107 (KLD 0.000049). The same file is served as K2-Horizon-0.9B-GGUF (llamacpp)
+    # and K2-Horizon-0.9B-HRX (llamacpp-hrx); both rows carry it.
+    "K2-Horizon-0.9B-GGUF": "below the 95 % same-top-1 bar: 82.5 % (16 x 512 wikitext-2, mean KLD 0.1069) "
+                             "against the F32-activation reference built from the BF16 IFM/K2-Horizon-0.9B-GGUF; "
+                             "99.5 % BF16-default control (engine#3847)",
+    "K2-Horizon-0.9B-HRX": "below the 95 % same-top-1 bar: 82.5 % (16 x 512 wikitext-2, mean KLD 0.1069) "
+                            "against the F32-activation reference built from the BF16 IFM/K2-Horizon-0.9B-GGUF; "
+                            "99.5 % BF16-default control (engine#3847)",
+    # engine#3847 #3741 arm (b) slice S row #13 measured 2026-12-25 on
+    # OpenBMB/MiniCPM5-1B-GGUF@5385560d : MiniCPM5-1B-Q4_K_M.gguf (688,065,920 B, sha256 81b64d05...):
+    # official openbmb/MiniCPM5-1B@ac83f813 BF16 safetensors converted to BF16 GGUF with fork eaa35a3bc;
+    # build-mb instrument, 16 x 512 wikitext-2, CPU -t 4, tokenizer.ggml.add_bos_token=false override to
+    # match official tokenizer_config/row (converter had written true from the tokenizer post_processor); same
+    # top-1 80.368 % +- 0.622 (4,096 scored positions; 95 % Wilson 79.123-81.556), mean KLD 0.106700 +- 0.003105,
+    # max 10.087490, RMS dp 6.641 +- 0.212 %, PPL(Q) 31.680205 vs base 29.078699 (ratio 1.089464 +- 0.009485);
+    # BF16-default control 99.632 % +- 0.095 (KLD 0.000064). Same file served as MiniCPM5-1B-GGUF (llamacpp)
+    # and MiniCPM5-1B-HRX (llamacpp-hrx); both rows carry it.
+    "MiniCPM5-1B-GGUF": "below the 95 % same-top-1 bar: 80.4 % (16 x 512 wikitext-2, mean KLD 0.1067) "
+                         "against the F32-activation reference built from the official BF16 openbmb/MiniCPM5-1B "
+                         "converted to GGUF; 99.6 % BF16-default control (engine#3847)",
+    "MiniCPM5-1B-HRX": "below the 95 % same-top-1 bar: 80.4 % (16 x 512 wikitext-2, mean KLD 0.1067) "
+                        "against the F32-activation reference built from the official BF16 openbmb/MiniCPM5-1B "
+                        "converted to GGUF; 99.6 % BF16-default control (engine#3847)",
+    # engine#3847 #3741 arm (b) slice S row #14 measured 2026-12-25 on
+    # LiquidAI/LFM2-1.2B-GGUF@5399e76c : LFM2-1.2B-Q4_K_M.gguf (730,893,248 B, sha256 55175400...):
+    # official LiquidAI/LFM2-1.2B@40f3da0d BF16 safetensors (148/148 BF16) converted to BF16 GGUF with
+    # fork eaa35a3bc; build-mb instrument, 16 x 512 wikitext-2, CPU -t 4; same top-1 88.701 % +- 0.496
+    # (4,096 scored positions; 95 % Wilson 87.695-89.634), mean KLD 0.039714 +- 0.000877, max 1.487391,
+    # RMS dp 4.740 +- 0.209 %, PPL(Q) 16.721911 vs base 16.384596 (ratio 1.020587 +- 0.005081);
+    # BF16-default control 99.632 % +- 0.095 (KLD 0.000031). Same file served as LFM2-1.2B-GGUF (llamacpp)
+    # and LFM2-1.2B-HRX (llamacpp-hrx); both rows carry it.
+    "LFM2-1.2B-GGUF": "below the 95 % same-top-1 bar: 88.7 % (16 x 512 wikitext-2, mean KLD 0.0397) "
+                       "against the F32-activation reference built from the official BF16 LiquidAI/LFM2-1.2B "
+                       "converted to GGUF; 99.6 % BF16-default control (engine#3847)",
+    "LFM2-1.2B-HRX": "below the 95 % same-top-1 bar: 88.7 % (16 x 512 wikitext-2, mean KLD 0.0397) "
+                      "against the F32-activation reference built from the official BF16 LiquidAI/LFM2-1.2B "
+                      "converted to GGUF; 99.6 % BF16-default control (engine#3847)",
+    # engine#3847 #3741 arm (b) slice S row #15 measured 2026-12-25 on
+    # LiquidAI/LFM2.5-1.2B-Instruct-GGUF@8ed28802 : LFM2.5-1.2B-Instruct-Q4_K_M.gguf (730,895,168 B, sha256 b1b3de11...):
+    # official BF16 GGUF LiquidAI/LFM2.5-1.2B-Instruct-GGUF@8ed28802 (LFM2.5-1.2B-Instruct-BF16.gguf
+    # 2,343,326,528 B, sha256 3d80914b...); build-mb instrument (fork eaa35a3bc), 16 x 512 wikitext-2, CPU -t 4;
+    # same top-1 83.162 % +- 0.586 (4,096 scored positions; 95 % Wilson 81.985-84.277), mean KLD 0.103993 +- 0.002444,
+    # max 3.204681, RMS dp 6.996 +- 0.204 %, PPL(Q) 22.442102 vs base 20.174972 (ratio 1.112373 +- 0.009733);
+    # BF16-default control 99.461 % +- 0.115 (KLD 0.000064). Same file served as LFM2.5-1.2B-Instruct-GGUF
+    # (llamacpp) and LFM2.5-1.2B-Instruct-HRX (llamacpp-hrx); both rows carry it.
+    "LFM2.5-1.2B-Instruct-GGUF": "below the 95 % same-top-1 bar: 83.2 % (16 x 512 wikitext-2, mean KLD 0.1040) "
+                                  "against the F32-activation reference built from the official BF16 "
+                                  "LiquidAI/LFM2.5-1.2B-Instruct-GGUF; 99.5 % BF16-default control (engine#3847)",
+    "LFM2.5-1.2B-Instruct-HRX": "below the 95 % same-top-1 bar: 83.2 % (16 x 512 wikitext-2, mean KLD 0.1040) "
+                                 "against the F32-activation reference built from the official BF16 "
+                                 "LiquidAI/LFM2.5-1.2B-Instruct-GGUF; 99.5 % BF16-default control (engine#3847)",
+    # engine#3847 #3741 arm (b) slice S row #16 measured 2026-12-25 on
+    # unsloth/Llama-3.2-1B-Instruct-GGUF@b69aef11 : Llama-3.2-1B-Instruct-UD-Q4_K_XL.gguf (834,203,680 B, sha256 bb1e3013...):
+    # official meta-llama/Llama-3.2-1B-Instruct@92131767 is gated manual (raw config/README/tokenizer HTTP 401); worklist
+    # BF16 source unsloth/Llama-3.2-1B-Instruct-BF16.gguf 2,479,595,264 B sha256 f5d05e90...; build-mb instrument
+    # (fork eaa35a3bc), 16 x 512 wikitext-2, CPU -t 4; same top-1 91.397 % +- 0.439 (4,096 scored positions; 95 %
+    # Wilson 90.499-92.217), mean KLD 0.028303 +- 0.000727, max 1.424737, RMS dp 4.230 +- 0.162 %, PPL(Q)
+    # 16.361198 vs base 15.874637 (ratio 1.030650 +- 0.004333); BF16-default control 99.779 % +- 0.073 (KLD
+    # 0.000024). Same file served as Llama-3.2-1B-Instruct-GGUF (llamacpp) and Llama-3.2-1B-Instruct-HRX (llamacpp-hrx).
+    "Llama-3.2-1B-Instruct-GGUF": "below the 95 % same-top-1 bar: 91.4 % (16 x 512 wikitext-2, mean KLD 0.0283) "
+                                   "against the F32-activation reference built from the BF16 "
+                                   "unsloth/Llama-3.2-1B-Instruct-GGUF; 99.8 % BF16-default control (engine#3847)",
+    "Llama-3.2-1B-Instruct-HRX": "below the 95 % same-top-1 bar: 91.4 % (16 x 512 wikitext-2, mean KLD 0.0283) "
+                                  "against the F32-activation reference built from the BF16 "
+                                  "unsloth/Llama-3.2-1B-Instruct-GGUF; 99.8 % BF16-default control (engine#3847)",
+    # engine#3847 #3741 arm (b) slice L row #66 measured 2026-12-25 on
+    # unsloth/Qwen3-14B-GGUF@a04a82c4 : Qwen3-14B-Q4_0.gguf (8,543,001,984 B, sha256 009f54ff...):
+    # official Qwen/Qwen3-14B@40c069824f4251a91eefaf281ebe4c544efd3e18 (ungated; config, generation config,
+    # tokenizer.json/config, README saved); BF16 source unsloth/Qwen3-14B-GGUF@a04a82c4 :
+    # Qwen3-14B-BF16.gguf 29,543,424,160 B sha256 1d12adb9...; build-mb instrument (fork eaa35a3bc), 16 x 512
+    # wikitext-2, CPU -t 4; same top-1 90.074 % +- 0.468 (4,096 scored positions; 95 % Wilson
+    # 89.120-90.952), mean KLD 0.052389 +- 0.001947, max 3.782355, RMS dp 7.186 +- 0.289 %, PPL(Q)
+    # 10.419935 vs base 10.249017 (ratio 1.016677 +- 0.007304); BF16-default control 99.828 % +- 0.065
+    # (KLD 0.000020). Same file served as Qwen3-14B-GGUF (llamacpp) and Qwen3-14B-HRX (llamacpp-hrx).
+    "Qwen3-14B-GGUF": "below the 95 % same-top-1 bar: 90.1 % (16 x 512 wikitext-2, mean KLD 0.0524) "
+                      "against the F32-activation reference built from the BF16 unsloth/Qwen3-14B-GGUF; "
+                      "99.8 % BF16-default control (engine#3847)",
+    "Qwen3-14B-HRX": "below the 95 % same-top-1 bar: 90.1 % (16 x 512 wikitext-2, mean KLD 0.0524) "
+                     "against the F32-activation reference built from the BF16 unsloth/Qwen3-14B-GGUF; "
+                     "99.8 % BF16-default control (engine#3847)",
+    # engine#3847 #3741 arm (b) slice S row #17 measured 2026-12-25 on
+    # OpenBMB/MiniCPM-V-4.6-gguf@ac0c3e02 : MiniCPM-V-4_6-Q4_K_M.gguf (529,101,504 B, sha256 6b0c7496...):
+    # official openbmb/MiniCPM-V-4.6@97328f3c model.safetensors is BF16 (779/779 tensors); text tower
+    # qwen3_5_text converted to BF16 GGUF with fork eaa35a3bc (284 tensors, 1.51G, sha256 915c48e4...);
+    # build-mb instrument, 16 x 512 wikitext-2, CPU -t 4; same top-1 85.907 % +- 0.545 (4,096 scored positions;
+    # 95 % Wilson 84.808-86.939), mean KLD 0.077684 +- 0.002074, max 2.894770, RMS dp 6.973 +- 0.289 %, PPL(Q)
+    # 18.418436 vs base 17.917924 (ratio 1.027934 +- 0.007612); BF16-default control 99.657 % +- 0.092 (KLD
+    # 0.000041). Same file served as MiniCPM-V-4.6-GGUF (llamacpp) and MiniCPM-V-4.6-HRX (llamacpp-hrx).
+    "MiniCPM-V-4.6-GGUF": "below the 95 % same-top-1 bar: 85.9 % (16 x 512 wikitext-2, mean KLD 0.0777) "
+                           "against the F32-activation reference built from the official BF16 "
+                           "openbmb/MiniCPM-V-4.6 text tower converted to GGUF; 99.7 % BF16-default control (engine#3847)",
+    "MiniCPM-V-4.6-HRX": "below the 95 % same-top-1 bar: 85.9 % (16 x 512 wikitext-2, mean KLD 0.0777) "
+                          "against the F32-activation reference built from the official BF16 "
+                          "openbmb/MiniCPM-V-4.6 text tower converted to GGUF; 99.7 % BF16-default control (engine#3847)",
+    # engine#3847 #3741 arm (b) slice S row #18 measured 2026-12-25 on
+    # openbmb/MiniCPM-V-4.6-Thinking-gguf@ef64beee : MiniCPM-V-4_6-Thinking-Q4_K_M.gguf (529,101,536 B, sha256 2d15cea0...):
+    # official openbmb/MiniCPM-V-4.6-Thinking@83a18398 model.safetensors is BF16 (779/779 tensors); text tower
+    # qwen3_5_text converted to BF16 GGUF with fork eaa35a3bc (284 tensors, 1.5G, sha256 263b1384...); build-mb
+    # instrument, 16 x 512 wikitext-2, CPU -t 4; same top-1 86.127 % +- 0.541 (4,096 scored positions; 95 % Wilson
+    # 85.035-87.152), mean KLD 0.070859 +- 0.002046, max 4.279704, RMS dp 6.641 +- 0.309 %, PPL(Q) 18.452909 vs
+    # base 17.614714 (ratio 1.047585 +- 0.007373); BF16-default control 99.706 % +- 0.085 (KLD 0.000040). Same
+    # file served as MiniCPM-V-4.6-Thinking-GGUF (llamacpp) and MiniCPM-V-4.6-Thinking-HRX (llamacpp-hrx).
+    "MiniCPM-V-4.6-Thinking-GGUF": "below the 95 % same-top-1 bar: 86.1 % (16 x 512 wikitext-2, mean KLD 0.0709) "
+                                    "against the F32-activation reference built from the official BF16 "
+                                    "openbmb/MiniCPM-V-4.6-Thinking text tower converted to GGUF; 99.7 % BF16-default control (engine#3847)",
+    "MiniCPM-V-4.6-Thinking-HRX": "below the 95 % same-top-1 bar: 86.1 % (16 x 512 wikitext-2, mean KLD 0.0709) "
+                                   "against the F32-activation reference built from the official BF16 "
+                                   "openbmb/MiniCPM-V-4.6-Thinking text tower converted to GGUF; 99.7 % BF16-default control (engine#3847)",
+    # engine#3847 #3741 arm (b) slice S row #20 measured 2026-12-25 on
+    # LiquidAI/LFM3-1.7B-GGUF@cd0c74c5 : LFM3-1.7B-Q4_K_M.gguf (1,099,627,808 B, sha256 3793e1e6...):
+    # official LiquidAI/LFM3-1.7B@f72dfe95 BF16 safetensors (286/286 BF16) and official BF16 GGUF
+    # LFM3-1.7B-BF16.gguf 3,466,626,336 B sha256 39158a79...; build-mb instrument (fork eaa35a3bc), 16 x 512
+    # wikitext-2, CPU -t 4; same top-1 82.745 % +- 0.592 (4,096 scored positions; 95 % Wilson 81.557-83.871),
+    # mean KLD 0.117355 +- 0.003289, max 6.117068, RMS dp 6.707 +- 0.264 %, PPL(Q) 25.492266 vs base 24.002134
+    # (ratio 1.062083 +- 0.009289); BF16-default control 99.412 % +- 0.120 (KLD 0.000148). Same file served as
+    # LFM3-1.7B-GGUF (llamacpp) and LFM3-1.7B-HRX (llamacpp-hrx); LFM3-1.7B-Loom uses a different repo/file.
+    "LFM3-1.7B-GGUF": "below the 95 % same-top-1 bar: 82.7 % (16 x 512 wikitext-2, mean KLD 0.1174) "
+                      "against the F32-activation reference built from the official BF16 LiquidAI/LFM3-1.7B-GGUF; "
+                      "99.4 % BF16-default control (engine#3847)",
+    "LFM3-1.7B-HRX": "below the 95 % same-top-1 bar: 82.7 % (16 x 512 wikitext-2, mean KLD 0.1174) "
+                     "against the F32-activation reference built from the official BF16 LiquidAI/LFM3-1.7B-GGUF; "
+                     "99.4 % BF16-default control (engine#3847)",
     "ZAYA1-8B-1bit": "below the 95 % same-top-1 bar: 69.3 % (16 x 512 wikitext-2, mean KLD 0.5722) for "
                      "1bit-MONSTER/ZAYA1-8B-GGUF:zaya1-8b-Q4_K_M.gguf against 1bit-MONSTER/ZAYA1-8B-GGUF:"
                      "zaya1-8b-f16.gguf (engine#3847)",
@@ -317,6 +445,31 @@ ENTRY_QUALITY_NOTES = {
                       "against AMD's own 1.9 runtime (engine#3847)",
     "Qwen3-8B-NPU": "below the 95 % same-top-1 bar: 92.485 % same top-1 (teacher-forced, 1,344 positions) "
                       "against AMD's own 1.9 runtime (engine#3847)",
+    # engine#3847 #3741 arm (b) slice M row 1 measured 2026-12-25 on
+    # Qwen/Qwen3-8B-GGUF@7c41481f57cb95916b40956ab2f0b139b296d974 : Qwen3-8B-Q4_K_M.gguf (5,027,783,488 B, sha256 d98cdcbd...):
+    # official Qwen/Qwen3-8B@b968826d9c46dd6066d109eabc6255188de91218 (ungated source checked); BF16 source
+    # unsloth/Qwen3-8B-GGUF@a6adef130ffb23ddaf1a62fec9dced968c9bc482 : Qwen3-8B-BF16.gguf 16,388,044,384 B sha256 5e416a20...;
+    # build-mb instrument (fork eaa35a3bc), 16 x 512 wikitext-2, CPU -t 4; same top-1 91.667 % +- 0.433 (4,096 scored
+    # positions; 95 % Wilson 90.781-92.475), mean KLD 0.042063 +- 0.002847, max 7.999084, RMS dp 6.413 +- 0.319 %,
+    # PPL(Q) 11.909079 vs base 11.422981 (ratio 1.042554 +- 0.006529); BF16-default control 99.681 % +- 0.088 (KLD
+    # 0.000030). Catalogue row Qwen3-8B-HRX (llamacpp-hrx) resolves to this file; Qwen3-8B-GGUF/Qwen3-8B-Loom use other files.
+    "Qwen3-8B-HRX": "below the 95 % same-top-1 bar: 91.7 % (16 x 512 wikitext-2, mean KLD 0.0421) "
+                    "against the F32-activation reference built from the BF16 "
+                    "unsloth/Qwen3-8B-GGUF; 99.7 % BF16-default control (engine#3847)",
+    # engine#3847 #3741 arm (b) slice M row 2 measured 2026-12-25 on
+    # unsloth/granite-4.0-h-tiny-GGUF@56b37fdc52891304726c4a0a8b140dd1fc1582d5 : granite-4.0-h-tiny-Q4_K_M.gguf
+    # (4,254,815,392 B, sha256 d9baffe0...): official ibm-granite/granite-4.0-h-tiny@791e0d3d28c86e106c9b6e0b4cecdee0375b6124
+    # (ungated apache-2.0) checked; BF16 source same unsloth repo/rev : granite-4.0-h-tiny-BF16.gguf 13,891,206,336 B
+    # sha256 c71f405f...; build-mb instrument (fork eaa35a3bc), 16 x 512 wikitext-2, CPU -t 4; same top-1 89.877 % +-
+    # 0.472 (4,096 scored positions; 95 % Wilson 88.916-90.764), mean KLD 0.045071 +- 0.001858, max 3.653137, RMS dp
+    # 5.975 +- 0.318 %, PPL(Q) 9.509884 vs base 9.346882 (ratio 1.017439 +- 0.005714); BF16-default control 98.775 % +-
+    # 0.172 (KLD 0.001169). Same file served as granite-4.0-h-tiny-GGUF (llamacpp) and granite-4.0-h-tiny-HRX (llamacpp-hrx).
+    "granite-4.0-h-tiny-GGUF": "below the 95 % same-top-1 bar: 89.9 % (16 x 512 wikitext-2, mean KLD 0.0451) "
+                                "against the F32-activation reference built from the BF16 "
+                                "unsloth/granite-4.0-h-tiny-GGUF; 98.8 % BF16-default control (engine#3847)",
+    "granite-4.0-h-tiny-HRX": "below the 95 % same-top-1 bar: 89.9 % (16 x 512 wikitext-2, mean KLD 0.0451) "
+                               "against the F32-activation reference built from the BF16 "
+                               "unsloth/granite-4.0-h-tiny-GGUF; 98.8 % BF16-default control (engine#3847)",
     # engine#3847 #3860 VideoChat-Flash-Qwen2.5-7B-NPU: VLM pack, text tower only. AMD's OGA embedding.onnx
     # demands image_features even for text-only prompts, so the text-only reference used a temporary
     # Gather(embed_tokens.weight, input_ids) graph with the pack's own weights (no images; restored/removed).
@@ -1505,6 +1658,48 @@ def self_test():
                                  "BF16-default control", "engine#3847"),
             "Qwen3-0.6B-HRX": ("below the 95 % same-top-1 bar", "79.3 %", "0.140", "99.7 %",
                                 "BF16-default control", "engine#3847"),
+            "K2-Horizon-0.9B-GGUF": ("below the 95 % same-top-1 bar", "82.5 %", "0.1069", "99.5 %",
+                                      "BF16-default control", "engine#3847"),
+            "K2-Horizon-0.9B-HRX": ("below the 95 % same-top-1 bar", "82.5 %", "0.1069", "99.5 %",
+                                     "BF16-default control", "engine#3847"),
+            "MiniCPM5-1B-GGUF": ("below the 95 % same-top-1 bar", "80.4 %", "0.1067", "99.6 %",
+                                  "BF16-default control", "engine#3847"),
+            "MiniCPM5-1B-HRX": ("below the 95 % same-top-1 bar", "80.4 %", "0.1067", "99.6 %",
+                                 "BF16-default control", "engine#3847"),
+            "LFM2-1.2B-GGUF": ("below the 95 % same-top-1 bar", "88.7 %", "0.0397", "99.6 %",
+                               "BF16-default control", "engine#3847"),
+            "LFM2-1.2B-HRX": ("below the 95 % same-top-1 bar", "88.7 %", "0.0397", "99.6 %",
+                              "BF16-default control", "engine#3847"),
+            "LFM2.5-1.2B-Instruct-GGUF": ("below the 95 % same-top-1 bar", "83.2 %", "0.1040", "99.5 %",
+                                           "BF16-default control", "engine#3847"),
+            "LFM2.5-1.2B-Instruct-HRX": ("below the 95 % same-top-1 bar", "83.2 %", "0.1040", "99.5 %",
+                                          "BF16-default control", "engine#3847"),
+            "Llama-3.2-1B-Instruct-GGUF": ("below the 95 % same-top-1 bar", "91.4 %", "0.0283", "99.8 %",
+                                            "BF16-default control", "engine#3847"),
+            "Llama-3.2-1B-Instruct-HRX": ("below the 95 % same-top-1 bar", "91.4 %", "0.0283", "99.8 %",
+                                           "BF16-default control", "engine#3847"),
+            "Qwen3-14B-GGUF": ("below the 95 % same-top-1 bar", "90.1 %", "0.0524", "99.8 %",
+                               "BF16-default control", "engine#3847"),
+            "Qwen3-14B-HRX": ("below the 95 % same-top-1 bar", "90.1 %", "0.0524", "99.8 %",
+                              "BF16-default control", "engine#3847"),
+            "MiniCPM-V-4.6-GGUF": ("below the 95 % same-top-1 bar", "85.9 %", "0.0777", "99.7 %",
+                                    "BF16-default control", "engine#3847"),
+            "MiniCPM-V-4.6-HRX": ("below the 95 % same-top-1 bar", "85.9 %", "0.0777", "99.7 %",
+                                   "BF16-default control", "engine#3847"),
+            "MiniCPM-V-4.6-Thinking-GGUF": ("below the 95 % same-top-1 bar", "86.1 %", "0.0709", "99.7 %",
+                                             "BF16-default control", "engine#3847"),
+            "MiniCPM-V-4.6-Thinking-HRX": ("below the 95 % same-top-1 bar", "86.1 %", "0.0709", "99.7 %",
+                                            "BF16-default control", "engine#3847"),
+            "Qwen3-8B-HRX": ("below the 95 % same-top-1 bar", "91.7 %", "0.0421", "99.7 %",
+                              "BF16-default control", "engine#3847"),
+            "granite-4.0-h-tiny-GGUF": ("below the 95 % same-top-1 bar", "89.9 %", "0.0451", "98.8 %",
+                                         "BF16-default control", "engine#3847"),
+            "granite-4.0-h-tiny-HRX": ("below the 95 % same-top-1 bar", "89.9 %", "0.0451", "98.8 %",
+                                        "BF16-default control", "engine#3847"),
+            "LFM3-1.7B-GGUF": ("below the 95 % same-top-1 bar", "82.7 %", "0.1174", "99.4 %",
+                               "BF16-default control", "engine#3847"),
+            "LFM3-1.7B-HRX": ("below the 95 % same-top-1 bar", "82.7 %", "0.1174", "99.4 %",
+                              "BF16-default control", "engine#3847"),
             "ZAYA1-8B-1bit": ("below the 95 % same-top-1 bar", "69.3 %", "0.5722"),
             "ZAYA1-8B-PM-1bit": ("below the 95 % same-top-1 bar", "69.3 %", "0.5722"),
             "nomic-embed-text-v1-GGUF": ("below the 0.999 embedding cosine bar", "0.837", "0.864",

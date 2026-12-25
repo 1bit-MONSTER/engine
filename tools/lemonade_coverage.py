@@ -228,6 +228,20 @@ ENTRY_QUALITY_NOTES = {
                                      "mean KLD 0.0491) against the method-B F32-activation reference built from "
                                      "the BF16 unsloth/Qwen3.8-27B-GGUF with build-mb-parse (eaa35a3bc + "
                                      "parse_special) (engine#3847)",
+    # engine#3847 #3741 arm (b) slice S row #18 measured 2026-12-25 on
+    # openbmb/MiniCPM-V-4.6-Thinking-gguf@ef64beee : MiniCPM-V-4_6-Thinking-Q4_K_M.gguf (529,101,536 B, sha256 2d15cea0...):
+    # official openbmb/MiniCPM-V-4.6-Thinking@83a18398 model.safetensors is BF16 (779/779 tensors); text tower
+    # qwen3_5_text converted to BF16 GGUF with fork eaa35a3bc (284 tensors, 1.5G, sha256 263b1384...); build-mb
+    # instrument, 16 x 512 wikitext-2, CPU -t 4; same top-1 86.127 % +- 0.541 (4,096 scored positions; 95 % Wilson
+    # 85.035-87.152), mean KLD 0.070859 +- 0.002046, max 4.279704, RMS dp 6.641 +- 0.309 %, PPL(Q) 18.452909 vs
+    # base 17.614714 (ratio 1.047585 +- 0.007373); BF16-default control 99.706 % +- 0.085 (KLD 0.000040). Same
+    # file served as MiniCPM-V-4.6-Thinking-GGUF (llamacpp) and MiniCPM-V-4.6-Thinking-HRX (llamacpp-hrx).
+    "MiniCPM-V-4.6-Thinking-GGUF": "below the 95 % same-top-1 bar: 86.1 % (16 x 512 wikitext-2, mean KLD 0.0709) "
+                                    "against the F32-activation reference built from the official BF16 "
+                                    "openbmb/MiniCPM-V-4.6-Thinking text tower converted to GGUF; 99.7 % BF16-default control (engine#3847)",
+    "MiniCPM-V-4.6-Thinking-HRX": "below the 95 % same-top-1 bar: 86.1 % (16 x 512 wikitext-2, mean KLD 0.0709) "
+                                   "against the F32-activation reference built from the official BF16 "
+                                   "openbmb/MiniCPM-V-4.6-Thinking text tower converted to GGUF; 99.7 % BF16-default control (engine#3847)",
     "ZAYA1-8B-1bit": "below the 95 % same-top-1 bar: 69.3 % (16 x 512 wikitext-2, mean KLD 0.5722) for "
                      "1bit-MONSTER/ZAYA1-8B-GGUF:zaya1-8b-Q4_K_M.gguf against 1bit-MONSTER/ZAYA1-8B-GGUF:"
                      "zaya1-8b-f16.gguf (engine#3847)",
@@ -1487,6 +1501,10 @@ def self_test():
                                "teacher-forced, 1,344 positions", "AMD's own 1.9 runtime", "engine#3847"),
             "Qwen3.8-Flash-Next-Halogen": ("below the 95 % same-top-1 bar", "89.9 %", "0.1844"),
             "Qwen3.6-35B-A3B-Strata": ("below the 95 % same-top-1 bar", "94.8 %", "0.0146"),
+            "MiniCPM-V-4.6-Thinking-GGUF": ("below the 95 % same-top-1 bar", "86.1 %", "0.0709", "99.7 %",
+                                             "BF16-default control", "engine#3847"),
+            "MiniCPM-V-4.6-Thinking-HRX": ("below the 95 % same-top-1 bar", "86.1 %", "0.0709", "99.7 %",
+                                            "BF16-default control", "engine#3847"),
             "ZAYA1-8B-1bit": ("below the 95 % same-top-1 bar", "69.3 %", "0.5722"),
             "ZAYA1-8B-PM-1bit": ("below the 95 % same-top-1 bar", "69.3 %", "0.5722"),
             "nomic-embed-text-v1-GGUF": ("below the 0.999 embedding cosine bar", "0.837", "0.864",

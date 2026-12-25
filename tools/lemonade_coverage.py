@@ -400,6 +400,22 @@ ENTRY_QUALITY_NOTES = {
     "gpt-oss-20b-Loom": "below the 95 % same-top-1 bar: 54.7 % (16 x 512 wikitext-2, mean KLD 0.2794) "
                         "against the F16 reference gpt-oss-20b-F16.gguf (reference = F16, no BF16 published; "
                         "100.0 % F16 self-control) (engine#3847)",
+    # engine#3847 #3741 arm (b) slice S row #22 measured 2026-12-25 on
+    # unsloth/Qwen3-1.7B-GGUF@d7f544ee : Qwen3-1.7B-Q4_0.gguf (1,056,782,912 B, sha256 c876f159...):
+    # official Qwen/Qwen3-1.7B@70d244cc (ungated apache-2.0; Qwen3ForCausalLM 28 layers/hidden 2048/
+    # 16:8 heads/vocab 151936/ctx 40960; official safetensors BF16 310/310) checked; BF16 source
+    # unsloth/Qwen3-1.7B-GGUF@d7f544ee : Qwen3-1.7B-BF16.gguf 3,447,349,568 B sha256 3412cc86...;
+    # build-mb instrument (fork eaa35a3bc), 16 x 512 wikitext-2, CPU -t 4; same top-1 85.000 % +- 0.559
+    # (4,096 scored positions; 95 % Wilson 83.874-86.061), mean KLD 0.116902 +- 0.004099, max 6.780231,
+    # RMS dp 9.303 +- 0.316 %, PPL(Q) 21.332559 vs base 19.062531 (ratio 1.119083 +- 0.012854);
+    # BF16-default control 99.706 % +- 0.085 (KLD 0.000044). Same file served as Qwen3-1.7B-GGUF (llamacpp)
+    # and Qwen3-1.7B-HRX (llamacpp-hrx); both rows carry it; Qwen3-1.7B-Loom uses another file.
+    "Qwen3-1.7B-GGUF": "below the 95 % same-top-1 bar: 85.0 % (16 x 512 wikitext-2, mean KLD 0.1169) "
+                        "against the F32-activation reference built from the BF16 unsloth/Qwen3-1.7B-GGUF; "
+                        "99.7 % BF16-default control (engine#3847)",
+    "Qwen3-1.7B-HRX": "below the 95 % same-top-1 bar: 85.0 % (16 x 512 wikitext-2, mean KLD 0.1169) "
+                       "against the F32-activation reference built from the BF16 unsloth/Qwen3-1.7B-GGUF; "
+                       "99.7 % BF16-default control (engine#3847)",
     "ZAYA1-8B-1bit": "below the 95 % same-top-1 bar: 69.3 % (16 x 512 wikitext-2, mean KLD 0.5722) for "
                      "1bit-MONSTER/ZAYA1-8B-GGUF:zaya1-8b-Q4_K_M.gguf against 1bit-MONSTER/ZAYA1-8B-GGUF:"
                      "zaya1-8b-f16.gguf (engine#3847)",
@@ -1752,6 +1768,10 @@ def self_test():
                                   "100.0 % F16 self-control", "engine#3847"),
             "gpt-oss-20b-Loom": ("below the 95 % same-top-1 bar", "54.7 %", "0.2794", "F16",
                                    "100.0 % F16 self-control", "engine#3847"),
+            "Qwen3-1.7B-GGUF": ("below the 95 % same-top-1 bar", "85.0 %", "0.1169", "99.7 %",
+                                "BF16-default control", "engine#3847"),
+            "Qwen3-1.7B-HRX": ("below the 95 % same-top-1 bar", "85.0 %", "0.1169", "99.7 %",
+                               "BF16-default control", "engine#3847"),
             "ZAYA1-8B-1bit": ("below the 95 % same-top-1 bar", "69.3 %", "0.5722"),
             "ZAYA1-8B-PM-1bit": ("below the 95 % same-top-1 bar", "69.3 %", "0.5722"),
             "nomic-embed-text-v1-GGUF": ("below the 0.999 embedding cosine bar", "0.837", "0.864",

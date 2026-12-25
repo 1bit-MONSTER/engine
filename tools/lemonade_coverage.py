@@ -781,6 +781,24 @@ ENTRY_QUALITY_NOTES = {
     "LFM2-8B-A1B-HRX": "below the 95 % same-top-1 bar: 75.6 % (16 x 512 wikitext-2, mean KLD 0.2343) "
                        "against the F32-activation reference built from the official BF16 "
                        "LiquidAI/LFM2-8B-A1B converted to GGUF; 93.2 % BF16-default control (also below bar; engine#3847)",
+    # engine#3847 #3741 arm (b) slice M row #59 measured 2026-12-25 on
+    # IFM/K2-Horizon-7B-GGUF@e8af51bf : K2-Horizon-7B-Q4_K_M.gguf (5,592,217,984 B, sha256 eb89c15a...;
+    # identical LFS oid at catalogue rev d263b697): official IFM/K2-Horizon-7B@5f69be4e0de6f98024536b997f19ec19b547d852
+    # (ungated apache-2.0) checked; k2_horizon / K2HorizonForCausalLM dense: hidden 4096, 36 layers, 32:8 heads,
+    # head_dim 128, ffn 12288, vocab 250624, ctx 524288, layernorm_num_groups 4, tie false, bos 0, eos 1;
+    # BF16 source same official IFM GGUF repo/rev : K2-Horizon-7B-BF16.gguf 18,010,413,440 B sha256 088c5d08...
+    # (real BF16 GGUF, no conversion); build-mb instrument (fork eaa35a3bc), 16 x 512 wikitext-2, CPU -t 4;
+    # same top-1 85.515 % +- 0.551 (4,096 scored positions; 95 % Wilson 84.404-86.560), mean KLD 0.073102 +-
+    # 0.001856, max 2.397851, RMS dp 6.899 +- 0.227 %, PPL(Q) 12.564498 vs base 11.898483 (ratio 1.055975 +-
+    # 0.007064); BF16-default control 99.534 % +- 0.107 (KLD 0.000189) PASS. Raw wikitext arm (no chat template);
+    # tokenizer 281,810/281,810 wiki IDs equal official for row and BF16. Same file served as
+    # K2-Horizon-7B-GGUF (llamacpp) and K2-Horizon-7B-HRX (llamacpp-hrx).
+    "K2-Horizon-7B-GGUF": "below the 95 % same-top-1 bar: 85.5 % (16 x 512 wikitext-2, mean KLD 0.0731) "
+                          "against the F32-activation reference built from the BF16 "
+                          "IFM/K2-Horizon-7B-GGUF; 99.5 % BF16-default control (engine#3847)",
+    "K2-Horizon-7B-HRX": "below the 95 % same-top-1 bar: 85.5 % (16 x 512 wikitext-2, mean KLD 0.0731) "
+                         "against the F32-activation reference built from the BF16 "
+                         "IFM/K2-Horizon-7B-GGUF; 99.5 % BF16-default control (engine#3847)",
     # engine#3847 #3741 arm (b) slice M row #60 measured 2026-12-25 on
     # ornith-ai/Ornith-1.5-9B-GGUF@abdd624b12ebf020b767fff532ff44fe552b28c3 : Ornith-1.5-9B-Q4_K_M.gguf
     # (5,780,090,816 B, sha256 70c11219...): official ornith-ai/Ornith-1.5-9B@489cb97981b8654bcfcf30ce1f94ed1b62e07b53
@@ -2156,6 +2174,10 @@ def self_test():
                                  "BF16-default control", "also below bar", "engine#3847"),
             "LFM2-8B-A1B-HRX": ("below the 95 % same-top-1 bar", "75.6 %", "0.2343", "93.2 %",
                                 "BF16-default control", "also below bar", "engine#3847"),
+            "K2-Horizon-7B-GGUF": ("below the 95 % same-top-1 bar", "85.5 %", "0.0731", "99.5 %",
+                                   "BF16-default control", "engine#3847"),
+            "K2-Horizon-7B-HRX": ("below the 95 % same-top-1 bar", "85.5 %", "0.0731", "99.5 %",
+                                  "BF16-default control", "engine#3847"),
             "Ornith-1.5-9B-GGUF": ("below the 95 % same-top-1 bar", "91.3 %", "0.0470", "99.7 %",
                                    "BF16-default control", "engine#3847"),
             "Ornith-1.5-9B-HRX": ("below the 95 % same-top-1 bar", "91.3 %", "0.0470", "99.7 %",

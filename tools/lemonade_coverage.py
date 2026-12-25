@@ -846,6 +846,28 @@ ENTRY_QUALITY_NOTES = {
     "K2-Horizon-3.7B-HRX": "below the 95 % same-top-1 bar: 83.7 % (16 x 512 wikitext-2, mean KLD 0.1012) "
                            "against the F32-activation reference built from the BF16 "
                            "IFM/K2-Horizon-3.7B-GGUF; 99.5 % BF16-default control (engine#3847)",
+    # engine#3847 #3741 arm (b) slice M row #42 measured 2026-12-25 on
+    # unsloth/gemma-4-E2B-it-GGUF@0314792d : gemma-4-E2B-it-Q4_K_M.gguf (3,106,738,272 B, sha256 740185b2...):
+    # official google/gemma-4-E2B-it@4adf15748de9e1a0097b6274cee9c15836c41c37 (ungated; Gemma 4 licence URL in
+    # README, no LICENSE file at rev) checked; text tower gemma4 only (hidden 1536, 35 layers, 6 full + 29
+    # sliding_attention window 512, 8:1 heads, head_dim 256, global_head_dim 512, ffn 6144, vocab 262144,
+    # per-layer input 256, final_logit_softcapping 30, tie true; vision+audio configs ignored, no mmproj);
+    # BF16 source same unsloth repo/rev : gemma-4-E2B-it-BF16.gguf 9,311,305,568 B sha256 1eafd61d... (real BF16
+    # GGUF, no conversion); build-mb instrument (fork eaa35a3bc), 16 x 512 wikitext-2, CPU -t 4; same top-1
+    # 83.088 % +- 0.587 (4,096 scored positions; 95 % Wilson 81.909-84.205), mean KLD 0.179871 +- 0.005449,
+    # max 6.019229, RMS dp 9.992 +- 0.357 %, PPL(Q) 215.991260 vs base 213.803859 (ratio 1.010231 +- 0.016806);
+    # BF16-default control 99.461 % +- 0.115 (KLD 0.000241) PASS. Raw wikitext arm (no chat template);
+    # tokenizer 295,215/295,215 wiki IDs equal official for row and BF16. Same file served by
+    # Gemma-4-E2B-it-GGUF (llamacpp), Gemma-4-E2B-it-HRX (llamacpp-hrx) and gemma-4-E2B-it-Loom (loom).
+    "Gemma-4-E2B-it-GGUF": "below the 95 % same-top-1 bar: 83.1 % (16 x 512 wikitext-2, mean KLD 0.1799) "
+                            "against the F32-activation reference built from the BF16 "
+                            "unsloth/gemma-4-E2B-it-GGUF; 99.5 % BF16-default control (engine#3847)",
+    "Gemma-4-E2B-it-HRX": "below the 95 % same-top-1 bar: 83.1 % (16 x 512 wikitext-2, mean KLD 0.1799) "
+                           "against the F32-activation reference built from the BF16 "
+                           "unsloth/gemma-4-E2B-it-GGUF; 99.5 % BF16-default control (engine#3847)",
+    "gemma-4-E2B-it-Loom": "below the 95 % same-top-1 bar: 83.1 % (16 x 512 wikitext-2, mean KLD 0.1799) "
+                            "against the F32-activation reference built from the BF16 "
+                            "unsloth/gemma-4-E2B-it-GGUF; 99.5 % BF16-default control (engine#3847)",
 }
 
 def apply_quality_note(entry, model_id):
@@ -2200,6 +2222,12 @@ def self_test():
                                      "BF16-default control", "engine#3847"),
             "K2-Horizon-3.7B-HRX": ("below the 95 % same-top-1 bar", "83.7 %", "0.1012", "99.5 %",
                                     "BF16-default control", "engine#3847"),
+            "Gemma-4-E2B-it-GGUF": ("below the 95 % same-top-1 bar", "83.1 %", "0.1799", "99.5 %",
+                                     "BF16-default control", "engine#3847"),
+            "Gemma-4-E2B-it-HRX": ("below the 95 % same-top-1 bar", "83.1 %", "0.1799", "99.5 %",
+                                    "BF16-default control", "engine#3847"),
+            "gemma-4-E2B-it-Loom": ("below the 95 % same-top-1 bar", "83.1 %", "0.1799", "99.5 %",
+                                     "BF16-default control", "engine#3847"),
         }
         def has_note(detail, needles):
             return all(n in (detail or "") for n in needles)

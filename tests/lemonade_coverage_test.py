@@ -165,6 +165,8 @@ def main():
         "Llama-3.2-3B-Instruct-HRX": ("93.3 %", "0.0168", "BF16-default control", "99.8 %", "engine#3847"),
         "Jan-v1-4B-GGUF": ("89.9 %", "0.0461", "BF16-default control", "99.6 %", "engine#3847"),
         "Jan-v1-4B-HRX": ("89.9 %", "0.0461", "BF16-default control", "99.6 %", "engine#3847"),
+        "Playable1-GGUF": ("88.6 %", "0.0614", "BF16-default control", "99.8 %", "engine#3847"),
+        "Playable1-HRX": ("88.6 %", "0.0614", "BF16-default control", "99.8 %", "engine#3847"),
         "Ministral-3-3B-Instruct-2512-GGUF": ("92.1 %", "0.0251", "BF16-default control", "99.8 %", "engine#3847"),
         "Ministral-3-3B-Instruct-2512-HRX": ("92.1 %", "0.0251", "BF16-default control", "99.8 %", "engine#3847"),
         "Devstral-Small-2507-GGUF": ("92.5 %", "0.0281", "BF16-default control", "99.8 %", "engine#3847"),

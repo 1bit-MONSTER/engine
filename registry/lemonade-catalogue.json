@@ -885,7 +885,7 @@
   },
   "LFM2-8B-A1B-GGUF": {
    "arch": "lfm2moe",
-   "detail": "lfm2moe (Lfm2MoEForCausalLM, +1)",
+   "detail": "lfm2moe (Lfm2MoEForCausalLM, +1); below the 95 % same-top-1 bar: 75.6 % (16 x 512 wikitext-2, mean KLD 0.2343) against the F32-activation reference built from the official BF16 LiquidAI/LFM2-8B-A1B converted to GGUF; 93.2 % BF16-default control (also below bar; engine#3847)",
    "file": "LiquidAI/LFM2-8B-A1B-GGUF@145e9852:LFM2-8B-A1B-Q4_K_M.gguf",
    "file_type": null,
    "recipe": "llamacpp",
@@ -893,7 +893,7 @@
   },
   "LFM2-8B-A1B-HRX": {
    "arch": "lfm2moe",
-   "detail": "lfm2moe (Lfm2MoEForCausalLM, +1)",
+   "detail": "lfm2moe (Lfm2MoEForCausalLM, +1); below the 95 % same-top-1 bar: 75.6 % (16 x 512 wikitext-2, mean KLD 0.2343) against the F32-activation reference built from the official BF16 LiquidAI/LFM2-8B-A1B converted to GGUF; 93.2 % BF16-default control (also below bar; engine#3847)",
    "file": "LiquidAI/LFM2-8B-A1B-GGUF@145e9852:LFM2-8B-A1B-Q4_K_M.gguf",
    "file_type": null,
    "recipe": "llamacpp-hrx",

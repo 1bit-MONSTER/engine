@@ -228,6 +228,20 @@ ENTRY_QUALITY_NOTES = {
                                      "mean KLD 0.0491) against the method-B F32-activation reference built from "
                                      "the BF16 unsloth/Qwen3.8-27B-GGUF with build-mb-parse (eaa35a3bc + "
                                      "parse_special) (engine#3847)",
+    # engine#3847 #3741 arm (b) slice S row measured 2026-12-25 on
+    # unsloth/Qwen3-0.6B-GGUF@50968a44 : Qwen3-0.6B-Q4_0.gguf (382,156,480 B, sha256 33bcc570...):
+    # cl-closer's build-mb instrument (llama.cpp fork eaa35a3bc, CPU -t 4), 16 x 512 wikitext-2;
+    # same top-1 79.314 % +- 0.634 (4,096 scored positions; binomial SE 0.633; 95 % Wilson
+    # 78.046-80.527), mean KLD 0.140305 +- 0.002821, PPL(Q) 27.223877 vs base 25.206426
+    # (ratio 1.080037 +- 0.010716) against the F32-activation reference built from the BF16
+    # unsloth/Qwen3-0.6B-GGUF; BF16-default control 99.706 % +- 0.085 (KLD 0.000045). The same file is
+    # served as Qwen3-0.6B-GGUF (llamacpp) and Qwen3-0.6B-HRX (llamacpp-hrx); both rows carry it.
+    "Qwen3-0.6B-GGUF": "below the 95 % same-top-1 bar: 79.3 % (16 x 512 wikitext-2, mean KLD 0.140) "
+                        "against the F32-activation reference built from the BF16 unsloth/Qwen3-0.6B-GGUF; "
+                        "99.7 % BF16-default control (engine#3847)",
+    "Qwen3-0.6B-HRX": "below the 95 % same-top-1 bar: 79.3 % (16 x 512 wikitext-2, mean KLD 0.140) "
+                       "against the F32-activation reference built from the BF16 unsloth/Qwen3-0.6B-GGUF; "
+                       "99.7 % BF16-default control (engine#3847)",
     "ZAYA1-8B-1bit": "below the 95 % same-top-1 bar: 69.3 % (16 x 512 wikitext-2, mean KLD 0.5722) for "
                      "1bit-MONSTER/ZAYA1-8B-GGUF:zaya1-8b-Q4_K_M.gguf against 1bit-MONSTER/ZAYA1-8B-GGUF:"
                      "zaya1-8b-f16.gguf (engine#3847)",
@@ -1487,6 +1501,10 @@ def self_test():
                                "teacher-forced, 1,344 positions", "AMD's own 1.9 runtime", "engine#3847"),
             "Qwen3.8-Flash-Next-Halogen": ("below the 95 % same-top-1 bar", "89.9 %", "0.1844"),
             "Qwen3.6-35B-A3B-Strata": ("below the 95 % same-top-1 bar", "94.8 %", "0.0146"),
+            "Qwen3-0.6B-GGUF": ("below the 95 % same-top-1 bar", "79.3 %", "0.140", "99.7 %",
+                                 "BF16-default control", "engine#3847"),
+            "Qwen3-0.6B-HRX": ("below the 95 % same-top-1 bar", "79.3 %", "0.140", "99.7 %",
+                                "BF16-default control", "engine#3847"),
             "ZAYA1-8B-1bit": ("below the 95 % same-top-1 bar", "69.3 %", "0.5722"),
             "ZAYA1-8B-PM-1bit": ("below the 95 % same-top-1 bar", "69.3 %", "0.5722"),
             "nomic-embed-text-v1-GGUF": ("below the 0.999 embedding cosine bar", "0.837", "0.864",

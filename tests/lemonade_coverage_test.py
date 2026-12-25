@@ -198,6 +198,7 @@ def main():
         "Qwen3-4B-GGUF": ("88.1 %", "0.0783", "BF16-default control", "99.6 %", "engine#3847"),
         "Qwen3-4B-HRX": ("88.1 %", "0.0783", "BF16-default control", "99.6 %", "engine#3847"),
         "Qwen3.5-9B-GGUF": ("94.6 %", "0.0166", "BF16-default control", "99.7 %", "engine#3847"),
+        "Qwen3.5-4B-MTP-GGUF": ("92.8 %", "0.0178", "BF16-default control", "99.9 %", "engine#3847"),
         "ZAYA1-8B-1bit": ("69.3 %", "0.5722"),
         "ZAYA1-8B-PM-1bit": ("69.3 %", "0.5722"),
         "nomic-embed-text-v1-GGUF": ("0.837", "0.864", "sentence-transformers", "Q8_0 control 0.998"),

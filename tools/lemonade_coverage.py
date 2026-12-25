@@ -774,6 +774,19 @@ ENTRY_QUALITY_NOTES = {
     "Qwen3-4B-Instruct-2507-Loom": "below the 95 % same-top-1 bar: 92.5 % (16 x 512 wikitext-2, mean KLD 0.0304) "
                                    "against the F32-activation reference built from the official BF16 "
                                    "Qwen/Qwen3-4B-Instruct-2507 converted to GGUF; 99.7 % BF16-default control (engine#3847)",
+    # engine#3847 #3741 arm (b) slice M row 9 measured 2026-12-25 on
+    # unsloth/Qwen3.5-4B-MTP-GGUF@86835bf9949e4d14d6860f7910b1340ad4f271a9 : Qwen3.5-4B-UD-Q4_K_XL.gguf
+    # (2,990,664,000 B, sha256 d2bfbee4...): official Qwen/Qwen3.5-4B@851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a
+    # (ungated apache-2.0; no separate Qwen/Qwen3.5-4B-MTP repo — 404; official text_config carries
+    # mtp_num_hidden_layers=1, mtp_use_dedicated_embeddings=false) checked; BF16 source same unsloth repo/rev :
+    # Qwen3.5-4B-BF16.gguf 8,665,620,544 B sha256 65c0fa68...; build-mb instrument (fork eaa35a3bc), 16 x 512
+    # wikitext-2, CPU -t 4; same top-1 92.770 % +- 0.406 (4,096 scored positions; 95 % Wilson 91.936-93.524),
+    # mean KLD 0.017813 +- 0.001397, max 5.166993, RMS dp 3.548 +- 0.199 %, PPL(Q) 11.193703 vs base 10.976710
+    # (ratio 1.019768 +- 0.004186); BF16-default control 99.877 % +- 0.055 (KLD 0.000028) PASS. Catalogue row
+    # Qwen3.5-4B-MTP-GGUF only resolves to this UD-Q4_K_XL file; Qwen3.5-4B-MTP-HRX uses Q4_K_M (different file).
+    "Qwen3.5-4B-MTP-GGUF": "below the 95 % same-top-1 bar: 92.8 % (16 x 512 wikitext-2, mean KLD 0.0178) "
+                           "against the F32-activation reference built from the BF16 "
+                           "unsloth/Qwen3.5-4B-MTP-GGUF; 99.9 % BF16-default control (engine#3847)",
     # engine#3847 #3860 VideoChat-Flash-Qwen2.5-7B-NPU: VLM pack, text tower only. AMD's OGA embedding.onnx
     # demands image_features even for text-only prompts, so the text-only reference used a temporary
     # Gather(embed_tokens.weight, input_ids) graph with the pack's own weights (no images; restored/removed).
@@ -2185,6 +2198,8 @@ def self_test():
                              "BF16-default control", "engine#3847"),
             "Qwen3.5-9B-GGUF": ("below the 95 % same-top-1 bar", "94.6 %", "0.0166", "99.7 %",
                                 "BF16-default control", "engine#3847"),
+            "Qwen3.5-4B-MTP-GGUF": ("below the 95 % same-top-1 bar", "92.8 %", "0.0178", "99.9 %",
+                                    "BF16-default control", "engine#3847"),
             "ZAYA1-8B-1bit": ("below the 95 % same-top-1 bar", "69.3 %", "0.5722"),
             "ZAYA1-8B-PM-1bit": ("below the 95 % same-top-1 bar", "69.3 %", "0.5722"),
             "nomic-embed-text-v1-GGUF": ("below the 0.999 embedding cosine bar", "0.837", "0.864",

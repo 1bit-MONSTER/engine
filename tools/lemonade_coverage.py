@@ -512,6 +512,22 @@ ENTRY_QUALITY_NOTES = {
     "Qwen3-8B-GGUF": "below the 95 % same-top-1 bar: 92.3 % (16 x 512 wikitext-2, mean KLD 0.0327) "
                      "against the F32-activation reference built from the BF16 "
                      "unsloth/Qwen3-8B-GGUF; 99.7 % BF16-default control (engine#3847)",
+    # engine#3847 #3741 arm (b) slice S row #23 measured 2026-12-25 on
+    # unsloth/Qwen3.5-2B-GGUF@f6d5376be1edb4d416d56da11e5397a961aca8ae : Qwen3.5-2B-UD-Q4_K_XL.gguf
+    # (1,339,752,704 B, sha256 0af96165...): official Qwen/Qwen3.5-2B@15852e8c16360a2fea060d615a32b45270f8a8fc
+    # (ungated apache-2.0) checked; BF16 source same unsloth repo/rev : Qwen3.5-2B-BF16.gguf 3,775,709,216 B sha256
+    # dc11be2c...; build-mb instrument (fork eaa35a3bc), 16 x 512 wikitext-2, CPU -t 4; official tokenizer parity
+    # 297,193 / 297,193 ids (row and BF16 vs official tokenizer.json); same top-1 92.279 % +- 0.418 (4,096 scored
+    # positions; 95 % Wilson 91.421-93.057), mean KLD 0.016954 +- 0.000322, max 0.470201, RMS dp 3.023 +- 0.114 %,
+    # PPL(Q) 14.952442 vs base 14.608689 (ratio 1.023531 +- 0.003329); BF16-default control 99.632 % +- 0.095 (KLD
+    # 0.000023) PASS. Same file served as Qwen3.5-2B-GGUF (llamacpp) and Qwen3.5-2B-HRX (llamacpp-hrx);
+    # Qwen3.5-2B-Loom uses another file (Q4_K_M).
+    "Qwen3.5-2B-GGUF": "below the 95 % same-top-1 bar: 92.3 % (16 x 512 wikitext-2, mean KLD 0.0170) "
+                       "against the F32-activation reference built from the BF16 "
+                       "unsloth/Qwen3.5-2B-GGUF; 99.6 % BF16-default control (engine#3847)",
+    "Qwen3.5-2B-HRX": "below the 95 % same-top-1 bar: 92.3 % (16 x 512 wikitext-2, mean KLD 0.0170) "
+                      "against the F32-activation reference built from the BF16 "
+                      "unsloth/Qwen3.5-2B-GGUF; 99.6 % BF16-default control (engine#3847)",
     # engine#3847 #3741 arm (b) slice XL row #90 measured 2026-12-25 on
     # ornith-ai/Ornith-1.5-35B-A3B-GGUF@12393612fd4f730ff5aadc23e9b8f9648aa49ceb : Ornith-1.5-35B-Q4_K_M.gguf
     # (21,713,463,040 B, sha256 42739874...): official ornith-ai/Ornith-1.5-35B-A3B@10fbf86fed7ecee4a061f8b499a618f46001cac1
@@ -1761,6 +1777,10 @@ def self_test():
                               "BF16-default control", "engine#3847"),
             "Qwen3-8B-GGUF": ("below the 95 % same-top-1 bar", "92.3 %", "0.0327", "99.7 %",
                               "BF16-default control", "engine#3847"),
+            "Qwen3.5-2B-GGUF": ("below the 95 % same-top-1 bar", "92.3 %", "0.0170", "99.6 %",
+                                "BF16-default control", "engine#3847"),
+            "Qwen3.5-2B-HRX": ("below the 95 % same-top-1 bar", "92.3 %", "0.0170", "99.6 %",
+                               "BF16-default control", "engine#3847"),
             "gpt-oss-20b-GGUF": ("below the 95 % same-top-1 bar", "54.7 %", "0.2794", "F16",
                                    "100.0 % F16 self-control", "engine#3847"),
             "gpt-oss-20b-HRX": ("below the 95 % same-top-1 bar", "54.7 %", "0.2794", "F16",

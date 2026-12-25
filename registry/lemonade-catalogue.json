@@ -901,7 +901,7 @@
   },
   "LFM2.5-1.2B-Instruct-GGUF": {
    "arch": "lfm2",
-   "detail": "lfm2 (D1Model, +7)",
+   "detail": "lfm2 (D1Model, +7); below the 95 % same-top-1 bar: 83.2 % (16 x 512 wikitext-2, mean KLD 0.1040) against the F32-activation reference built from the official BF16 LiquidAI/LFM2.5-1.2B-Instruct-GGUF; 99.5 % BF16-default control (engine#3847)",
    "file": "LiquidAI/LFM2.5-1.2B-Instruct-GGUF@8ed28802:LFM2.5-1.2B-Instruct-Q4_K_M.gguf",
    "file_type": null,
    "recipe": "llamacpp",
@@ -909,7 +909,7 @@
   },
   "LFM2.5-1.2B-Instruct-HRX": {
    "arch": "lfm2",
-   "detail": "lfm2 (D1Model, +7)",
+   "detail": "lfm2 (D1Model, +7); below the 95 % same-top-1 bar: 83.2 % (16 x 512 wikitext-2, mean KLD 0.1040) against the F32-activation reference built from the official BF16 LiquidAI/LFM2.5-1.2B-Instruct-GGUF; 99.5 % BF16-default control (engine#3847)",
    "file": "LiquidAI/LFM2.5-1.2B-Instruct-GGUF@8ed28802:LFM2.5-1.2B-Instruct-Q4_K_M.gguf",
    "file_type": null,
    "recipe": "llamacpp-hrx",

@@ -271,6 +271,20 @@ ENTRY_QUALITY_NOTES = {
     "MiniCPM5-1B-HRX": "below the 95 % same-top-1 bar: 80.4 % (16 x 512 wikitext-2, mean KLD 0.1067) "
                         "against the F32-activation reference built from the official BF16 openbmb/MiniCPM5-1B "
                         "converted to GGUF; 99.6 % BF16-default control (engine#3847)",
+    # engine#3847 #3741 arm (b) slice S row #14 measured 2026-12-25 on
+    # LiquidAI/LFM2-1.2B-GGUF@5399e76c : LFM2-1.2B-Q4_K_M.gguf (730,893,248 B, sha256 55175400...):
+    # official LiquidAI/LFM2-1.2B@40f3da0d BF16 safetensors (148/148 BF16) converted to BF16 GGUF with
+    # fork eaa35a3bc; build-mb instrument, 16 x 512 wikitext-2, CPU -t 4; same top-1 88.701 % +- 0.496
+    # (4,096 scored positions; 95 % Wilson 87.695-89.634), mean KLD 0.039714 +- 0.000877, max 1.487391,
+    # RMS dp 4.740 +- 0.209 %, PPL(Q) 16.721911 vs base 16.384596 (ratio 1.020587 +- 0.005081);
+    # BF16-default control 99.632 % +- 0.095 (KLD 0.000031). Same file served as LFM2-1.2B-GGUF (llamacpp)
+    # and LFM2-1.2B-HRX (llamacpp-hrx); both rows carry it.
+    "LFM2-1.2B-GGUF": "below the 95 % same-top-1 bar: 88.7 % (16 x 512 wikitext-2, mean KLD 0.0397) "
+                       "against the F32-activation reference built from the official BF16 LiquidAI/LFM2-1.2B "
+                       "converted to GGUF; 99.6 % BF16-default control (engine#3847)",
+    "LFM2-1.2B-HRX": "below the 95 % same-top-1 bar: 88.7 % (16 x 512 wikitext-2, mean KLD 0.0397) "
+                      "against the F32-activation reference built from the official BF16 LiquidAI/LFM2-1.2B "
+                      "converted to GGUF; 99.6 % BF16-default control (engine#3847)",
     "ZAYA1-8B-1bit": "below the 95 % same-top-1 bar: 69.3 % (16 x 512 wikitext-2, mean KLD 0.5722) for "
                      "1bit-MONSTER/ZAYA1-8B-GGUF:zaya1-8b-Q4_K_M.gguf against 1bit-MONSTER/ZAYA1-8B-GGUF:"
                      "zaya1-8b-f16.gguf (engine#3847)",
@@ -1542,6 +1556,10 @@ def self_test():
                                   "BF16-default control", "engine#3847"),
             "MiniCPM5-1B-HRX": ("below the 95 % same-top-1 bar", "80.4 %", "0.1067", "99.6 %",
                                  "BF16-default control", "engine#3847"),
+            "LFM2-1.2B-GGUF": ("below the 95 % same-top-1 bar", "88.7 %", "0.0397", "99.6 %",
+                               "BF16-default control", "engine#3847"),
+            "LFM2-1.2B-HRX": ("below the 95 % same-top-1 bar", "88.7 %", "0.0397", "99.6 %",
+                              "BF16-default control", "engine#3847"),
             "ZAYA1-8B-1bit": ("below the 95 % same-top-1 bar", "69.3 %", "0.5722"),
             "ZAYA1-8B-PM-1bit": ("below the 95 % same-top-1 bar", "69.3 %", "0.5722"),
             "nomic-embed-text-v1-GGUF": ("below the 0.999 embedding cosine bar", "0.837", "0.864",

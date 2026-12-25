@@ -2000,7 +2000,7 @@
   },
   "Qwen2.5-VL-3B-Instruct-GGUF": {
    "arch": "qwen2vl",
-   "detail": "qwen2vl (Qwen2VLForConditionalGeneration, +3)",
+   "detail": "qwen2vl (Qwen2VLForConditionalGeneration, +3); below the 95 % same-top-1 bar: 87.2 % (16 x 512 wikitext-2, mean KLD 0.0794) against the F32-activation reference built from the official BF16 Qwen/Qwen2.5-VL-3B-Instruct text tower converted to GGUF; 99.8 % BF16-default control (engine#3847)",
    "file": "ggml-org/Qwen2.5-VL-3B-Instruct-GGUF@5037fcf1:Qwen2.5-VL-3B-Instruct-Q4_K_M.gguf",
    "file_type": null,
    "recipe": "llamacpp",
@@ -2008,7 +2008,7 @@
   },
   "Qwen2.5-VL-3B-Instruct-HRX": {
    "arch": "qwen2vl",
-   "detail": "qwen2vl (Qwen2VLForConditionalGeneration, +3)",
+   "detail": "qwen2vl (Qwen2VLForConditionalGeneration, +3); below the 95 % same-top-1 bar: 87.2 % (16 x 512 wikitext-2, mean KLD 0.0794) against the F32-activation reference built from the official BF16 Qwen/Qwen2.5-VL-3B-Instruct text tower converted to GGUF; 99.8 % BF16-default control (engine#3847)",
    "file": "ggml-org/Qwen2.5-VL-3B-Instruct-GGUF@5037fcf1:Qwen2.5-VL-3B-Instruct-Q4_K_M.gguf",
    "file_type": null,
    "recipe": "llamacpp-hrx",

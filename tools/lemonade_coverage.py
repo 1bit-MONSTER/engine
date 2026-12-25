@@ -373,6 +373,24 @@ ENTRY_QUALITY_NOTES = {
     "Ministral-3-3B-Instruct-2512-HRX": "below the 95 % same-top-1 bar: 92.1 % (16 x 512 wikitext-2, mean KLD 0.0251) "
                                          "against the F32-activation reference built from the BF16 "
                                          "mistralai/Ministral-3-3B-Instruct-2512-GGUF; 99.8 % BF16-default control (engine#3847)",
+    # engine#3847 #3741 arm (b) slice L row #4 measured 2026-12-25 on
+    # mistralai/Devstral-Small-2507_gguf@ee2f0c00c5c86862f471fbf533268cf01b80d4a6 : Devstral-Small-2507-Q4_K_M.gguf
+    # (14,333,915,904 B, sha256 1bcc2b1b...): official mistralai/Devstral-Small-2507@bd165ab2 (ungated Apache-2.0;
+    # MistralForCausalLM 40 layers/5120 hidden/32:8 heads/ffn 32768/vocab 131072/ctx 131072/rope 1e9/bf16; Tekken
+    # v13 tokenizer 131k vocab, no chat_template file, SYSTEM_PROMPT.txt); BF16 source same official GGUF repo
+    # mistralai/Devstral-Small-2507_gguf@ee2f0c00 : Devstral-Small-2507-BF16.gguf 47,153,525,504 B sha256
+    # e67083f8...; official tekken.json via mistral_common 1.13.1 no-BOS encode gives 304,410 wiki ids == row
+    # and BF16 llama-tokenize --no-bos 304,410/304,410; build-mb fork eaa35a3bc, 16 x 512 wikitext-2, CPU -t 4,
+    # add_bos false override; same top-1 92.549 % +- 0.411 (4,096 scored positions; 95 % Wilson 91.709-93.318),
+    # mean KLD 0.028057 +- 0.001184, max 1.701911, RMS dp 4.946 +- 0.249 %, PPL(Q) 6.245870 vs base 6.156122
+    # (ratio 1.014579 +- 0.004113); BF16-default control 99.755 % +- 0.077 (KLD 0.000021). Same file served as
+    # Devstral-Small-2507-GGUF (llamacpp) and Devstral-Small-2507-HRX (llamacpp-hrx).
+    "Devstral-Small-2507-GGUF": "below the 95 % same-top-1 bar: 92.5 % (16 x 512 wikitext-2, mean KLD 0.0281) "
+                                "against the F32-activation reference built from the BF16 "
+                                "mistralai/Devstral-Small-2507_gguf; 99.8 % BF16-default control (engine#3847)",
+    "Devstral-Small-2507-HRX": "below the 95 % same-top-1 bar: 92.5 % (16 x 512 wikitext-2, mean KLD 0.0281) "
+                               "against the F32-activation reference built from the BF16 "
+                               "mistralai/Devstral-Small-2507_gguf; 99.8 % BF16-default control (engine#3847)",
     # engine#3847 #3741 arm (b) slice L row #66 measured 2026-12-25 on
     # unsloth/Qwen3-14B-GGUF@a04a82c4 : Qwen3-14B-Q4_0.gguf (8,543,001,984 B, sha256 009f54ff...):
     # official Qwen/Qwen3-14B@40c069824f4251a91eefaf281ebe4c544efd3e18 (ungated; config, generation config,
@@ -1971,6 +1989,10 @@ def self_test():
                                                    "BF16-default control", "engine#3847"),
             "Ministral-3-3B-Instruct-2512-HRX": ("below the 95 % same-top-1 bar", "92.1 %", "0.0251", "99.8 %",
                                                   "BF16-default control", "engine#3847"),
+            "Devstral-Small-2507-GGUF": ("below the 95 % same-top-1 bar", "92.5 %", "0.0281", "99.8 %",
+                                         "BF16-default control", "engine#3847"),
+            "Devstral-Small-2507-HRX": ("below the 95 % same-top-1 bar", "92.5 %", "0.0281", "99.8 %",
+                                        "BF16-default control", "engine#3847"),
             "Qwen3-14B-GGUF": ("below the 95 % same-top-1 bar", "90.1 %", "0.0524", "99.8 %",
                                "BF16-default control", "engine#3847"),
             "Qwen3-14B-HRX": ("below the 95 % same-top-1 bar", "90.1 %", "0.0524", "99.8 %",

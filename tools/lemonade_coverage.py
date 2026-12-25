@@ -341,6 +341,24 @@ ENTRY_QUALITY_NOTES = {
     "Llama-3.2-3B-Instruct-HRX": "below the 95 % same-top-1 bar: 93.3 % (16 x 512 wikitext-2, mean KLD 0.0168) "
                                   "against the F32-activation reference built from the BF16 "
                                   "unsloth/Llama-3.2-3B-Instruct-GGUF; 99.8 % BF16-default control (engine#3847)",
+    # engine#3847 #3741 arm (b) slice S row #28 measured 2026-12-25 on
+    # mistralai/Ministral-3-3B-Instruct-2512-GGUF@eb599d40 : Ministral-3-3B-Instruct-2512-Q4_K_M.gguf (2,147,023,008 B, sha256 9ed150d4...):
+    # official mistralai/Ministral-3-3B-Instruct-2512@d07744a1 (ungated Apache-2.0; Mistral3/ministral3 text
+    # 26 layers/3072 hidden/32:8 heads/vocab 131072/ctx 262144 bf16; vLLM tool parser mistral, Transformers,
+    # mistral-common >= 1.8.6); BF16 source mistralai/Ministral-3-3B-Instruct-2512-GGUF@eb599d40 :
+    # Ministral-3-3B-Instruct-2512-BF16.gguf 6,866,745,504 B sha256 17ef932b...; official tokenizer 304,410
+    # wiki ids == row/BF16 304,411 after the BOS token id 1; official chat_template sha256 cd8b1916... differs
+    # from the GGUF embedded text template (row==BF16 sha256 c4c1b5c9...); build-mb fork eaa35a3bc, 16 x 512
+    # wikitext-2, CPU -t 4; same top-1 92.059 % +- 0.423 (4,096 scored positions; 95 % Wilson 91.191-92.848),
+    # mean KLD 0.025080 +- 0.000705, max 0.961554, RMS dp 4.233 +- 0.170 %, PPL(Q) 10.139193 vs base
+    # 10.006705 (ratio 1.013240 +- 0.003689); BF16-default control 99.779 % +- 0.073 (KLD 0.000025). Same
+    # file served as Ministral-3-3B-Instruct-2512-GGUF (llamacpp) and -HRX (llamacpp-hrx).
+    "Ministral-3-3B-Instruct-2512-GGUF": "below the 95 % same-top-1 bar: 92.1 % (16 x 512 wikitext-2, mean KLD 0.0251) "
+                                          "against the F32-activation reference built from the BF16 "
+                                          "mistralai/Ministral-3-3B-Instruct-2512-GGUF; 99.8 % BF16-default control (engine#3847)",
+    "Ministral-3-3B-Instruct-2512-HRX": "below the 95 % same-top-1 bar: 92.1 % (16 x 512 wikitext-2, mean KLD 0.0251) "
+                                         "against the F32-activation reference built from the BF16 "
+                                         "mistralai/Ministral-3-3B-Instruct-2512-GGUF; 99.8 % BF16-default control (engine#3847)",
     # engine#3847 #3741 arm (b) slice L row #66 measured 2026-12-25 on
     # unsloth/Qwen3-14B-GGUF@a04a82c4 : Qwen3-14B-Q4_0.gguf (8,543,001,984 B, sha256 009f54ff...):
     # official Qwen/Qwen3-14B@40c069824f4251a91eefaf281ebe4c544efd3e18 (ungated; config, generation config,
@@ -1867,6 +1885,10 @@ def self_test():
                                             "BF16-default control", "engine#3847"),
             "Llama-3.2-3B-Instruct-HRX": ("below the 95 % same-top-1 bar", "93.3 %", "0.0168", "99.8 %",
                                            "BF16-default control", "engine#3847"),
+            "Ministral-3-3B-Instruct-2512-GGUF": ("below the 95 % same-top-1 bar", "92.1 %", "0.0251", "99.8 %",
+                                                   "BF16-default control", "engine#3847"),
+            "Ministral-3-3B-Instruct-2512-HRX": ("below the 95 % same-top-1 bar", "92.1 %", "0.0251", "99.8 %",
+                                                  "BF16-default control", "engine#3847"),
             "Qwen3-14B-GGUF": ("below the 95 % same-top-1 bar", "90.1 %", "0.0524", "99.8 %",
                                "BF16-default control", "engine#3847"),
             "Qwen3-14B-HRX": ("below the 95 % same-top-1 bar", "90.1 %", "0.0524", "99.8 %",

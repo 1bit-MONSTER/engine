@@ -305,7 +305,7 @@ def kld_summary(per_pair):
     return out
 
 
-def request_body(model, prompt, max_tokens, top_logprobs, thinking=False, minimal=False):
+def request_body(model, prompt, max_tokens, top_logprobs, thinking=False, minimal=False, reasoning_effort=None):
     """The chat request. `minimal` sends only the fields the strictest route accepts.
 
     A route that validates its body against an OpenAI subset refuses the whole request on any field it does not
@@ -324,9 +324,15 @@ def request_body(model, prompt, max_tokens, top_logprobs, thinking=False, minima
         # control from the minimal body is what made a real row read as a perfect match: the card defaults to
         # `reasoning_effort: "xhigh"`, the whole 16-token budget went to reasoning, `content` came back empty on BOTH
         # arms, and two empty strings compared identical (engine#3158, row27b-ud-v8).
-        return {"model": model, "messages": [{"role": "user", "content": prompt}],
+        body = {"model": model, "messages": [{"role": "user", "content": prompt}],
                 "max_tokens": max_tokens, "temperature": 0, "stream": False,
                 "enable_thinking": bool(thinking)}
+        if reasoning_effort:
+            body["reasoning_effort"] = reasoning_effort
+        return body
+    kwargs = {"enable_thinking": thinking}
+    if reasoning_effort:
+        kwargs["reasoning_effort"] = reasoning_effort
     return {
         "model": model,
         "messages": [{"role": "user", "content": prompt}],
@@ -337,7 +343,7 @@ def request_body(model, prompt, max_tokens, top_logprobs, thinking=False, minima
         "cache_prompt": False,
         "logprobs": True,
         "top_logprobs": top_logprobs,
-        "chat_template_kwargs": {"enable_thinking": thinking},
+        "chat_template_kwargs": kwargs,
     }
 
 
@@ -386,9 +392,10 @@ def reply_text(message, with_reasoning=False):
     return reply_reasoning(message) + REASONING_SEP + content
 
 
-def ask(url, model, prompt, max_tokens, top_logprobs, timeout, thinking=False, minimal=False, with_reasoning=False):
+def ask(url, model, prompt, max_tokens, top_logprobs, timeout, thinking=False, minimal=False, with_reasoning=False,
+        reasoning_effort=None):
     """One greedy request; returns the generated token ids with their log-probs."""
-    body = request_body(model, prompt, max_tokens, top_logprobs, thinking, minimal)
+    body = request_body(model, prompt, max_tokens, top_logprobs, thinking, minimal, reasoning_effort)
     t = time.time()
     try:
         r = post(bare(url) + "/v1/chat/completions", body, timeout)
@@ -861,6 +868,16 @@ def selftest():
        ["enable_thinking"] is False,
        "request_body: --thinking is carried TOP-LEVEL in the minimal body, because dropping it is how the Loom "
        "arm answered with empty content and scored 100 %")
+    # --reasoning-effort: a template with no thinking-off switch (GLM-5.3's official one ignores enable_thinking and
+    # always writes "Reasoning Effort: ...") is compared in one of its own modes, so both routes must be sent the same
+    ok("reasoning_effort" not in full["chat_template_kwargs"] and "reasoning_effort" not in bare,
+       "request_body: no --reasoning-effort leaves both bodies as they were")
+    hi = request_body("m", "p", 8, 5, thinking=True, minimal=False, reasoning_effort="high")
+    hib = request_body("m", "p", 8, 5, thinking=True, minimal=True, reasoning_effort="high")
+    ok(hi["chat_template_kwargs"] == {"enable_thinking": True, "reasoning_effort": "high"}
+       and hib["reasoning_effort"] == "high" and "chat_template_kwargs" not in hib,
+       "request_body: --reasoning-effort goes in chat_template_kwargs (full) and top level (minimal, as loom-serve "
+       "documents it)")
     # --text-only: the exit contract for a route that carries no log-probs. A Loom A/B is exactly that route, and a
     # correct run of it used to exit 1 -- so a gate reading the exit code could not use the text half at all.
     ok(no_logprobs_fails(False) and not no_logprobs_fails(True),
@@ -1009,7 +1026,7 @@ def selftest():
     import os
     import tempfile
     from types import SimpleNamespace
-    want = SimpleNamespace(max_tokens=64, top_logprobs=5, thinking="off", with_reasoning=False)
+    want = SimpleNamespace(max_tokens=64, top_logprobs=5, thinking="off", with_reasoning=False, reasoning_effort=None)
     saved = {"model": "m", "max_tokens": 64, "top_logprobs": 5, "thinking": "off", "with_reasoning": False,
              "routes_body": {"loom": "minimal"},
              "routes": {"loom": [{"prompt": q, "runs": [{"text": "x", "tokens": []}]} for q in PROMPTS]}}
@@ -1029,6 +1046,8 @@ def selftest():
        "load_route: a matching report loads with its body and every prompt")
     ok(refused(dict(saved, max_tokens=32)) is None and refused(dict(saved, thinking="on")) is None,
        "load_route: a report made with other tokens or thinking is refused")
+    ok(refused(dict(saved, reasoning_effort="high")) is None,
+       "load_route: a report made with another --reasoning-effort is refused (one without the key reads as none)")
     ok(refused(dict(saved, routes={"loom": saved["routes"]["loom"][:-1]})) is None,
        "load_route: a report missing a prompt is refused")
     ok(refused(saved, "cpu") is None, "load_route: a label the report does not have is refused")
@@ -1044,7 +1063,8 @@ def load_route(path, label, a):
     if label not in rep.get("routes", {}):
         raise ValueError(f"no route {label!r} in {path} (it has {sorted(rep.get('routes', {}))})")
     for key, want in (("max_tokens", a.max_tokens), ("top_logprobs", a.top_logprobs), ("thinking", a.thinking),
-                      ("with_reasoning", a.with_reasoning)):
+                      ("with_reasoning", a.with_reasoning),
+                      ("reasoning_effort", getattr(a, "reasoning_effort", None))):
         if rep.get(key) != want:
             raise ValueError(f"{path} was made with {key}={rep.get(key)!r}, this run uses {want!r}")
     per_prompt = rep["routes"][label]
@@ -1073,6 +1093,11 @@ def main(argv=None):
     p.add_argument("--thinking", choices=["on", "off"], default="off",
                    help="enable_thinking sent to every route (default off); a route that ignores it "
                         "has to be measured with on, and then every route must run with it on")
+    p.add_argument("--reasoning-effort", choices=["low", "high", "max"], default=None,
+                   help="reasoning_effort sent to every route (chat_template_kwargs; top level with --body minimal). For a "
+                        "template that has no thinking-off switch, such as GLM-5.3's official one, which ignores "
+                        "enable_thinking and always writes its effort line: compare the routes in one of the template's "
+                        "own modes. Default: not sent")
     p.add_argument("--match-by", choices=["id", "text"], default="id",
                    help="compare tokens by id (default) or by text, which is the only field the "
                         "NPU forward path shares with the llama-server routes")
@@ -1144,7 +1169,7 @@ def main(argv=None):
 
     report = {"model": model, "max_tokens": a.max_tokens, "repeat": a.repeat,
               "top_logprobs": a.top_logprobs, "thinking": a.thinking, "match_by": a.match_by,
-              "with_reasoning": a.with_reasoning,
+              "with_reasoning": a.with_reasoning, "reasoning_effort": a.reasoning_effort,
               "body": a.body, "logprobs_requested": a.body == "full", "text_only": a.text_only,
               "routes_body": {},
               "time": time.strftime("%FT%T%z"),
@@ -1163,7 +1188,8 @@ def main(argv=None):
         for pi, prompt in enumerate(PROMPTS):
             runs = []
             for _ in range(a.repeat):
-                r = ask(url, model, prompt, a.max_tokens, a.top_logprobs, a.timeout, thinking, minimal, a.with_reasoning)
+                r = ask(url, model, prompt, a.max_tokens, a.top_logprobs, a.timeout, thinking, minimal, a.with_reasoning,
+                        a.reasoning_effort)
                 if "error" in r:
                     report["errors"].append(f"{label} prompt {pi}: {r['error']}")
                     break

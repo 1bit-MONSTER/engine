@@ -661,7 +661,7 @@
   },
   "Jan-nano-128k-GGUF": {
    "arch": "qwen3",
-   "detail": "qwen3 (Qwen3ForCausalLM, +3)",
+   "detail": "qwen3 (Qwen3ForCausalLM, +3); below the 95 % same-top-1 bar: 89.8 % (16 x 512 wikitext-2, mean KLD 0.0506) against the F32-activation reference built from the official BF16 Menlo/Jan-nano-128k converted to GGUF; 99.9 % BF16-default control (engine#3847)",
    "file": "Menlo/Jan-nano-128k-gguf@128a8fea:jan-nano-128k-Q4_K_M.gguf",
    "file_type": null,
    "recipe": "llamacpp",
@@ -669,7 +669,7 @@
   },
   "Jan-nano-128k-HRX": {
    "arch": "qwen3",
-   "detail": "qwen3 (Qwen3ForCausalLM, +3)",
+   "detail": "qwen3 (Qwen3ForCausalLM, +3); below the 95 % same-top-1 bar: 89.8 % (16 x 512 wikitext-2, mean KLD 0.0506) against the F32-activation reference built from the official BF16 Menlo/Jan-nano-128k converted to GGUF; 99.9 % BF16-default control (engine#3847)",
    "file": "Menlo/Jan-nano-128k-gguf@128a8fea:jan-nano-128k-Q4_K_M.gguf",
    "file_type": null,
    "recipe": "llamacpp-hrx",

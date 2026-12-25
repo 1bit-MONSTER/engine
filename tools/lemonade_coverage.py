@@ -902,6 +902,26 @@ ENTRY_QUALITY_NOTES = {
     "gemma-4-E2B-it-Loom": "below the 95 % same-top-1 bar: 83.1 % (16 x 512 wikitext-2, mean KLD 0.1799) "
                             "against the F32-activation reference built from the BF16 "
                             "unsloth/gemma-4-E2B-it-GGUF; 99.5 % BF16-default control (engine#3847)",
+    # engine#3847 #3741 arm (b) slice L row #6 measured 2026-12-25 on
+    # unsloth/LFM2.5-24B-A2B-GGUF@aacc77834f6aa568c93b4dbd6d295059736be98c : LFM2.5-24B-A2B-UD-Q4_K_XL.gguf
+    # (14,876,901,632 B, sha256 a235d236...): official LiquidAI/LFM2.5-24B-A2B@4d5edc994e9146ba9c02985c126b1c5c10be758e
+    # (ungated, license lfm1.0) Lfm2MoeForCausalLM 40 layers/2048 hidden/32:8 heads/64 experts top4/vocab 128000/
+    # ctx 131072/rope 1e7 checked; BF16 source same repo/rev BF16/LFM2.5-24B-A2B-BF16.gguf 47,962,095,584 B sha256
+    # ed16dcf9...; official tokenizer 0.23.3 wiki.test.raw = 294,644 ids == row and BF16 294,644/294,644 (no-BOS);
+    # build-mb instrument (fork eaa35a3bc), 16 x 512 wikitext-2, CPU -t 4, add_bos false override; same top-1
+    # 81.029 % +- 0.614 (4,096 scored positions; 95 % Wilson 79.801-82.202), mean KLD 0.150564 +- 0.004349, max
+    # 6.737550, RMS dp 8.321 +- 0.291 %, PPL(Q) 24.510862 vs base 23.633744 (ratio 1.037113 +- 0.010939);
+    # **BF16-default control 90.147 % +- 0.467 (KLD 0.042656) ALSO BELOW the 95 % bar** (lfm2moe method-B vs
+    # BF16-default caveat, same class as LFM2-24B-A2B/LFM2.5-8B). Same file served as LFM2.5-24B-A2B-GGUF
+    # (llamacpp) and LFM2.5-24B-A2B-HRX (llamacpp-hrx); LFM2.5-24B-A2B-Loom is another file (ggml-org/
+    # LFM2.5-24B-A2B-GGUF@93d50569 Q4_K_M, unlabelled).
+    "LFM2.5-24B-A2B-GGUF": "below the 95 % same-top-1 bar: 81.0 % (16 x 512 wikitext-2, mean KLD 0.1506) "
+                            "against the F32-activation reference built from the BF16 unsloth/LFM2.5-24B-A2B-GGUF; "
+                            "90.1 % BF16-default control (also below bar; engine#3847)",
+    "LFM2.5-24B-A2B-HRX": "below the 95 % same-top-1 bar: 81.0 % (16 x 512 wikitext-2, mean KLD 0.1506) "
+                           "against the F32-activation reference built from the BF16 unsloth/LFM2.5-24B-A2B-GGUF; "
+                           "90.1 % BF16-default control (also below bar; engine#3847)",
+
 }
 
 def apply_quality_note(entry, model_id):
@@ -2270,6 +2290,10 @@ def self_test():
                                     "BF16-default control", "engine#3847"),
             "gemma-4-E2B-it-Loom": ("below the 95 % same-top-1 bar", "83.1 %", "0.1799", "99.5 %",
                                      "BF16-default control", "engine#3847"),
+            "LFM2.5-24B-A2B-GGUF": ("below the 95 % same-top-1 bar", "81.0 %", "0.1506", "90.1 %",
+                                     "BF16-default control", "also below bar", "engine#3847"),
+            "LFM2.5-24B-A2B-HRX": ("below the 95 % same-top-1 bar", "81.0 %", "0.1506", "90.1 %",
+                                    "BF16-default control", "also below bar", "engine#3847"),
         }
         def has_note(detail, needles):
             return all(n in (detail or "") for n in needles)

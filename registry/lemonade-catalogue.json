@@ -1468,7 +1468,7 @@
   },
   "MiniCPM5-1B-GGUF": {
    "arch": "llama",
-   "detail": "llama (Eagle3DraftModel, +25)",
+   "detail": "llama (Eagle3DraftModel, +25); below the 95 % same-top-1 bar: 80.4 % (16 x 512 wikitext-2, mean KLD 0.1067) against the F32-activation reference built from the official BF16 openbmb/MiniCPM5-1B converted to GGUF; 99.6 % BF16-default control (engine#3847)",
    "file": "OpenBMB/MiniCPM5-1B-GGUF@5385560d:MiniCPM5-1B-Q4_K_M.gguf",
    "file_type": null,
    "recipe": "llamacpp",
@@ -1476,7 +1476,7 @@
   },
   "MiniCPM5-1B-HRX": {
    "arch": "llama",
-   "detail": "llama (Eagle3DraftModel, +25)",
+   "detail": "llama (Eagle3DraftModel, +25); below the 95 % same-top-1 bar: 80.4 % (16 x 512 wikitext-2, mean KLD 0.1067) against the F32-activation reference built from the official BF16 openbmb/MiniCPM5-1B converted to GGUF; 99.6 % BF16-default control (engine#3847)",
    "file": "OpenBMB/MiniCPM5-1B-GGUF@5385560d:MiniCPM5-1B-Q4_K_M.gguf",
    "file_type": null,
    "recipe": "llamacpp-hrx",

@@ -150,6 +150,8 @@ def main():
         "Qwen3-0.6B-HRX": ("79.3 %", "0.140", "BF16-default control", "99.7 %", "engine#3847"),
         "K2-Horizon-0.9B-GGUF": ("82.5 %", "0.1069", "BF16-default control", "99.5 %", "engine#3847"),
         "K2-Horizon-0.9B-HRX": ("82.5 %", "0.1069", "BF16-default control", "99.5 %", "engine#3847"),
+        "MiniCPM5-1B-GGUF": ("80.4 %", "0.1067", "BF16-default control", "99.6 %", "engine#3847"),
+        "MiniCPM5-1B-HRX": ("80.4 %", "0.1067", "BF16-default control", "99.6 %", "engine#3847"),
         "ZAYA1-8B-1bit": ("69.3 %", "0.5722"),
         "ZAYA1-8B-PM-1bit": ("69.3 %", "0.5722"),
         "nomic-embed-text-v1-GGUF": ("0.837", "0.864", "sentence-transformers", "Q8_0 control 0.998"),

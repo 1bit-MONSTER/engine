@@ -256,6 +256,21 @@ ENTRY_QUALITY_NOTES = {
     "K2-Horizon-0.9B-HRX": "below the 95 % same-top-1 bar: 82.5 % (16 x 512 wikitext-2, mean KLD 0.1069) "
                             "against the F32-activation reference built from the BF16 IFM/K2-Horizon-0.9B-GGUF; "
                             "99.5 % BF16-default control (engine#3847)",
+    # engine#3847 #3741 arm (b) slice S row #13 measured 2026-12-25 on
+    # OpenBMB/MiniCPM5-1B-GGUF@5385560d : MiniCPM5-1B-Q4_K_M.gguf (688,065,920 B, sha256 81b64d05...):
+    # official openbmb/MiniCPM5-1B@ac83f813 BF16 safetensors converted to BF16 GGUF with fork eaa35a3bc;
+    # build-mb instrument, 16 x 512 wikitext-2, CPU -t 4, tokenizer.ggml.add_bos_token=false override to
+    # match official tokenizer_config/row (converter had written true from the tokenizer post_processor); same
+    # top-1 80.368 % +- 0.622 (4,096 scored positions; 95 % Wilson 79.123-81.556), mean KLD 0.106700 +- 0.003105,
+    # max 10.087490, RMS dp 6.641 +- 0.212 %, PPL(Q) 31.680205 vs base 29.078699 (ratio 1.089464 +- 0.009485);
+    # BF16-default control 99.632 % +- 0.095 (KLD 0.000064). Same file served as MiniCPM5-1B-GGUF (llamacpp)
+    # and MiniCPM5-1B-HRX (llamacpp-hrx); both rows carry it.
+    "MiniCPM5-1B-GGUF": "below the 95 % same-top-1 bar: 80.4 % (16 x 512 wikitext-2, mean KLD 0.1067) "
+                         "against the F32-activation reference built from the official BF16 openbmb/MiniCPM5-1B "
+                         "converted to GGUF; 99.6 % BF16-default control (engine#3847)",
+    "MiniCPM5-1B-HRX": "below the 95 % same-top-1 bar: 80.4 % (16 x 512 wikitext-2, mean KLD 0.1067) "
+                        "against the F32-activation reference built from the official BF16 openbmb/MiniCPM5-1B "
+                        "converted to GGUF; 99.6 % BF16-default control (engine#3847)",
     "ZAYA1-8B-1bit": "below the 95 % same-top-1 bar: 69.3 % (16 x 512 wikitext-2, mean KLD 0.5722) for "
                      "1bit-MONSTER/ZAYA1-8B-GGUF:zaya1-8b-Q4_K_M.gguf against 1bit-MONSTER/ZAYA1-8B-GGUF:"
                      "zaya1-8b-f16.gguf (engine#3847)",
@@ -1523,6 +1538,10 @@ def self_test():
                                       "BF16-default control", "engine#3847"),
             "K2-Horizon-0.9B-HRX": ("below the 95 % same-top-1 bar", "82.5 %", "0.1069", "99.5 %",
                                      "BF16-default control", "engine#3847"),
+            "MiniCPM5-1B-GGUF": ("below the 95 % same-top-1 bar", "80.4 %", "0.1067", "99.6 %",
+                                  "BF16-default control", "engine#3847"),
+            "MiniCPM5-1B-HRX": ("below the 95 % same-top-1 bar", "80.4 %", "0.1067", "99.6 %",
+                                 "BF16-default control", "engine#3847"),
             "ZAYA1-8B-1bit": ("below the 95 % same-top-1 bar", "69.3 %", "0.5722"),
             "ZAYA1-8B-PM-1bit": ("below the 95 % same-top-1 bar", "69.3 %", "0.5722"),
             "nomic-embed-text-v1-GGUF": ("below the 0.999 embedding cosine bar", "0.837", "0.864",

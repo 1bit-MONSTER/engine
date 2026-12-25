@@ -595,6 +595,22 @@ ENTRY_QUALITY_NOTES = {
     # Early EOS meant 40 wiki.test.raw prose prompts and 29 processed to reach 1,074 positions (>=1,020).
     "VideoChat-Flash-Qwen2.5-7B-NPU": "below the 95 % same-top-1 bar: 88.641 % same top-1 "
                                       "(teacher-forced, 1,074 positions) against AMD's own 1.9 runtime (engine#3847)",
+    # engine#3847 #3741 arm (b) slice L row #68 measured 2026-12-25 on
+    # ggml-org/gpt-oss-20b-GGUF@41e8a94d : gpt-oss-20b-MXFP4.gguf (12,109,566,624 B, sha256 27cd6c43...):
+    # official openai/gpt-oss-20b@6cee5e81 is MXFP4-native (README + original/dtypes.json; no authors BF16/F16
+    # full model), so ruling 12-25 01:52Z: reference = F16 (no BF16 published) = unsloth/gpt-oss-20b-GGUF@d449b42d
+    # : gpt-oss-20b-F16.gguf 13,792,639,168 B sha256 4e4f9cd8..., CPU F32-activation path where kernel has one;
+    # R + self-control F16-vs-itself (100.000 +- 0.000 %, KLD 0.000000) reused from slice L row #67 (same F16 file,
+    # env, 16x512 corpus; shared logits base 1,640,943,508 B sha ea9a68d9...); build-mb fork eaa35a3bc, 16 x 512
+    # wikitext-2, CPU -t 4; same top-1 84.779 % +- 0.562 (4,096 scored positions; 95 % Wilson 83.646-85.846),
+    # mean KLD 0.059270 +- 0.003263, max 3.562036, RMS dp 3.877 +- 0.495 %, PPL(Q) 374.267210 vs base 368.340080
+    # (ratio 1.016091 +- 0.007243). Same file served as gpt-oss-20b-mxfp4-GGUF (llamacpp) and -HRX (llamacpp-hrx).
+    "gpt-oss-20b-mxfp4-GGUF": "below the 95 % same-top-1 bar: 84.8 % (16 x 512 wikitext-2, mean KLD 0.0593) "
+                               "against the F16 reference gpt-oss-20b-F16.gguf (reference = F16, no BF16 "
+                               "published; 100.0 % F16 self-control) (engine#3847)",
+    "gpt-oss-20b-mxfp4-HRX": "below the 95 % same-top-1 bar: 84.8 % (16 x 512 wikitext-2, mean KLD 0.0593) "
+                              "against the F16 reference gpt-oss-20b-F16.gguf (reference = F16, no BF16 "
+                              "published; 100.0 % F16 self-control) (engine#3847)",
 }
 
 def apply_quality_note(entry, model_id):
@@ -1891,6 +1907,10 @@ def self_test():
                                "teacher-forced, 1,344 positions", "AMD's own 1.9 runtime", "engine#3847"),
             "VideoChat-Flash-Qwen2.5-7B-NPU": ("below the 95 % same-top-1 bar", "88.641 %",
                                "teacher-forced, 1,074 positions", "AMD's own 1.9 runtime", "engine#3847"),
+            "gpt-oss-20b-mxfp4-GGUF": ("below the 95 % same-top-1 bar", "84.8 %", "0.0593", "F16",
+                                        "100.0 % F16 self-control", "engine#3847"),
+            "gpt-oss-20b-mxfp4-HRX": ("below the 95 % same-top-1 bar", "84.8 %", "0.0593", "F16",
+                                       "100.0 % F16 self-control", "engine#3847"),
         }
         def has_note(detail, needles):
             return all(n in (detail or "") for n in needles)

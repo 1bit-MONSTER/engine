@@ -1,5 +1,5 @@
 {
- "source": "tokenizers 0.23.2, Phi4-mini-Instruct-NPU2 tokenizer.json sha256 382cc235b56c",
+ "source": "tokenizers 1.0.1, Phi4-mini-Instruct-NPU2 tokenizer.json sha256 382cc235b56c",
  "add_special": false,
  "cases": [
   {

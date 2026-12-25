@@ -20,7 +20,7 @@ use std::cell::RefCell;
 use std::ffi::{c_char, CString};
 use std::slice;
 
-use tokenizers::Tokenizer;
+use tokenizers::{DecodeOptions, EncodeOptions, Tokenizer};
 
 thread_local! {
     static LAST_ERROR: RefCell<CString> = RefCell::new(CString::default());
@@ -38,7 +38,9 @@ pub unsafe extern "C" fn onebit_tok_from_json(json: *const u8, len: usize) -> *m
         return std::ptr::null_mut();
     }
     let bytes = slice::from_raw_parts(json, len);
-    match Tokenizer::from_bytes(bytes) {
+    // v1: a free-function loader; with the `convert` feature it upgrades a legacy `1.0` tokenizer.json (every file on
+    // the Hub today) to the canonical `2.0` form in memory
+    match tokenizers::from_bytes(bytes) {
         Ok(t) => Box::into_raw(Box::new(t)),
         Err(e) => {
             set_error(e.to_string());
@@ -76,9 +78,11 @@ pub unsafe extern "C" fn onebit_tok_encode(
             return -1;
         }
     };
-    match (*tok).encode(s, add_special) {
-        Ok(enc) => {
-            let ids = enc.get_ids();
+    let opts = EncodeOptions::default().with_add_special_tokens(add_special);
+    match (*tok).encode(s, &opts).wait() {
+        Ok(encs) => {
+            // one input, so exactly one encoding
+            let ids = encs.first().map(|e| e.ids()).unwrap_or(&[]);
             if !out.is_null() {
                 let n = ids.len().min(cap);
                 std::ptr::copy_nonoverlapping(ids.as_ptr(), out, n);
@@ -108,7 +112,8 @@ pub unsafe extern "C" fn onebit_tok_decode(
         return -1;
     }
     let v = if n == 0 { &[][..] } else { slice::from_raw_parts(ids, n) };
-    match (*tok).decode(v, skip_special) {
+    // v1's DecodeOptions::default() skips special tokens; the caller's flag is passed through either way
+    match (*tok).decode(v, &DecodeOptions::default().with_skip_special_tokens(skip_special)) {
         Ok(s) => {
             if !out.is_null() {
                 let m = s.len().min(cap);

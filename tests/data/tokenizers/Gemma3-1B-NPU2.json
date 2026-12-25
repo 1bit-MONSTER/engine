@@ -1,5 +1,5 @@
 {
- "source": "tokenizers 0.23.2, Gemma3-1B-NPU2 tokenizer.json sha256 4667f2089529",
+ "source": "tokenizers 1.0.1, Gemma3-1B-NPU2 tokenizer.json sha256 4667f2089529",
  "add_special": false,
  "cases": [
   {

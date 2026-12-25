@@ -1,5 +1,5 @@
 {
- "source": "tokenizers 0.23.2, LFM2-2.6B-NPU2 tokenizer.json sha256 98cff83b4f6d",
+ "source": "tokenizers 1.0.1, LFM2-2.6B-NPU2 tokenizer.json sha256 98cff83b4f6d",
  "add_special": false,
  "cases": [
   {

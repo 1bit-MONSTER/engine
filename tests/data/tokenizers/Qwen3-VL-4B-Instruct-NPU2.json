@@ -1,5 +1,5 @@
 {
- "source": "tokenizers 0.23.2, Qwen3-VL-4B-Instruct-NPU2 tokenizer.json sha256 aeb13307a71a",
+ "source": "tokenizers 1.0.1, Qwen3-VL-4B-Instruct-NPU2 tokenizer.json sha256 aeb13307a71a",
  "add_special": false,
  "cases": [
   {

@@ -1,5 +1,5 @@
 {
- "source": "tokenizers 0.23.2, Nanbeige4.1-3B-NPU2 tokenizer.json sha256 1d8f03269101",
+ "source": "tokenizers 1.0.1, Nanbeige4.1-3B-NPU2 tokenizer.json sha256 1d8f03269101",
  "add_special": false,
  "cases": [
   {

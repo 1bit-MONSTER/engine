@@ -448,6 +448,21 @@ ENTRY_QUALITY_NOTES = {
     "Qwen3.5-0.8B-HRX": "below the 95 % same-top-1 bar: 91.7 % (16 x 512 wikitext-2, mean KLD 0.0241) "
                          "against the F32-activation reference built from the BF16 unsloth/Qwen3.5-0.8B-GGUF; "
                          "99.6 % BF16-default control (engine#3847)",
+    # engine#3847 #3741 arm (b) slice S row #21 measured 2026-12-25 on
+    # LiquidAI/LFM3-VL-2B-GGUF@1add221a : LFM3-VL-2B-Q4_K_M.gguf (1,099,627,808 B, sha256 56dac2e1...):
+    # official LiquidAI/LFM3-VL-2B@f0d0e1df BF16 safetensors (424/424 BF16) and official BF16 GGUF
+    # LFM3-VL-2B-BF16.gguf 3,466,626,336 B sha256 a7a514bd...; text path only, no mmproj; build-mb
+    # instrument (fork eaa35a3bc), 16 x 512 wikitext-2, CPU -t 4, add_bos false; same top-1
+    # 78.824 % +- 0.640 (4,096 scored positions; 95 % Wilson 77.546-80.048), mean KLD 0.150424 +- 0.003410,
+    # max 6.364365, RMS dp 6.787 +- 0.258 %, PPL(Q) 113.421988 vs base 105.754161 (ratio 1.072506 +- 0.011440);
+    # BF16-default control 99.289 % +- 0.132 (KLD 0.000136). Same file served as LFM3-VL-2B-GGUF (llamacpp)
+    # and LFM3-VL-2B-HRX (llamacpp-hrx); both rows carry it; LFM3-VL-2B-1bit is non-text onebit.
+    "LFM3-VL-2B-GGUF": "below the 95 % same-top-1 bar: 78.8 % (16 x 512 wikitext-2, mean KLD 0.1504) "
+                        "against the F32-activation reference built from the official BF16 LiquidAI/LFM3-VL-2B-GGUF; "
+                        "99.3 % BF16-default control (engine#3847)",
+    "LFM3-VL-2B-HRX": "below the 95 % same-top-1 bar: 78.8 % (16 x 512 wikitext-2, mean KLD 0.1504) "
+                       "against the F32-activation reference built from the official BF16 LiquidAI/LFM3-VL-2B-GGUF; "
+                       "99.3 % BF16-default control (engine#3847)",
     "ZAYA1-8B-1bit": "below the 95 % same-top-1 bar: 69.3 % (16 x 512 wikitext-2, mean KLD 0.5722) for "
                      "1bit-MONSTER/ZAYA1-8B-GGUF:zaya1-8b-Q4_K_M.gguf against 1bit-MONSTER/ZAYA1-8B-GGUF:"
                      "zaya1-8b-f16.gguf (engine#3847)",
@@ -1884,6 +1899,10 @@ def self_test():
                                    "BF16-default control", "engine#3847"),
             "Qwen3.5-0.8B-HRX": ("below the 95 % same-top-1 bar", "91.7 %", "0.0241", "99.6 %",
                                   "BF16-default control", "engine#3847"),
+            "LFM3-VL-2B-GGUF": ("below the 95 % same-top-1 bar", "78.8 %", "0.1504", "99.3 %",
+                                "BF16-default control", "engine#3847"),
+            "LFM3-VL-2B-HRX": ("below the 95 % same-top-1 bar", "78.8 %", "0.1504", "99.3 %",
+                               "BF16-default control", "engine#3847"),
             "ZAYA1-8B-1bit": ("below the 95 % same-top-1 bar", "69.3 %", "0.5722"),
             "ZAYA1-8B-PM-1bit": ("below the 95 % same-top-1 bar", "69.3 %", "0.5722"),
             "nomic-embed-text-v1-GGUF": ("below the 0.999 embedding cosine bar", "0.837", "0.864",

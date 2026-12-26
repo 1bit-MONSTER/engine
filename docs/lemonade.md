@@ -380,3 +380,50 @@ curl http://127.0.0.1:8000/v1/chat/completions -H 'Content-Type: application/jso
 ```
 
 [^geramyl]: The review came from [geramyL](https://github.com/Geramy), a moderator on Lemonade's Discord. Thank you.
+
+## Installed Loom chat workers
+
+The onebit recipe can launch a local OpenAI-compatible worker directly. Lemonade
+handles its API, process lifetime and model alias. The engine selects the
+worker and supplies the model, port and context. The worker owns tokenization,
+inference and streaming. This uses the existing `--print-backend` contract.
+
+Set `ONEBIT_LOOM_WORKERS` in the Lemonade process environment to an absolute
+path to a trusted, operator-maintained JSON file. Keep it outside downloads.
+For example, after building the [BitNet worker](https://github.com/1bit-MONSTER/loom-kernels/tree/main/bitnet-i2s)
+for the local GPU, adjust these paths to the installed interpreter and script.
+
+```json
+[
+  {
+    "architecture": "bitnet-b1.58",
+    "size": 1187801280,
+    "sha256": "4221b252fdd5fd25e15847adfeb5ee88886506ba50b8a34548374492884c2162",
+    "max_context": 512,
+    "argv": ["/opt/bitnet/venv/bin/python3", "/opt/bitnet/serve.py"]
+  }
+]
+```
+
+The interpreter needs the worker dependencies and access to HIP. Keep the
+matching tokenizer and compiled kernels beside the script. Register the
+original local GGUF with Lemonade and load it with an explicit context.
+With the default local API address, run the following after editing the path.
+
+```sh
+api=http://127.0.0.1:8000/api/v1
+curl -fsS "$api/pull" -H 'Content-Type: application/json' \
+  -d '{"model_name":"user.BitNet","checkpoint":"/models/ggml-model-i2_s.gguf","recipe":"onebit","labels":["chat"]}'
+curl -fsS "$api/load" -H 'Content-Type: application/json' \
+  -d '{"model_name":"user.BitNet","ctx_size":512,"onebit_backend":"hrx"}'
+curl -N "$api/chat/completions" -H 'Content-Type: application/json' \
+  -d '{"model":"user.BitNet","messages":[{"role":"user","content":"What is the capital of Japan?"}],"temperature":0,"max_tokens":32,"stream":true}'
+curl -fsS "$api/unload" -H 'Content-Type: application/json' -d '{"model_name":"user.BitNet"}'
+```
+
+For auto or hrx, the first matching architecture, byte count and SHA-256
+wins before card lookup. The engine appends `-m PATH --port PORT --alias NAME
+--ctx-size N` to argv. The worker must expose loopback health and chat
+endpoints. Other models continue through normal routing. Use `--no-loom`
+or `ONEBIT_NO_LOOM=1` to disable Loom. This example supports one greedy text
+stream and 512 tokens total. Larger automatic contexts will fail to load.

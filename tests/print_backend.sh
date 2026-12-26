@@ -76,6 +76,33 @@ for name, size, extra, tens in (("huge", 4 << 40, [], []), ("small", 0, [], []),
         os.truncate(p, size)
 PY
 
+# Routing depends on the trusted manifest and checkpoint bytes, never the public alias.
+python3 - "$bin" "$scratch" <<'PY' || fail=1
+import hashlib, json, os, pathlib, subprocess, sys
+root = pathlib.Path(sys.argv[2])
+model = root / "small.gguf"
+manifest = root / "workers.json"
+entry = dict(size=model.stat().st_size, architecture="qwen3", max_context=512,
+             sha256=hashlib.sha256(model.read_bytes()).hexdigest(), argv=[sys.executable, "fixture.py"])
+def plan(*args, **changes):
+    manifest.write_text(json.dumps([{**entry, **changes}]))
+    result = subprocess.run([sys.argv[1], "serve", "-m", str(model), "--alias", "user.Any",
+                             "--port", "43117", "--print-backend", *args],
+                            env=dict(os.environ, ONEBIT_LOOM_WORKERS=str(manifest)), capture_output=True)
+    return json.loads(result.stdout) if not result.returncode else {}
+for device in ("auto", "hrx"):
+    launch = plan("--device", device, "--ctx-size", "256")
+    assert launch["device"] == "loom"
+    assert launch["argv"] == entry["argv"] + ["-m", str(model), "--port", "43117",
+                                             "--alias", "user.Any", "--ctx-size", "256"]
+for args in (["--device", "cpu"], ["--no-loom"]):
+    assert plan(*args).get("device") != "loom"
+for change in (dict(sha256="0"*64), dict(size=1), dict(architecture="other")):
+    assert plan(**change).get("device") != "loom"
+assert not plan("--ctx-size", "513")
+assert not plan(argv=["relative"])
+PY
+
 plan() { "$bin" serve -m "$scratch/small.gguf" --device cpu --llama-server "$here/fake_backend.py" "$@" --print-backend 2>"$scratch/err"; }
 
 out=$(plan --port 43117 --alias Qwen3-4B-1bit --ctx-size 4096); rc=$?

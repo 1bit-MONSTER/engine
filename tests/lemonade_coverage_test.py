@@ -258,6 +258,8 @@ def main():
         "K2-Horizon-3.7B-HRX": ("83.7 %", "0.1012", "BF16-default control", "99.5 %", "engine#3847"),
         "Qwen2.5-Omni-3B-GGUF": ("82.8 %", "0.2061", "BF16-default control", "99.7 %", "engine#3847"),
         "Qwen2.5-Omni-3B-HRX": ("82.8 %", "0.2061", "BF16-default control", "99.7 %", "engine#3847"),
+        "Qwen2.5-VL-7B-Instruct-GGUF": ("91.7 %", "0.0253", "BF16-default control", "99.9 %", "engine#3847"),
+        "Qwen2.5-VL-7B-Instruct-Loom": ("91.7 %", "0.0253", "BF16-default control", "99.9 %", "engine#3847"),
         "Gemma-4-E4B-it-GGUF": ("86.3 %", "0.0957", "BF16-default control", "99.6 %", "engine#3847"),
         "Gemma-4-E4B-it-HRX": ("86.3 %", "0.0957", "BF16-default control", "99.6 %", "engine#3847"),
         "gemma-4-E4B-it-Loom": ("86.3 %", "0.0957", "BF16-default control", "99.6 %", "engine#3847"),

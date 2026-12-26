@@ -2016,7 +2016,7 @@
   },
   "Qwen2.5-VL-7B-Instruct-GGUF": {
    "arch": "qwen2vl",
-   "detail": "qwen2vl (Qwen2VLForConditionalGeneration, +3)",
+   "detail": "qwen2vl (Qwen2VLForConditionalGeneration, +3); below the 95 % same-top-1 bar: 91.7 % (16 x 512 wikitext-2, mean KLD 0.0253) against the BF16 reference built from Qwen/Qwen2.5-VL-7B-Instruct; 99.9 % BF16-default control (engine#3847)",
    "file": "ggml-org/Qwen2.5-VL-7B-Instruct-GGUF@508edd0a:Qwen2.5-VL-7B-Instruct-Q4_K_M.gguf",
    "file_type": null,
    "recipe": "llamacpp-hrx",
@@ -2025,7 +2025,7 @@
   "Qwen2.5-VL-7B-Instruct-Loom": {
    "arch": "qwen2vl",
    "card": "loom-fun/ggml-org-Qwen2.5-VL-7B-Instruct-loom",
-   "detail": "qwen2vl (Qwen2VLForConditionalGeneration, +3)",
+   "detail": "qwen2vl (Qwen2VLForConditionalGeneration, +3); below the 95 % same-top-1 bar: 91.7 % (16 x 512 wikitext-2, mean KLD 0.0253) against the BF16 reference built from Qwen/Qwen2.5-VL-7B-Instruct; 99.9 % BF16-default control (engine#3847)",
    "file": "ggml-org/Qwen2.5-VL-7B-Instruct-GGUF@508edd0a:Qwen2.5-VL-7B-Instruct-Q4_K_M.gguf",
    "file_type": null,
    "recipe": "loom",

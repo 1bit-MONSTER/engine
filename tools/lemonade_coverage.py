@@ -1689,6 +1689,26 @@ ENTRY_QUALITY_NOTES = {
                            "0.0517, value-SE 94.5 < 95) against the method-B F32-activation reference built "
                            "from the BF16 unsloth/gemma-4-31B-it-GGUF with build-mb-parse (eaa35a3bc + "
                            "parse_special, add_special=false); 99.9 % BF16-default control (engine#3847)",
+    # engine#3847 #3741 arm (b) slice L row #24 measured 2026-12-26 on
+    # IFM/K2-Horizon-32B-GGUF@8e8e7665875e07e2b6bc059b042c701ecac94a59 : K2-Horizon-32B-Q4_K_M.gguf
+    # (21,075,778,656 B, sha256 a7736a63...): official IFM/K2-Horizon-32B@9ab212bfa8bb1861198e3085637dd166e614a538
+    # (ungated apache-2.0, LICENSE 11,395 B sha 64523301...) K2HorizonForCausalLM/k2_horizon dense 64 layers, hidden 5120,
+    # 64 attention / 8 KV heads, head_dim 128, intermediate 26624, vocab 250624, max_position 524288, rope_theta 1e7,
+    # rms_norm_eps 1e-6, bos 0/eos 1, BF16; official safetensors 64 shards checked; README/chat_template/tokenizer.json
+    # 29,197,477 B sha 2fa69519...; BF16 source same GGUF repo/rev K2-Horizon-32B-BF16.gguf 69,571,404,896 B sha256
+    # 25ae8265...; official tokenizer 0.23.3 wiki.test.raw = 281,810 ids == row and BF16 281,810/281,810 (no-BOS);
+    # build-mb fork eaa35a3bc, 16 x 512 wikitext-2, CPU -t 4, add_bos false override; same top-1 92.525 % +- 0.412
+    # (4,096 scored positions; 95 % Wilson 91.684-93.295), mean KLD 0.028508 +- 0.000909, max 1.617157, RMS dp
+    # 4.824 +- 0.198 %, PPL(Q) 7.785955 vs base 7.638495 (ratio 1.019305 +- 0.004445); BF16-default control 99.828 %
+    # +- 0.065 PASS (KLD 0.000040 +- 0.000003, max 0.008371). Same file served by K2-Horizon-32B-GGUF (llamacpp) and
+    # K2-Horizon-32B-HRX (llamacpp-hrx); K2-Horizon-32B-1bit onebit/non-text untouched; no Loom row for file.
+    "K2-Horizon-32B-GGUF": "below the 95 % same-top-1 bar: 92.5 % (16 x 512 wikitext-2, mean KLD 0.0285) "
+                            "against the F32-activation reference built from the BF16 IFM/K2-Horizon-32B-GGUF; "
+                            "99.8 % BF16-default control (engine#3847)",
+    "K2-Horizon-32B-HRX": "below the 95 % same-top-1 bar: 92.5 % (16 x 512 wikitext-2, mean KLD 0.0285) "
+                           "against the F32-activation reference built from the BF16 IFM/K2-Horizon-32B-GGUF; "
+                           "99.8 % BF16-default control (engine#3847)",
+
 }
 
 def apply_quality_note(entry, model_id):
@@ -3185,6 +3205,10 @@ def self_test():
                                         "BF16-default control", "99.9 %", "engine#3847"),
             "gemma-4-31B-it-Loom": ("below the 95 % same-top-1 bar", "95.2 %", "0.0517",
                                     "BF16-default control", "99.9 %", "engine#3847"),
+            "K2-Horizon-32B-GGUF": ("below the 95 % same-top-1 bar", "92.5 %", "0.0285", "99.8 %",
+                                     "BF16-default control", "engine#3847"),
+            "K2-Horizon-32B-HRX": ("below the 95 % same-top-1 bar", "92.5 %", "0.0285", "99.8 %",
+                                    "BF16-default control", "engine#3847"),
         }
         def has_note(detail, needles):
             return all(n in (detail or "") for n in needles)

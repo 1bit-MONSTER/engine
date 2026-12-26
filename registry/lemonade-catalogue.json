@@ -765,7 +765,7 @@
   },
   "K2-Horizon-32B-GGUF": {
    "arch": "k2-horizon",
-   "detail": "k2-horizon (K2HorizonForCausalLM)",
+   "detail": "k2-horizon (K2HorizonForCausalLM); below the 95 % same-top-1 bar: 92.5 % (16 x 512 wikitext-2, mean KLD 0.0285) against the F32-activation reference built from the BF16 IFM/K2-Horizon-32B-GGUF; 99.8 % BF16-default control (engine#3847)",
    "file": "IFM/K2-Horizon-32B-GGUF@3b21146f:K2-Horizon-32B-Q4_K_M.gguf",
    "file_type": null,
    "recipe": "llamacpp",
@@ -773,7 +773,7 @@
   },
   "K2-Horizon-32B-HRX": {
    "arch": "k2-horizon",
-   "detail": "k2-horizon (K2HorizonForCausalLM)",
+   "detail": "k2-horizon (K2HorizonForCausalLM); below the 95 % same-top-1 bar: 92.5 % (16 x 512 wikitext-2, mean KLD 0.0285) against the F32-activation reference built from the BF16 IFM/K2-Horizon-32B-GGUF; 99.8 % BF16-default control (engine#3847)",
    "file": "IFM/K2-Horizon-32B-GGUF@3b21146f:K2-Horizon-32B-Q4_K_M.gguf",
    "file_type": null,
    "recipe": "llamacpp-hrx",

@@ -308,6 +308,8 @@ def main():
         "Gemma-4-31B-it-GGUF": ("95.2 %", "0.0517", "BF16-default control", "99.9 %", "engine#3847"),
         "Gemma-4-31B-it-MTP-GGUF": ("95.2 %", "0.0517", "BF16-default control", "99.9 %", "engine#3847"),
         "gemma-4-31B-it-Loom": ("95.2 %", "0.0517", "BF16-default control", "99.9 %", "engine#3847"),
+        "K2-Horizon-32B-GGUF": ("92.5 %", "0.0285", "BF16-default control", "99.8 %", "engine#3847"),
+        "K2-Horizon-32B-HRX": ("92.5 %", "0.0285", "BF16-default control", "99.8 %", "engine#3847"),
     }
     # AT THE BAR (within 1 SE) under cl-closer's interim rule: listed separately, not labelled below-bar
     # until the owner's bar ruling; they are absent from ENTRY_QUALITY_NOTES and the catalogue detail.

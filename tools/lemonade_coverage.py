@@ -1588,6 +1588,26 @@ ENTRY_QUALITY_NOTES = {
     "gpt-oss-120b-mxfp-GGUF": "below the 95 % same-top-1 bar: 83.9 % (16 x 512 wikitext-2, mean KLD 0.0454) "
                                "against the F16 reference gpt-oss-120b-F16.gguf (reference = F16, no BF16 published; "
                                "100.0 % F16 self-control) (engine#3847)",
+    # engine#3847 #3741 arm (b) slice L row #21 measured 2026-12-26 on
+    # unsloth/Nemotron-3-Nano-30B-A3B-GGUF@9ad8b366 : Nemotron-3-Nano-30B-A3B-UD-Q4_K_XL.gguf (22,833,947,424 B, sha256 627f5b04...):
+    # official nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-BF16@bf77c317 (ungated; no LICENSE file at rev 404 noted;
+    # NemotronHForCausalLM/nemotron_h hybrid Mamba/attention MoE, 52 layers, hidden 2688, 32:2 heads head_dim 128,
+    # 128 routed experts top6 + 1 shared, mamba heads 64/head_dim 64, ssm state 128, ffn 1856, moe_ffn 1856, shared 3712,
+    # routed_scaling 2.5, vocab 131072, max_position 262144, rope_theta 10000, rms 1e-5, pad0/bos1/eos2, BF16; official
+    # safetensors 13 shards 63,156,694,272 B); BF16 source same unsloth repo/rev shards Nemotron-3-Nano-30B-A3B-BF16-00001-of-00002.gguf
+    # 49,921,121,952 B sha256 4d32424f... + -00002-of-00002.gguf 13,260,382,784 B sha256 1ef794f3...; official tokenizer
+    # 0.23.3 wiki.test.raw = 304,410 ids == row and BF16 304,410/304,410 (no-BOS; add_bos false); GGUF header
+    # nemotron_h_moe 52 blocks/401 tensors (32:2 attention, 128 experts top6 + shared1, mamba heads 64, vocab 131072,
+    # context_length 1,048,576 in GGUF vs official max_position 262,144 noted); build-mb fork eaa35a3bc, 16 x 512
+    # wikitext-2, CPU -t 4, add_bos false; same top-1 93.162 % +- 0.395 (4,096 scored positions; 95 % Wilson
+    # 92.350-93.897), mean KLD 0.021363 +- 0.000679, max 1.185205, RMS dp 3.861 +- 0.155 %, PPL(Q) 8.828466 vs base
+    # 8.844388 (ratio 0.998200 +- 0.003807); BF16-default control 98.431 % +- 0.195 PASS (KLD 0.001718 +- 0.000094,
+    # max 0.178348). Same file served by catalogue row Nemotron-3-Nano-30B-A3B-GGUF (recipe llamacpp-hrx);
+    # Nemotron-3-Nano-30B-A3B-1bit is onebit/non-text (untouched); no separate HRX/Loom row for this file.
+    "Nemotron-3-Nano-30B-A3B-GGUF": "below the 95 % same-top-1 bar: 93.2 % (16 x 512 wikitext-2, mean KLD 0.0214) "
+                                    "against the F32-activation reference built from the BF16 "
+                                    "unsloth/Nemotron-3-Nano-30B-A3B-GGUF; 98.4 % BF16-default control (engine#3847)",
+
 }
 
 def apply_quality_note(entry, model_id):
@@ -3070,6 +3090,8 @@ def self_test():
                                    "BF16-default control", "engine#3847"),
             "gpt-oss-120b-mxfp-GGUF": ("below the 95 % same-top-1 bar", "83.9 %", "0.0454", "F16",
                                        "100.0 % F16 self-control", "engine#3847"),
+            "Nemotron-3-Nano-30B-A3B-GGUF": ("below the 95 % same-top-1 bar", "93.2 %", "0.0214", "98.4 %",
+                                              "BF16-default control", "engine#3847"),
         }
         def has_note(detail, needles):
             return all(n in (detail or "") for n in needles)

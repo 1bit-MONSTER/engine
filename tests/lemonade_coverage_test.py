@@ -301,6 +301,7 @@ def main():
         "GLM-4.7-Flash-GGUF": ("86.9 %", "0.5226", "BF16-default control", "97.7 %", "engine#3847"),
         "GLM-4.7-Flash-HRX": ("86.9 %", "0.5226", "BF16-default control", "97.7 %", "engine#3847"),
         "gpt-oss-120b-mxfp-GGUF": ("83.9 %", "0.0454", "F16", "100.0 % F16 self-control", "engine#3847"),
+        "Nemotron-3-Nano-30B-A3B-GGUF": ("93.2 %", "0.0214", "BF16-default control", "98.4 %", "engine#3847"),
     }
     # AT THE BAR (within 1 SE) under cl-closer's interim rule: listed separately, not labelled below-bar
     # until the owner's bar ruling; they are absent from ENTRY_QUALITY_NOTES and the catalogue detail.

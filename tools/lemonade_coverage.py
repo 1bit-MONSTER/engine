@@ -1177,6 +1177,25 @@ ENTRY_QUALITY_NOTES = {
     "Flint-GGUF": "below the 95 % same-top-1 bar: 87.6 % (16 x 512 wikitext-2, mean KLD 0.1230) "
                   "against the F32-activation reference built from the BF16 unsloth/flint-GGUF; "
                   "95.0 % BF16-default control (at the bar; engine#3847)",
+    # engine#3847 #3741 arm (b) slice L row #11 measured 2026-12-26 on
+    # unsloth/Qwen3.6-27B-GGUF@82d411acf4a06cfb8d9b073a5211bf410bfc29bf : Qwen3.6-27B-UD-Q4_K_XL.gguf
+    # (17,612,564,704 B, sha256 ff6941de...): official Qwen/Qwen3.6-27B@1cda14dd71a3f47115850eb790f416f165da1cb5
+    # checked (Qwen3_5ForConditionalGeneration/qwen3_5, BF16 27,781,427,712 params, 64 layers, hidden 5120,
+    # 24 heads / 4 KV, head_dim 256, full_attention_interval 4, GDN linear 16/48x128, vocab 248320, ctx
+    # 262144, rope 1e7, rms 1e-6, tie false); BF16 source same repo/rev shards 50,004,497,824 B sha256
+    # 897fb005... + 3,803,783,936 B sha256 75fd5ed6... (total 53,808,281,760 B); official tokenizer 0.23.3
+    # wiki.test.raw (sha 173c87a5...) = 297,193 ids == row and BF16 llama-tokenize --no-bos 297,193/297,193;
+    # build-mb instrument (fork eaa35a3bc), 16 x 512 wikitext-2, CPU -t 4, add_bos false override; R PPL
+    # 7.3303 +- 0.29244 (KLD base 2,026,356,628 B sha256 5703169f..., tokens equal
+    # official first 8192); BF16-default control 99.877 % +- 0.055 (mean KLD 0.000036 +- 0.000005, max 0.012695,
+    # RMS dp 0.190 +- 0.038 %, PPL ratio 0.999883 +- 0.000183) PASS; row vs R same top-1 95.000 % +- 0.341
+    # (n=4096; 95 % Wilson 94.289-95.626; value-SE 94.659 < 95), mean KLD 0.013330 +- 0.001309, max 4.367463,
+    # RMS dp 3.072 +- 0.160 %, PPL(Q) 7.382634 vs base 7.330263 (ratio 1.007144 +- 0.002954). Only catalogue row
+    # Qwen3.6-27B-GGUF (llamacpp) resolves to this file; Qwen3.6-27B-Loom is another file (ggml-org Q4_K_M) and
+    # Qwen3.6-27B-MTP-GGUF is a separate row/file measurement.
+    "Qwen3.6-27B-GGUF": "below the 95 % same-top-1 bar: 95.0 % (16 x 512 wikitext-2, mean KLD 0.0133, "
+                        "value-SE 94.7 < 95) against the method-B F32-activation reference built from the BF16 "
+                        "unsloth/Qwen3.6-27B-GGUF; 99.9 % BF16-default control (engine#3847)",
 }
 
 def apply_quality_note(entry, model_id):
@@ -2599,6 +2618,8 @@ def self_test():
                               "BF16-default control", "99.8 %", "engine#3847"),
             "Flint-GGUF": ("below the 95 % same-top-1 bar", "87.6 %", "0.1230",
                            "BF16-default control", "95.0 %", "at the bar", "engine#3847"),
+            "Qwen3.6-27B-GGUF": ("below the 95 % same-top-1 bar", "95.0 %", "0.0133",
+                                  "BF16-default control", "99.9 %", "engine#3847"),
         }
         def has_note(detail, needles):
             return all(n in (detail or "") for n in needles)

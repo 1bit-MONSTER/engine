@@ -1374,6 +1374,27 @@ ENTRY_QUALITY_NOTES = {
     "Qwen3-30B-A3B-GGUF": "below the 95 % same-top-1 bar: 90.9 % (16 x 512 wikitext-2, mean KLD 0.0467) "
                           "against the method-B F32-activation reference built from the BF16 "
                           "unsloth/Qwen3-30B-A3B-GGUF; 98.8 % BF16-default control (engine#3847)",
+    # engine#3847 #3741 arm (b) slice L row #16 measured 2026-12-26 on
+    # unsloth/Qwen3-30B-A3B-Instruct-2507-GGUF@eea7b2be5805a5f151f8847ede8e5f9a9284bf77 :
+    # Qwen3-30B-A3B-Instruct-2507-Q4_0.gguf (17,379,987,872 B, sha256 8d57f634...): official
+    # Qwen/Qwen3-30B-A3B-Instruct-2507@0d7cf23991f47feeb3a57ecb4c9cee8ea4a17bfe checked
+    # (Qwen3MoeForCausalLM/qwen3_moe, 48 layers, hidden 2048, ffn 6144, 128 experts top-8, expert ffn 768,
+    # 32 heads / 4 KV, head_dim 128, vocab 151936, ctx 262144, rope 1e7, silu); BF16 source same repo/rev shards
+    # 49,655,151,200 B sha256 c5f34080... + 11,440,652,032 B sha256 8ed5fbc7... (total 61,095,803,232 B); row GGUF
+    # qwen3moe 48 blocks, 579 tensors Q4_0 331/F32 241/Q4_1 6/Q6_K 1; BF16 shard1 471 tensors BF16 275/F32 196;
+    # official tokenizer 0.23.3 wiki.test.raw (sha 173c87a5...) = 299,078 ids == row and BF16 llama-tokenize
+    # --no-bos 299,078/299,078; official chat_template.jinja 404 at repo; raw wikitext arm no template; build-mb
+    # instrument (fork eaa35a3bc), 16 x 512 wikitext-2, CPU -t 4, add_bos false override; R PPL 7.6698 +- 0.31998
+    # (KLD base 1,239,863,188 B sha256 ff52e65d..., tokens equal official 8192); BF16-default control 99.118 % +-
+    # 0.146 (mean KLD 0.000570 +- 0.000051, max 0.132213, RMS dp 0.757 +- 0.061 %, PPL ratio 1.000726 +- 0.000834)
+    # PASS; row vs R same top-1 91.201 % +- 0.444 (3,721/4,080; 95 % Wilson 90.293-92.032; value+SE 91.645 < 95),
+    # mean KLD 0.035176 +- 0.001410, max 3.564014, RMS dp 5.691 +- 0.276 %, PPL(Q) 7.948944 vs base 7.669815
+    # (ratio 1.036393 +- 0.005411). Only catalogue row Qwen3-30B-A3B-Instruct-2507-GGUF (llamacpp) resolves to this
+    # file; -HRX and -Loom resolve to Q4_K_M another file (unsloth Q4_K_M) untouched.
+    "Qwen3-30B-A3B-Instruct-2507-GGUF": "below the 95 % same-top-1 bar: 91.2 % (16 x 512 wikitext-2, "
+                                        "mean KLD 0.0352) against the method-B F32-activation reference built "
+                                        "from the BF16 unsloth/Qwen3-30B-A3B-Instruct-2507-GGUF; "
+                                        "99.1 % BF16-default control (engine#3847)",
 }
 
 def apply_quality_note(entry, model_id):
@@ -2826,6 +2847,8 @@ def self_test():
                                        "BF16-default control", "99.8 %", "engine#3847"),
             "Qwen3-30B-A3B-GGUF": ("below the 95 % same-top-1 bar", "90.9 %", "0.0467",
                                     "BF16-default control", "98.8 %", "engine#3847"),
+            "Qwen3-30B-A3B-Instruct-2507-GGUF": ("below the 95 % same-top-1 bar", "91.2 %", "0.0352",
+                                                  "BF16-default control", "99.1 %", "engine#3847"),
         }
         def has_note(detail, needles):
             return all(n in (detail or "") for n in needles)

@@ -2164,7 +2164,7 @@
   },
   "Qwen3-30B-A3B-Instruct-2507-GGUF": {
    "arch": "qwen3moe",
-   "detail": "qwen3moe (Qwen3MoeForCausalLM, +1)",
+   "detail": "qwen3moe (Qwen3MoeForCausalLM, +1); below the 95 % same-top-1 bar: 91.2 % (16 x 512 wikitext-2, mean KLD 0.0352) against the method-B F32-activation reference built from the BF16 unsloth/Qwen3-30B-A3B-Instruct-2507-GGUF; 99.1 % BF16-default control (engine#3847)",
    "file": "unsloth/Qwen3-30B-A3B-Instruct-2507-GGUF@eea7b2be:Qwen3-30B-A3B-Instruct-2507-Q4_0.gguf",
    "file_type": null,
    "recipe": "llamacpp",

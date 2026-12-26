@@ -1275,7 +1275,7 @@
   },
   "MiniCPM-V-4-GGUF": {
    "arch": "llama",
-   "detail": "llama (Eagle3DraftModel, +25)",
+   "detail": "llama (Eagle3DraftModel, +25); below the 95 % same-top-1 bar: 90.0 % (16 x 512 wikitext-2, mean KLD 0.0472) against the F32-activation reference built from the official BF16 openbmb/MiniCPM-V-4 text tower converted to GGUF; 99.7 % BF16-default control (engine#3847); row tokenizer differs from official on 1 of 331,912 wiki tokens (position 0; vocab equal); #3723 longrope factors absent both sides",
    "file": "OpenBMB/MiniCPM-V-4-gguf@60090eec:ggml-model-Q4_K_M.gguf",
    "file_type": null,
    "recipe": "llamacpp",
@@ -1283,7 +1283,7 @@
   },
   "MiniCPM-V-4-HRX": {
    "arch": "llama",
-   "detail": "llama (Eagle3DraftModel, +25)",
+   "detail": "llama (Eagle3DraftModel, +25); below the 95 % same-top-1 bar: 90.0 % (16 x 512 wikitext-2, mean KLD 0.0472) against the F32-activation reference built from the official BF16 openbmb/MiniCPM-V-4 text tower converted to GGUF; 99.7 % BF16-default control (engine#3847); row tokenizer differs from official on 1 of 331,912 wiki tokens (position 0; vocab equal); #3723 longrope factors absent both sides",
    "file": "OpenBMB/MiniCPM-V-4-gguf@60090eec:ggml-model-Q4_K_M.gguf",
    "file_type": null,
    "recipe": "llamacpp-hrx",

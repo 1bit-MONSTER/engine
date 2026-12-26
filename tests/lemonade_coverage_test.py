@@ -215,6 +215,8 @@ def main():
         "Qwen3-VL-4B-Instruct-HRX": ("91.1 %", "0.0588", "BF16-default control", "99.7 %", "engine#3847"),
         "MiniCPM4-8B-GGUF": ("92.9 %", "0.0232", "BF16-default control", "99.7 %", "engine#3847"),
         "MiniCPM4-8B-HRX": ("92.9 %", "0.0232", "BF16-default control", "99.7 %", "engine#3847"),
+        "MiniCPM3-4B-GGUF": ("85.4 %", "0.1104", "BF16-default control", "99.7 %", "engine#3847"),
+        "MiniCPM3-4B-HRX": ("85.4 %", "0.1104", "BF16-default control", "99.7 %", "engine#3847"),
         "Qwen3-VL-8B-Instruct-GGUF": ("90.6 %", "0.0407", "BF16-default control", "99.7 %", "engine#3847"),
         "ZAYA1-8B-1bit": ("69.3 %", "0.5722"),
         "ZAYA1-8B-PM-1bit": ("69.3 %", "0.5722"),

@@ -664,6 +664,30 @@ ENTRY_QUALITY_NOTES = {
     "MiniCPM4-8B-HRX": "below the 95 % same-top-1 bar: 92.9 % (16 x 512 wikitext-2, mean KLD 0.0232) "
                        "against the F32-activation reference built from the official BF16 openbmb/MiniCPM4-8B "
                        "converted to GGUF; 99.7 % BF16-default control (engine#3847)",
+    # engine#3847 #3741 arm (b) slice M row #36 measured 2026-12-26 on
+    # OpenBMB/MiniCPM3-4B-GGUF@816dc79b35f9 : minicpm3-4b-q4_k_m.gguf (2,469,791,584 B, sha256 64913247...):
+    # ROW TOKENIZER DEFECT: row tokenizer.ggml.scores all 73,448 = -1000.0 and token_type[2] `</s>` = 1
+    # (official/BF16 scores -98654..0, 62,655 distinct; token_type[2] = 3); row tokenizes wiki into 336,808 IDs
+    # vs official 331,913. Weight fidelity measured on a byte copy with ONLY those two tokenizer arrays
+    # normalized to the official/BF16 values (row/minicpm3-4b-q4_k_m.tokfix.gguf sha 8f387789...;
+    # original row sha 64913247... untouched; both sides 331,913-token stream).
+    # Official openbmb/MiniCPM3-4B@d6b14ddaefdb has no safetensors; pytorch_model.bin 8,148,010,378 B
+    # sha f4c69dfe... is 746/746 BF16; BF16 reference = official .bin converted to BF16 GGUF with fork
+    # eaa35a3bc (MiniCPM3ForCausalLM minicpm3 62 layers/hidden 2560/40:40/q_lora 768/kv_lora 256/ffn 6400/
+    # vocab 73448/ctx 32768 longrope; 8,150,248,928 B sha 6c4dd0cb..., 748 tensors); build-mb instrument,
+    # 16 x 512 wikitext-2, CPU -t 4; same top-1 85.417 % +- 0.553 (4,096 scored positions; 95 % Wilson
+    # 84.303-86.465), mean KLD 0.110390 +- 0.003570, max 5.190778, RMS dp 8.902 +- 0.312 %, PPL(Q)
+    # 11.736476 vs base 10.554040 (ratio 1.112036 +- 0.010351); BF16-default control 99.706 % +- 0.085
+    # (KLD 0.000030). Same file served as MiniCPM3-4B-GGUF (llamacpp) and MiniCPM3-4B-HRX (llamacpp-hrx);
+    # both rows carry it.
+    "MiniCPM3-4B-GGUF": "below the 95 % same-top-1 bar: 85.4 % (16 x 512 wikitext-2, mean KLD 0.1104) "
+                        "on a tokenizer-normalized copy of the row (row GGUF tokenizer scores are corrupt: "
+                        "336,808 IDs vs official 331,913) against the F32-activation reference built from the "
+                        "official BF16 openbmb/MiniCPM3-4B converted to GGUF; 99.7 % BF16-default control (engine#3847)",
+    "MiniCPM3-4B-HRX": "below the 95 % same-top-1 bar: 85.4 % (16 x 512 wikitext-2, mean KLD 0.1104) "
+                       "on a tokenizer-normalized copy of the row (row GGUF tokenizer scores are corrupt: "
+                       "336,808 IDs vs official 331,913) against the F32-activation reference built from the "
+                       "official BF16 openbmb/MiniCPM3-4B converted to GGUF; 99.7 % BF16-default control (engine#3847)",
     "ZAYA1-8B-1bit": "below the 95 % same-top-1 bar: 69.3 % (16 x 512 wikitext-2, mean KLD 0.5722) for "
                      "1bit-MONSTER/ZAYA1-8B-GGUF:zaya1-8b-Q4_K_M.gguf against 1bit-MONSTER/ZAYA1-8B-GGUF:"
                      "zaya1-8b-f16.gguf (engine#3847)",
@@ -2818,6 +2842,10 @@ def self_test():
             "MiniCPM4-8B-GGUF": ("below the 95 % same-top-1 bar", "92.9 %", "0.0232", "99.7 %",
                                  "BF16-default control", "engine#3847"),
             "MiniCPM4-8B-HRX": ("below the 95 % same-top-1 bar", "92.9 %", "0.0232", "99.7 %",
+                                "BF16-default control", "engine#3847"),
+            "MiniCPM3-4B-GGUF": ("below the 95 % same-top-1 bar", "85.4 %", "0.1104", "99.7 %",
+                                 "BF16-default control", "engine#3847"),
+            "MiniCPM3-4B-HRX": ("below the 95 % same-top-1 bar", "85.4 %", "0.1104", "99.7 %",
                                 "BF16-default control", "engine#3847"),
             "Qwen3-VL-8B-Instruct-GGUF": ("below the 95 % same-top-1 bar", "90.6 %", "0.0407", "99.7 %",
                                           "BF16-default control", "engine#3847"),

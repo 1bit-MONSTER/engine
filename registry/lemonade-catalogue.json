@@ -3641,7 +3641,7 @@
   },
   "gpt-oss-120b-GGUF": {
    "arch": "gpt-oss",
-   "detail": "gpt-oss (GPTOSSForCausalLM, +1)",
+   "detail": "gpt-oss (GPTOSSForCausalLM, +1); below the 95 % same-top-1 bar: 66.2 % (16 x 512 wikitext-2, mean KLD 0.1405) against the F16 reference gpt-oss-120b-F16.gguf (reference = F16, no BF16 published; 100.0 % F16 self-control) (engine#3847)",
    "file": "unsloth/gpt-oss-120b-GGUF@ff1a82da:Q4_K_M/gpt-oss-120b-Q4_K_M-00001-of-00002.gguf",
    "file_type": null,
    "recipe": "llamacpp-hrx",

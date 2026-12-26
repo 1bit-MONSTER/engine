@@ -692,8 +692,8 @@ ENTRY_QUALITY_NOTES = {
     # OpenBMB/MiniCPM-V-4-gguf@60090eeca29c : ggml-model-Q4_K_M.gguf (2,189,861,216 B, sha256 b0ff610e...):
     # official openbmb/MiniCPM-V-4@c0d840f2874630f618bb5e6b23c697de4d76f055 (Apache-2.0) MiniCPMV text tower
     # llm.* 291 tensors (hidden 2560/32L/32:2/head_dim 128/ffn 10240/vocab 73448/silu/rms 1e-6/tie false);
-    # official safetensors model-00001-of-00002.safetensors 4,695,317,376 B sha c1636a5c... +
-    # model-00002-of-00002.safetensors 3,071,983,920 B sha cd6ee63b...; BF16 reference = official text tower
+    # official safetensors model-00001-of-00002.safetensors 4,966,445,072 B sha c1636a5c... +
+    # model-00002-of-00002.safetensors 3,152,707,944 B sha cd6ee63b...; BF16 reference = official text tower
     # converted with fork eaa35a3bc --outtype bf16 -> MiniCPM-V-4-BF16.gguf 7,213,695,360 B sha 15811271...
     # (291 tensors, arch llama, same metadata except BF16 records rope.scaling.type=longrope while row has none;
     # no rope factors either side, #3723 caveat; 16 x 512 short wiki arm); official tokenizer.json sha 028e74a0...

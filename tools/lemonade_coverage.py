@@ -1212,6 +1212,27 @@ ENTRY_QUALITY_NOTES = {
     "Qwen3.6-27B-GGUF": "below the 95 % same-top-1 bar: 95.0 % (16 x 512 wikitext-2, mean KLD 0.0133, "
                         "value-SE 94.7 < 95) against the method-B F32-activation reference built from the BF16 "
                         "unsloth/Qwen3.6-27B-GGUF; 99.9 % BF16-default control (engine#3847)",
+    # engine#3847 #3741 arm (b) slice L row #12 measured 2026-12-26 on
+    # unsloth/Qwen3.6-27B-MTP-GGUF@5cb35eb3dcbf52dbce5f87dbc64df6aaffadcace : Qwen3.6-27B-UD-Q4_K_XL.gguf
+    # (17,909,097,600 B, sha256 4085665e...): official Qwen/Qwen3.6-27B@1cda14dd71a3f47115850eb790f416f165da1cb5
+    # checked (Qwen3_5ForConditionalGeneration/qwen3_5 base, 64 text layers + 1 MTP nextn, hidden 5120,
+    # 24 heads / 4 KV, head_dim 256, full_attention_interval 4, vocab 248320, ctx 262144); BF16 source same
+    # repo/rev shards 49,878,668,448 B sha256 6a7509cf... + 4,779,065,280 B sha256 88908d2f... (total
+    # 54,657,733,728 B); row header qwen35 65 blocks (64 + MTP), nextn_predict_layers=1, 866 tensors F32 456/
+    # Q4_K 225/Q5_K 70/Q6_K 66/Q8_0 49 with 4 blk.64.nextn.* MTP tensors ignored by llama-perplexity (plain
+    # text arm, no drafting/MTP either side; same handling as XL#93 8072908938); official tokenizer 0.23.3
+    # wiki.test.raw (sha 173c87a5...) = 297,193 ids == row and BF16 llama-tokenize --no-bos 297,193/297,193;
+    # build-mb instrument (fork eaa35a3bc), 16 x 512 wikitext-2, CPU -t 4, add_bos false override; R PPL
+    # 7.3303 +- 0.29244 (KLD base 2,026,356,628 B sha256 5703169f..., byte-identical to row 11 R and hardlinked,
+    # tokens equal official first 8192); BF16-default control 99.877 % +- 0.055 (mean KLD 0.000036 +- 0.000005,
+    # max 0.012695, RMS dp 0.190 +- 0.038 %, PPL ratio 0.999883 +- 0.000183) PASS; row vs R same top-1
+    # 95.147 % +- 0.336 (3,882/4,080 scored positions; 95 % Wilson 94.444-95.765; value-SE 94.811 < 95), mean
+    # KLD 0.013236 +- 0.001303, max 4.482993, RMS dp 3.083 +- 0.191 %, PPL(Q) 7.393276 vs base 7.330263
+    # (ratio 1.008596 +- 0.002939). Only catalogue row Qwen3.6-27B-MTP-GGUF (llamacpp-hrx) resolves to this
+    # file; plain Qwen3.6-27B-GGUF row 11 is a separate file/measurement.
+    "Qwen3.6-27B-MTP-GGUF": "below the 95 % same-top-1 bar: 95.1 % (16 x 512 wikitext-2, mean KLD 0.0132, "
+                             "value-SE 94.8 < 95) against the method-B F32-activation reference built from the "
+                             "BF16 unsloth/Qwen3.6-27B-MTP-GGUF; 99.9 % BF16-default control (engine#3847)",
 }
 
 def apply_quality_note(entry, model_id):
@@ -2640,6 +2661,8 @@ def self_test():
                            "BF16-default control", "95.0 %", "at the bar", "engine#3847"),
             "Qwen3.6-27B-GGUF": ("below the 95 % same-top-1 bar", "95.0 %", "0.0133",
                                   "BF16-default control", "99.9 %", "engine#3847"),
+            "Qwen3.6-27B-MTP-GGUF": ("below the 95 % same-top-1 bar", "95.1 %", "0.0132",
+                                      "BF16-default control", "99.9 %", "engine#3847"),
         }
         def has_note(detail, needles):
             return all(n in (detail or "") for n in needles)

@@ -2769,7 +2769,7 @@
   },
   "Qwen3.6-27B-MTP-GGUF": {
    "arch": "qwen35",
-   "detail": "qwen35 (H2OLightningModel, +15)",
+   "detail": "qwen35 (H2OLightningModel, +15); below the 95 % same-top-1 bar: 95.1 % (16 x 512 wikitext-2, mean KLD 0.0132, value-SE 94.8 < 95) against the method-B F32-activation reference built from the BF16 unsloth/Qwen3.6-27B-MTP-GGUF; 99.9 % BF16-default control (engine#3847)",
    "file": "unsloth/Qwen3.6-27B-MTP-GGUF@5cb35eb3:Qwen3.6-27B-UD-Q4_K_XL.gguf",
    "file_type": null,
    "recipe": "llamacpp-hrx",

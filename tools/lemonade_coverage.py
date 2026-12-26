@@ -1563,6 +1563,31 @@ ENTRY_QUALITY_NOTES = {
                           "against the F32-activation reference built from the BF16 "
                           "unsloth/GLM-4.7-Flash-GGUF; 97.7 % BF16-default control (engine#3847)",
 
+    # engine#3847 #3741 arm (b) slice XL row #103 measured 2026-12-26 on
+    # ggml-org/gpt-oss-120b-GGUF@f59990363fbbb67f01bce03e5e7bf0929e3e320b : gpt-oss-120b-MXFP4.gguf
+    # (63,387,346,208 B, sha256 582bd40f...): official openai/gpt-oss-120b@b5c939de8f754692c1647ca79fbf85e8c1e70f8a
+    # (Apache-2.0, ungated, MXFP4-native: config.quantization_config.quant_method=mxfp4; original/dtypes.json BF16
+    # attn/embed/norm/router + FP4/UE8 experts; no authors BF16/F16 full model) checked: GptOssForCausalLM/gpt_oss,
+    # 36 layers (18 sliding window 128 + 18 full alternating), hidden 2880, ffn 2880, 64:8 heads, head_dim 64,
+    # 128 routed experts top-4, rms 1e-5, rope theta 150000 + YaRN factor 32, swiglu_limit 7.0, vocab 201,088,
+    # bos 199998, eos [200002,199999,200012], pad 199999; head_tensors: 687 tensors (MXFP4 type 39: 108, Q8_0
+    # type 8: 146, F32 type 0: 433), context 131072; GGUF template 16,738 B sha256 a4c9919c... byte-identical to
+    # official chat_template.jinja; tokenizer 0.23.3 wiki.test.raw == row llama-tokenize --no-bos 287,210/287,210
+    # IDs (sha256 ebd24a5c...); add_bos/add_eos keys absent in GGUF (override add_bos=false). Reference = F16
+    # (no BF16 published; 12-25 01:52Z ruling) : unsloth/gpt-oss-120b-GGUF@ff1a82da : gpt-oss-120b-F16.gguf
+    # 65,369,017,728 B sha256 2d1f0298..., same reference file as st-bpw's #102 row; build-mb fork eaa35a3bc,
+    # 16 x 512 wikitext-2, CPU -t 4, `-nr`/--no-repack (default CPU_REPACK 60.9 GB buffer exceeds the 67 GB RAM
+    # window); R = F16 with GGML_CPU_BF16_ACT_F32=1 PPL 419.5826 +- 19.01144 (KLD base 1,640,943,508 B sha256
+    # 43a99984...); F16-default self-control 100.000 % +- 0.000 (PASS, bit-identical class; KLD -0.000000, max
+    # 0.000035); row MXFP4 vs R same top-1 83.897 % +- 0.576 (4,096 scored positions; 95 % Wilson 82.740-84.991;
+    # value+SE 84.473 < 95), mean KLD 0.045374 +- 0.002158, max 2.083788, RMS dp 3.215 +- 0.337 %, PPL(Q)
+    # 424.143801 vs base 419.583497 (ratio 1.010869 +- 0.007522). Raw wikitext arm (no chat template). Only
+    # catalogue row gpt-oss-120b-mxfp-GGUF (llamacpp-hrx) resolves to this file; gpt-oss-120b-GGUF is unsloth
+    # Q4_K_M (separately warned #4943) and gpt-oss-120b-mxfp4-1bit is non-text onebit untouched. Historical:
+    # row was PARKED 12-19 under arm (a) golden 1/20 + 435 GiB exact-F32; this is the arm (b) measurement.
+    "gpt-oss-120b-mxfp-GGUF": "below the 95 % same-top-1 bar: 83.9 % (16 x 512 wikitext-2, mean KLD 0.0454) "
+                               "against the F16 reference gpt-oss-120b-F16.gguf (reference = F16, no BF16 published; "
+                               "100.0 % F16 self-control) (engine#3847)",
 }
 
 def apply_quality_note(entry, model_id):
@@ -3043,6 +3068,8 @@ def self_test():
                                     "BF16-default control", "engine#3847"),
             "GLM-4.7-Flash-HRX": ("below the 95 % same-top-1 bar", "86.9 %", "0.5226", "97.7 %",
                                    "BF16-default control", "engine#3847"),
+            "gpt-oss-120b-mxfp-GGUF": ("below the 95 % same-top-1 bar", "83.9 %", "0.0454", "F16",
+                                       "100.0 % F16 self-control", "engine#3847"),
         }
         def has_note(detail, needles):
             return all(n in (detail or "") for n in needles)

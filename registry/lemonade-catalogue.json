@@ -1380,7 +1380,7 @@
   },
   "MiniCPM-o-4.5-HRX": {
    "arch": "qwen3",
-   "detail": "qwen3 (Qwen3ForCausalLM, +3)",
+   "detail": "qwen3 (Qwen3ForCausalLM, +3); below the 95 % same-top-1 bar: 83.2 % (16 x 512 wikitext-2, mean KLD 0.3949) against the method-B F32-activation reference built from the BF16 text-tower conversion of official OpenBMB/MiniCPM-o-4_5; 99.7 % BF16-default control (engine#3847)",
    "file": "openbmb/MiniCPM-o-4_5-gguf@47eeee5b:MiniCPM-o-4_5-Q4_K_M.gguf",
    "file_type": null,
    "recipe": "llamacpp-hrx",
@@ -1388,7 +1388,7 @@
   },
   "MiniCPM-o-4.5-Vision-GGUF": {
    "arch": "qwen3",
-   "detail": "qwen3 (Qwen3ForCausalLM, +3)",
+   "detail": "qwen3 (Qwen3ForCausalLM, +3); below the 95 % same-top-1 bar: 83.2 % (16 x 512 wikitext-2, mean KLD 0.3949) against the method-B F32-activation reference built from the BF16 text-tower conversion of official OpenBMB/MiniCPM-o-4_5; 99.7 % BF16-default control (engine#3847)",
    "file": "OpenBMB/MiniCPM-o-4_5-gguf@47eeee5b:MiniCPM-o-4_5-Q4_K_M.gguf",
    "file_type": null,
    "recipe": "llamacpp",

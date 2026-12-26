@@ -175,3 +175,56 @@ The repack needed no new nibble code because this converter's MXFP4 writer trans
 reference's `transform_nibble_layout` are **byte-identical** (`app/hf2gguf.cpp`, the `q[t/2]` /
 `q[t/2+8]` → `lo | hi<<4` step): gpt-oss's codes go through untouched, and double-applying the layout
 is not a hazard.
+
+## Microsoft BitNet b1.58 2B4T
+
+For a floating checkpoint directory containing config.json, tokenizer.json and safetensors, run
+
+```sh
+1bit convert-hf ./bitnet-b1.58-2B-4T-bf16 --dtype f16 --out bitnet-f16.gguf
+```
+
+The converter accepts both `BitNetForCausalLM` and `BitnetForCausalLM`.
+It ternarizes the seven linear projections per block using each matrix's
+mean absolute weight, with a floor of 1e-5. Embeddings and norms keep their
+ordinary floating values subject to the output precision. F16 stores the
+resulting values as floats. The runtime reads `bitnet.hidden_activation`
+to select gated squared ReLU for `relu2`. Legacy files without that field
+use SiLU. An unknown activation is rejected.
+
+Microsoft's original `ggml-model-i2_s.gguf` is already packed. The
+[installed Loom worker](lemonade.md#installed-loom-chat-workers) reads it
+directly on supported GPUs. For a CPU server, convert it once to TQ2_0
+with Python 3 and NumPy, then use a server built from this engine's pin.
+
+```sh
+python3 tools/bitnet_i2s.py ggml-model-i2_s.gguf bitnet-chat.gguf
+1bit serve -m "$PWD/bitnet-chat.gguf" --device cpu --ctx-size 512 --llama-server "$PWD/build/bin/llama-server"
+```
+
+The importer accepts only the original SHA-256 identified in the worker
+example because GGUF type 36 has incompatible layouts. It requires a new
+destination and about 1.21 GB free. It preserves ternary codes, rounds
+each FP32 scale to FP16 and repeats it per 256 weights. It also sets the
+BPE pre-tokenizer, chat template and end-of-turn ID 128009 for 2B4T.
+
+### Reproducing the 2B4T CPU check
+
+We compared the native F16 output against the fork's Python converter on
+Microsoft's BF16 revision `276681394656abdadb8e80e5b2c3db5e5d7fcaff`.
+All 332 tensors matched element for element, including the tied embedding.
+The tokenizer fields matched, including end-of-turn ID 128009.
+
+For a short accuracy check we used the WikiText-2 test file with SHA-256
+`173c87a53759e0201f33e0ccf978e510c2042d7f2cb78229d9a50d79b9e7dd08`.
+Run the following with a gated ReLU² build of llama-perplexity.
+
+```sh
+for model in bitnet-f16.gguf bitnet-chat.gguf; do
+    llama-perplexity -t 4 -ngl 0 -c 512 --chunks 17 -f wiki.test.raw -m "$model"
+done
+```
+
+The F16 result was 16.7317 ± 0.7565 and the imported TQ2_0 result was
+16.7173 ± 0.7552. This short CPU test does not establish a quality
+difference between the formats or measure GPU worker accuracy.

@@ -49,6 +49,12 @@ int main() {
 
     // HF architecture name -> the arch this build converts
     same(arch_for("Qwen3ForCausalLM"), "qwen3", "Qwen3ForCausalLM is qwen3");
+    same(arch_for("BitNetForCausalLM"), "bitnet", "Microsoft BitNet");
+    same(arch_for("BitnetForCausalLM"), "bitnet", "legacy BitNet");
+    same(gguf_name_for("bitnet", "model.layers.0.self_attn.attn_sub_norm.weight"), "blk.0.attn_sub_norm.weight",
+         "BitNet attention sub norm");
+    same(gguf_name_for("bitnet", "model.layers.0.mlp.ffn_sub_norm.weight"), "blk.0.ffn_sub_norm.weight",
+         "BitNet FFN sub norm");
     same(arch_for("LlamaForCausalLM"), "llama", "LlamaForCausalLM is llama");
     same(arch_for("MistralForCausalLM"), "llama", "MistralForCausalLM shares the llama map");
     // engine#3857 step 2: gpt2 has a map of its own now, with the bare `h.N.` spelling openai-community/gpt2 ships

@@ -1470,6 +1470,28 @@ ENTRY_QUALITY_NOTES = {
     "Qwen3-VL-8B-Instruct-GGUF": "below the 95 % same-top-1 bar: 90.6 % (16 x 512 wikitext-2, mean KLD 0.0407) "
                                  "against the BF16 reference built from Qwen/Qwen3-VL-8B-Instruct; 99.7 % "
                                  "BF16-default control (engine#3847)",
+    # engine#3847 #3741 arm (b) slice L row #18 measured 2026-12-26 on
+    # unsloth/GLM-4.7-Flash-GGUF@0d32489e : GLM-4.7-Flash-UD-Q4_K_XL.gguf (17,520,169,312 B, sha256 b0d4fbc1...):
+    # official zai-org/GLM-4.7-Flash@7dd20894 (ungated; README license: mit, no LICENSE file at rev 404 noted;
+    # Glm4MoeLiteForCausalLM/glm4_moe_lite 47 layers + nextn 1, hidden 2048, 20:20 heads, MLA q_lora 768/kv_lora 512/
+    # qk_nope 192/qk_rope 64/v 256, ffn 10240, 64 routed experts top4 + 1 shared, leading dense 1, moe_ffn 1536,
+    # vocab 154880, ctx 202752, rope 1e6, BF16; official safetensors 48 shards 62,444,175,504 B); BF16 source same
+    # unsloth repo/rev shards GLM-4.7-Flash-BF16-00001-of-00002.gguf 49,912,579,232 B sha256 67ff61e4... +
+    # -00002-of-00002.gguf 9,996,258,464 B sha256 fc3b83f6...; official tokenizer 0.23.3 wiki.test.raw = 289,709 ids
+    # == row and BF16 289,709/289,709 (no-BOS); GGUF header general.architecture=deepseek2 (converter arch name;
+    # MLA key/value_length 256, 64 experts top4 + shared1, leading dense 1, vocab 154880, ctx 202752, 844 tensors);
+    # build-mb fork eaa35a3bc, 16 x 512 wikitext-2, CPU -t 4, add_bos false; same top-1 86.863 % +- 0.529 (4,096 scored
+    # positions; 95 % Wilson 85.796-87.865), mean KLD 0.522641 +- 0.038879, max 26.956446, RMS dp 12.098 +- 0.573 %,
+    # PPL(Q) 9.158837 vs base 12.154467 (ratio 0.753537 +- 0.022121); BF16-default control 97.696 % +- 0.235 PASS
+    # (KLD 0.033745 +- 0.009001, max 17.151157). Same file served as GLM-4.7-Flash-GGUF (llamacpp) and -HRX
+    # (llamacpp-hrx); GLM-4.7-Flash-1bit onebit/non-text and -FP16-vLLM vllm/non-text untouched; no Loom row for file.
+    "GLM-4.7-Flash-GGUF": "below the 95 % same-top-1 bar: 86.9 % (16 x 512 wikitext-2, mean KLD 0.5226) "
+                           "against the F32-activation reference built from the BF16 "
+                           "unsloth/GLM-4.7-Flash-GGUF; 97.7 % BF16-default control (engine#3847)",
+    "GLM-4.7-Flash-HRX": "below the 95 % same-top-1 bar: 86.9 % (16 x 512 wikitext-2, mean KLD 0.5226) "
+                          "against the F32-activation reference built from the BF16 "
+                          "unsloth/GLM-4.7-Flash-GGUF; 97.7 % BF16-default control (engine#3847)",
+
 }
 
 def apply_quality_note(entry, model_id):
@@ -2934,6 +2956,10 @@ def self_test():
                                     "BF16-default control", "98.8 %", "engine#3847"),
             "Qwen3-30B-A3B-Instruct-2507-GGUF": ("below the 95 % same-top-1 bar", "91.2 %", "0.0352",
                                                   "BF16-default control", "99.1 %", "engine#3847"),
+            "GLM-4.7-Flash-GGUF": ("below the 95 % same-top-1 bar", "86.9 %", "0.5226", "97.7 %",
+                                    "BF16-default control", "engine#3847"),
+            "GLM-4.7-Flash-HRX": ("below the 95 % same-top-1 bar", "86.9 %", "0.5226", "97.7 %",
+                                   "BF16-default control", "engine#3847"),
         }
         def has_note(detail, needles):
             return all(n in (detail or "") for n in needles)

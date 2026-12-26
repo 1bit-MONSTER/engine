@@ -207,3 +207,24 @@ example because GGUF type 36 has incompatible layouts. It requires a new
 destination and about 1.21 GB free. It preserves ternary codes, rounds
 each FP32 scale to FP16 and repeats it per 256 weights. It also sets the
 BPE pre-tokenizer, chat template and end-of-turn ID 128009 for 2B4T.
+
+### Reproducing the 2B4T CPU check
+
+We compared the native F16 output against the fork's Python converter on
+Microsoft's BF16 revision `276681394656abdadb8e80e5b2c3db5e5d7fcaff`.
+All 332 tensors matched element for element, including the tied embedding.
+The tokenizer fields matched, including end-of-turn ID 128009.
+
+For a short accuracy check we used the WikiText-2 test file with SHA-256
+`173c87a53759e0201f33e0ccf978e510c2042d7f2cb78229d9a50d79b9e7dd08`.
+Run the following with a gated ReLU² build of llama-perplexity.
+
+```sh
+for model in bitnet-f16.gguf bitnet-chat.gguf; do
+    llama-perplexity -t 4 -ngl 0 -c 512 --chunks 17 -f wiki.test.raw -m "$model"
+done
+```
+
+The F16 result was 16.7317 ± 0.7565 and the imported TQ2_0 result was
+16.7173 ± 0.7552. This short CPU test does not establish a quality
+difference between the formats or measure GPU worker accuracy.

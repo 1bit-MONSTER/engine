@@ -1177,6 +1177,25 @@ ENTRY_QUALITY_NOTES = {
                           "against the method-B F32-activation reference built from the BF16 text-tower "
                           "conversion of official OpenBMB/MiniCPM-V-4_5; 99.7 % BF16-default control "
                           "(engine#3847)",
+    # engine#3847 #3741 arm (b) slice M row #52 measured 2026-12-26 on
+    # Qwen/Qwen3-Embedding-8B-GGUF@69d0e58a : Qwen3-Embedding-8B-Q8_0.gguf (8,047,105,824 B, sha256 d20ddc71...):
+    # official Qwen/Qwen3-Embedding-8B@1d8ad4ca9b3dd8059ad90a75d4983776a23d44af (ungated, apache-2.0) checked;
+    # Qwen3ForCausalLM / qwen3, hidden 4096, 36 layers, 32:8 heads, head_dim 128, intermediate 12288, vocab 151665,
+    # tie_word_embeddings false (authors publish 398 tensors, NO lm_head: an embedding-only repo, so llama.cpp
+    # scores with token_embd as the head and the absolute causal PPL is ~4.2e9 - same for R and control);
+    # Qwen2Tokenizer add_bos false, tokenizer.json sha 83cdf8c3... (same as the 4B), official wiki ids 299,078 sha
+    # 08798958... == row == BF16. Reference = BF16 GGUF converted from official BF16 safetensors (4 shards
+    # 15,134,634,568 B; fork eaa35a3bc convert_hf_to_gguf.py --outtype bf16, 15,141,155,904 B sha b02fa8f4...),
+    # run with GGML_CPU_BF16_ACT_F32=1; build-mb instrument (fork eaa35a3bc), 16 x 512 wikitext-2, CPU -t 4,
+    # --override-kv tokenizer.ggml.add_eos_token=bool:false (GGUFs declare add_eos_token=true); R PPL
+    # 4213642239 +- 591367512; row Q8_0 vs R same top-1 92.083 % +- 0.423 (4,096 scored positions; 95 % Wilson
+    # 91.216-92.871), mean KLD 0.040342 +- 0.005661, max 17.802622, RMS dp 0.150 +- 0.040 %, PPL(Q) 4235837793 vs
+    # base 4213643151 (ratio 1.005267 +- 0.007088); BF16-default control 98.603 % +- 0.184 (KLD 0.001099) PASS.
+    # Same file served only by Qwen3-Embedding-8B-GGUF (llamacpp); Qwen3-Embedding-8B-HRX is another file
+    # (Q4_K_M 4,676,804,928 B sha 3fcd3feb...) unlabelled.
+    "Qwen3-Embedding-8B-GGUF": "below the 95 % same-top-1 bar: 92.1 % (16 x 512 wikitext-2, mean KLD 0.0403) "
+                               "against the method-B F32-activation reference built from the BF16 conversion "
+                               "of official Qwen/Qwen3-Embedding-8B; 98.6 % BF16-default control (engine#3847)",
     # engine#3847 #3741 arm (b) slice M row #64 measured 2026-12-25 on
     # unsloth/gemma-4-12b-it-GGUF@fc034cff : gemma-4-12b-it-Q4_K_M.gguf (7,121,861,440 B, sha256 0a270ec9...):
     # official google/gemma-4-12B-it@43c9d014b231474fa7212dbb48a762566c2b255d (ungated, apache-2.0 card) checked;
@@ -2817,6 +2836,8 @@ def self_test():
                                     "BF16-default control", "engine#3847"),
             "MiniCPM-V-4.5-HRX": ("below the 95 % same-top-1 bar", "90.0 %", "0.0333", "99.7 %",
                                    "BF16-default control", "engine#3847"),
+            "Qwen3-Embedding-8B-GGUF": ("below the 95 % same-top-1 bar", "92.1 %", "0.0403", "98.6 %",
+                                        "BF16-default control", "engine#3847"),
             "Gemma-4-12B-it-GGUF": ("below the 95 % same-top-1 bar", "64.9 %", "0.9896", "95.6 %",
                                      "BF16-default control", "engine#3847"),
             "Gemma-4-12B-it-MTP-GGUF": ("below the 95 % same-top-1 bar", "64.9 %", "0.9896", "95.6 %",

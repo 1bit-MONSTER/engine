@@ -2409,7 +2409,7 @@
   },
   "Qwen3-Embedding-8B-GGUF": {
    "arch": "qwen3",
-   "detail": "qwen3 (Qwen3ForCausalLM, +3)",
+   "detail": "qwen3 (Qwen3ForCausalLM, +3); below the 95 % same-top-1 bar: 92.1 % (16 x 512 wikitext-2, mean KLD 0.0403) against the method-B F32-activation reference built from the BF16 conversion of official Qwen/Qwen3-Embedding-8B; 98.6 % BF16-default control (engine#3847)",
    "file": "Qwen/Qwen3-Embedding-8B-GGUF@69d0e58a:Qwen3-Embedding-8B-Q8_0.gguf",
    "file_type": null,
    "recipe": "llamacpp",

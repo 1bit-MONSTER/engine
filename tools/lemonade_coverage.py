@@ -1061,21 +1061,23 @@ ENTRY_QUALITY_NOTES = {
     # head_dim 256, global_head_dim 512, ffn 10240, vocab 262144, per-layer input 256, final_logit_softcapping 30,
     # tie true; vision+audio configs ignored, no mmproj); BF16 source same unsloth repo/rev :
     # gemma-4-E4B-it-BF16.gguf 15,053,097,856 B sha256 38e0dba6... (real BF16 GGUF, no conversion); build-mb
-    # instrument (fork eaa35a3bc), 16 x 512 wikitext-2, CPU -t 4; same top-1 86.299 % +- 0.538 (4,096 scored
-    # positions; 95 % Wilson 85.212-87.318), mean KLD 0.095697 +- 0.002654, max 3.507094, RMS dp 8.106 +- 0.342 %,
-    # PPL(Q) 84.371270 vs base 78.752038 (ratio 1.071353 +- 0.013022); BF16-default control 99.559 % +- 0.104
-    # (KLD 0.000117) PASS. Raw wikitext arm (no chat template); tokenizer 295,215/295,215 wiki IDs equal official
+    # instrument (fork eaa35a3bc, no-BOS build-mb-parse add_special=false tokenize; re-measured 12-26 01:22-01:34Z,
+    # superseding the BOS-prepended 86.299 % run), 16 x 512 wikitext-2, CPU -t 4; same top-1 86.201 % +- 0.540
+    # (4,096 scored positions; 95 % Wilson 85.111-87.223), mean KLD 0.096174 +- 0.002850, max 4.378666,
+    # RMS dp 7.785 +- 0.331 %, PPL(Q) 84.286884 vs base 79.263894 (ratio 1.063370 +- 0.012740); BF16-default
+    # control 99.510 % +- 0.109 (KLD 0.000065) PASS. Raw wikitext arm (no chat template); tokenizer
+    # 295,215/295,215 wiki IDs equal official
     # for row and BF16. Same file served by Gemma-4-E4B-it-GGUF (llamacpp), Gemma-4-E4B-it-HRX (llamacpp-hrx)
     # and gemma-4-E4B-it-Loom (loom).
-    "Gemma-4-E4B-it-GGUF": "below the 95 % same-top-1 bar: 86.3 % (16 x 512 wikitext-2, mean KLD 0.0957) "
+    "Gemma-4-E4B-it-GGUF": "below the 95 % same-top-1 bar: 86.2 % (16 x 512 wikitext-2, mean KLD 0.0962) "
                             "against the F32-activation reference built from the BF16 "
-                            "unsloth/gemma-4-E4B-it-GGUF; 99.6 % BF16-default control (engine#3847)",
-    "Gemma-4-E4B-it-HRX": "below the 95 % same-top-1 bar: 86.3 % (16 x 512 wikitext-2, mean KLD 0.0957) "
+                            "unsloth/gemma-4-E4B-it-GGUF; 99.5 % BF16-default control (engine#3847)",
+    "Gemma-4-E4B-it-HRX": "below the 95 % same-top-1 bar: 86.2 % (16 x 512 wikitext-2, mean KLD 0.0962) "
                            "against the F32-activation reference built from the BF16 "
-                           "unsloth/gemma-4-E4B-it-GGUF; 99.6 % BF16-default control (engine#3847)",
-    "gemma-4-E4B-it-Loom": "below the 95 % same-top-1 bar: 86.3 % (16 x 512 wikitext-2, mean KLD 0.0957) "
+                           "unsloth/gemma-4-E4B-it-GGUF; 99.5 % BF16-default control (engine#3847)",
+    "gemma-4-E4B-it-Loom": "below the 95 % same-top-1 bar: 86.2 % (16 x 512 wikitext-2, mean KLD 0.0962) "
                             "against the F32-activation reference built from the BF16 "
-                            "unsloth/gemma-4-E4B-it-GGUF; 99.6 % BF16-default control (engine#3847)",
+                            "unsloth/gemma-4-E4B-it-GGUF; 99.5 % BF16-default control (engine#3847)",
     # engine#3847 #3741 arm (b) slice M row #64 measured 2026-12-25 on
     # unsloth/gemma-4-12b-it-GGUF@fc034cff : gemma-4-12b-it-Q4_K_M.gguf (7,121,861,440 B, sha256 0a270ec9...):
     # official google/gemma-4-12B-it@43c9d014b231474fa7212dbb48a762566c2b255d (ungated, apache-2.0 card) checked;
@@ -1083,22 +1085,25 @@ ENTRY_QUALITY_NOTES = {
     # sliding_attention window 1024), 16:8 heads, head_dim 256, global_head_dim 512, ffn 15360, vocab 262144,
     # final_logit_softcapping 30, tie true; bos 2, eos [1, 106]; vision/audio unused (text-only, no mmproj);
     # BF16 source same unsloth repo/rev : gemma-4-12b-it-BF16.gguf 23,832,066,656 B sha256 5a5eefea... (real BF16
-    # GGUF, no conversion); build-mb instrument (fork eaa35a3bc), 16 x 512 wikitext-2, CPU -t 4; same top-1
-    # 69.093 % +- 0.724 (4,096 scored positions; 95 % Wilson 67.660-70.490), mean KLD 0.748102 +- 0.024634,
-    # max 24.937950, RMS dp 14.784 +- 0.509 %, PPL(Q) 662.172842 vs base 676.821483 (ratio 0.978357 +- 0.027939;
-    # absolute PPL ~677 on raw wikitext = model's out-of-template text behaviour, same for R and control);
-    # BF16-default control 97.328 % +- 0.252 (KLD 0.010221, value-SE 97.076 >= 95 -> PASS, lower than the
-    # 99.5 % typical on this family; noted in proof). Same file served by Gemma-4-12B-it-GGUF (llamacpp-hrx),
+    # GGUF, no conversion); build-mb instrument (fork eaa35a3bc, no-BOS build-mb-parse add_special=false tokenize;
+    # re-measured 12-26 04:07-04:49Z, superseding the BOS-prepended 69.093 % run), 16 x 512 wikitext-2, CPU -t 4;
+    # same top-1 64.853 % +- 0.748 (4,096 scored positions; 95 % Wilson 63.378-66.301), mean KLD 0.989617
+    # +- 0.029032, max 23.958841, RMS dp 16.765 +- 0.545 %, PPL(Q) 633.257752 vs base 731.181391 (ratio 0.866075
+    # +- 0.027265); BF16-default control 95.588 % +- 0.322 (KLD 0.069020, value-SE 95.266 >= 95 -> PASS at the
+    # edge). FLAG: reference absolute PPL ~731 is anomalous vs gemma-4-E2B 220.9 / E4B 79.3 / gemma-3-4B 19.1
+    # (gemma4_unified GGUF: shared_kv_layers=0, per_layer_input 0, per-layer head_count_kv array) — llama.cpp
+    # gemma4 handling of this variant to be sanity-checked (proof 12-26). Same file served by
+    # Gemma-4-12B-it-GGUF (llamacpp-hrx),
     # Gemma-4-12B-it-MTP-GGUF (llamacpp-hrx) and gemma-4-12B-it-Loom (loom).
-    "Gemma-4-12B-it-GGUF": "below the 95 % same-top-1 bar: 69.1 % (16 x 512 wikitext-2, mean KLD 0.7481) "
+    "Gemma-4-12B-it-GGUF": "below the 95 % same-top-1 bar: 64.9 % (16 x 512 wikitext-2, mean KLD 0.9896) "
                             "against the F32-activation reference built from the BF16 "
-                            "unsloth/gemma-4-12b-it-GGUF; 97.3 % BF16-default control (engine#3847)",
-    "Gemma-4-12B-it-MTP-GGUF": "below the 95 % same-top-1 bar: 69.1 % (16 x 512 wikitext-2, mean KLD 0.7481) "
+                            "unsloth/gemma-4-12b-it-GGUF; 95.6 % BF16-default control (engine#3847)",
+    "Gemma-4-12B-it-MTP-GGUF": "below the 95 % same-top-1 bar: 64.9 % (16 x 512 wikitext-2, mean KLD 0.9896) "
                                 "against the F32-activation reference built from the BF16 "
-                                "unsloth/gemma-4-12b-it-GGUF; 97.3 % BF16-default control (engine#3847)",
-    "gemma-4-12B-it-Loom": "below the 95 % same-top-1 bar: 69.1 % (16 x 512 wikitext-2, mean KLD 0.7481) "
+                                "unsloth/gemma-4-12b-it-GGUF; 95.6 % BF16-default control (engine#3847)",
+    "gemma-4-12B-it-Loom": "below the 95 % same-top-1 bar: 64.9 % (16 x 512 wikitext-2, mean KLD 0.9896) "
                             "against the F32-activation reference built from the BF16 "
-                            "unsloth/gemma-4-12b-it-GGUF; 97.3 % BF16-default control (engine#3847)",
+                            "unsloth/gemma-4-12b-it-GGUF; 95.6 % BF16-default control (engine#3847)",
     # engine#3847 #3741 arm (b) slice M row #42 measured 2026-12-25 on
     # unsloth/gemma-4-E2B-it-GGUF@0314792d : gemma-4-E2B-it-Q4_K_M.gguf (3,106,738,272 B, sha256 740185b2...):
     # official google/gemma-4-E2B-it@4adf15748de9e1a0097b6274cee9c15836c41c37 (ungated; Gemma 4 licence URL in
@@ -1106,21 +1111,23 @@ ENTRY_QUALITY_NOTES = {
     # sliding_attention window 512, 8:1 heads, head_dim 256, global_head_dim 512, ffn 6144, vocab 262144,
     # per-layer input 256, final_logit_softcapping 30, tie true; vision+audio configs ignored, no mmproj);
     # BF16 source same unsloth repo/rev : gemma-4-E2B-it-BF16.gguf 9,311,305,568 B sha256 1eafd61d... (real BF16
-    # GGUF, no conversion); build-mb instrument (fork eaa35a3bc), 16 x 512 wikitext-2, CPU -t 4; same top-1
-    # 83.088 % +- 0.587 (4,096 scored positions; 95 % Wilson 81.909-84.205), mean KLD 0.179871 +- 0.005449,
-    # max 6.019229, RMS dp 9.992 +- 0.357 %, PPL(Q) 215.991260 vs base 213.803859 (ratio 1.010231 +- 0.016806);
-    # BF16-default control 99.461 % +- 0.115 (KLD 0.000241) PASS. Raw wikitext arm (no chat template);
+    # GGUF, no conversion); build-mb instrument (fork eaa35a3bc, no-BOS build-mb-parse add_special=false
+    # tokenize; re-measured 12-25 23:45-23:50Z, superseding the BOS-prepended 83.088 % run), 16 x 512
+    # wikitext-2, CPU -t 4; same top-1 82.525 % +- 0.595 (4,096 scored positions; 95 % Wilson 81.332-83.657),
+    # mean KLD 0.182773 +- 0.005962, max 8.774368, RMS dp 10.023 +- 0.348 %, PPL(Q) 218.114949 vs base
+    # 220.870474 (ratio 0.987524 +- 0.016825); BF16-default control 99.632 % +- 0.095 (KLD 0.000134) PASS.
+    # Raw wikitext arm (no chat template);
     # tokenizer 295,215/295,215 wiki IDs equal official for row and BF16. Same file served by
     # Gemma-4-E2B-it-GGUF (llamacpp), Gemma-4-E2B-it-HRX (llamacpp-hrx) and gemma-4-E2B-it-Loom (loom).
-    "Gemma-4-E2B-it-GGUF": "below the 95 % same-top-1 bar: 83.1 % (16 x 512 wikitext-2, mean KLD 0.1799) "
+    "Gemma-4-E2B-it-GGUF": "below the 95 % same-top-1 bar: 82.5 % (16 x 512 wikitext-2, mean KLD 0.1828) "
                             "against the F32-activation reference built from the BF16 "
-                            "unsloth/gemma-4-E2B-it-GGUF; 99.5 % BF16-default control (engine#3847)",
-    "Gemma-4-E2B-it-HRX": "below the 95 % same-top-1 bar: 83.1 % (16 x 512 wikitext-2, mean KLD 0.1799) "
+                            "unsloth/gemma-4-E2B-it-GGUF; 99.6 % BF16-default control (engine#3847)",
+    "Gemma-4-E2B-it-HRX": "below the 95 % same-top-1 bar: 82.5 % (16 x 512 wikitext-2, mean KLD 0.1828) "
                            "against the F32-activation reference built from the BF16 "
-                           "unsloth/gemma-4-E2B-it-GGUF; 99.5 % BF16-default control (engine#3847)",
-    "gemma-4-E2B-it-Loom": "below the 95 % same-top-1 bar: 83.1 % (16 x 512 wikitext-2, mean KLD 0.1799) "
+                           "unsloth/gemma-4-E2B-it-GGUF; 99.6 % BF16-default control (engine#3847)",
+    "gemma-4-E2B-it-Loom": "below the 95 % same-top-1 bar: 82.5 % (16 x 512 wikitext-2, mean KLD 0.1828) "
                             "against the F32-activation reference built from the BF16 "
-                            "unsloth/gemma-4-E2B-it-GGUF; 99.5 % BF16-default control (engine#3847)",
+                            "unsloth/gemma-4-E2B-it-GGUF; 99.6 % BF16-default control (engine#3847)",
     # engine#3847 #3741 arm (b) slice L row #6 measured 2026-12-25 on
     # unsloth/LFM2.5-24B-A2B-GGUF@aacc77834f6aa568c93b4dbd6d295059736be98c : LFM2.5-24B-A2B-UD-Q4_K_XL.gguf
     # (14,876,901,632 B, sha256 a235d236...): official LiquidAI/LFM2.5-24B-A2B@4d5edc994e9146ba9c02985c126b1c5c10be758e
@@ -2648,23 +2655,23 @@ def self_test():
                                              "BF16-default control", "engine#3847"),
             "Qwen2.5-VL-7B-Instruct-Loom": ("below the 95 % same-top-1 bar", "91.7 %", "0.0253", "99.9 %",
                                              "BF16-default control", "engine#3847"),
-            "Gemma-4-E4B-it-GGUF": ("below the 95 % same-top-1 bar", "86.3 %", "0.0957", "99.6 %",
+            "Gemma-4-E4B-it-GGUF": ("below the 95 % same-top-1 bar", "86.2 %", "0.0962", "99.5 %",
                                      "BF16-default control", "engine#3847"),
-            "Gemma-4-E4B-it-HRX": ("below the 95 % same-top-1 bar", "86.3 %", "0.0957", "99.6 %",
+            "Gemma-4-E4B-it-HRX": ("below the 95 % same-top-1 bar", "86.2 %", "0.0962", "99.5 %",
                                     "BF16-default control", "engine#3847"),
-            "gemma-4-E4B-it-Loom": ("below the 95 % same-top-1 bar", "86.3 %", "0.0957", "99.6 %",
+            "gemma-4-E4B-it-Loom": ("below the 95 % same-top-1 bar", "86.2 %", "0.0962", "99.5 %",
                                      "BF16-default control", "engine#3847"),
-            "Gemma-4-12B-it-GGUF": ("below the 95 % same-top-1 bar", "69.1 %", "0.7481", "97.3 %",
+            "Gemma-4-12B-it-GGUF": ("below the 95 % same-top-1 bar", "64.9 %", "0.9896", "95.6 %",
                                      "BF16-default control", "engine#3847"),
-            "Gemma-4-12B-it-MTP-GGUF": ("below the 95 % same-top-1 bar", "69.1 %", "0.7481", "97.3 %",
+            "Gemma-4-12B-it-MTP-GGUF": ("below the 95 % same-top-1 bar", "64.9 %", "0.9896", "95.6 %",
                                          "BF16-default control", "engine#3847"),
-            "gemma-4-12B-it-Loom": ("below the 95 % same-top-1 bar", "69.1 %", "0.7481", "97.3 %",
+            "gemma-4-12B-it-Loom": ("below the 95 % same-top-1 bar", "64.9 %", "0.9896", "95.6 %",
                                      "BF16-default control", "engine#3847"),
-            "Gemma-4-E2B-it-GGUF": ("below the 95 % same-top-1 bar", "83.1 %", "0.1799", "99.5 %",
+            "Gemma-4-E2B-it-GGUF": ("below the 95 % same-top-1 bar", "82.5 %", "0.1828", "99.6 %",
                                      "BF16-default control", "engine#3847"),
-            "Gemma-4-E2B-it-HRX": ("below the 95 % same-top-1 bar", "83.1 %", "0.1799", "99.5 %",
+            "Gemma-4-E2B-it-HRX": ("below the 95 % same-top-1 bar", "82.5 %", "0.1828", "99.6 %",
                                     "BF16-default control", "engine#3847"),
-            "gemma-4-E2B-it-Loom": ("below the 95 % same-top-1 bar", "83.1 %", "0.1799", "99.5 %",
+            "gemma-4-E2B-it-Loom": ("below the 95 % same-top-1 bar", "82.5 %", "0.1828", "99.6 %",
                                      "BF16-default control", "engine#3847"),
             "LFM2.5-24B-A2B-GGUF": ("below the 95 % same-top-1 bar", "81.0 %", "0.1506", "90.1 %",
                                      "BF16-default control", "also below bar", "engine#3847"),

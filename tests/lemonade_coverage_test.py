@@ -281,6 +281,8 @@ def main():
         "Flint-GGUF": ("87.6 %", "0.1230", "BF16-default control", "95.0 %", "at the bar", "engine#3847"),
         "Qwen3.6-27B-GGUF": ("95.0 %", "0.0133", "BF16-default control", "99.9 %", "engine#3847"),
         "Qwen3.6-27B-MTP-GGUF": ("95.1 %", "0.0132", "BF16-default control", "99.9 %", "engine#3847"),
+        "Muse-Glimmer-30B-GGUF": ("93.5 %", "0.0250", "BF16-default control", "99.8 %", "engine#3847"),
+        "Qwen3-30B-A3B-GGUF": ("90.9 %", "0.0467", "BF16-default control", "98.8 %", "engine#3847"),
     }
     # AT THE BAR (within 1 SE) under cl-closer's interim rule: listed separately, not labelled below-bar
     # until the owner's bar ruling; they are absent from ENTRY_QUALITY_NOTES and the catalogue detail.

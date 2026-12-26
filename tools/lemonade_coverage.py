@@ -1297,6 +1297,45 @@ ENTRY_QUALITY_NOTES = {
     "Qwen3.6-27B-MTP-GGUF": "below the 95 % same-top-1 bar: 95.1 % (16 x 512 wikitext-2, mean KLD 0.0132, "
                              "value-SE 94.8 < 95) against the method-B F32-activation reference built from the "
                              "BF16 unsloth/Qwen3.6-27B-MTP-GGUF; 99.9 % BF16-default control (engine#3847)",
+    # engine#3847 #3741 arm (b) slice L row #14 measured 2026-12-26 on
+    # unsloth/Muse-Glimmer-30B-GGUF@faa5b025c584459c13febfa5c59883516710ae39 : Muse-Glimmer-30B-UD-Q4_K_XL.gguf
+    # (15,878,222,368 B, sha256 82bece30...): official meta-models/Muse-Glimmer-30B@1b461a261934254dc8f8a1cdce71687c72498b50
+    # checked (MuseGlimmerForConditionalGeneration/muse_glimmer, 52 text layers 13 full + 39 sliding 2048 pattern 4,
+    # hidden 6656, 32 heads / 2 KV, head_dim 128, ffn 19968, vocab 202048, ctx 131072, rope 5e5, rms 1e-5,
+    # softcap 20, logit_scale 0.196116; vision ignored text-only); BF16 source same repo/rev shards
+    # 29,805,191,936 B sha256 9ed3c904... + 25,920,319,232 B sha256 bbec2aef... (total 55,725,511,168 B); row GGUF
+    # arch muse-glimmer 52 blocks, 731 tensors Q4_K 410/F32 313/Q5_K 8; BF16 shard1 394 tensors BF16 225/F32 169;
+    # official tokenizer 0.23.3 wiki.test.raw (sha 173c87a5...) = 288,379 ids == row and BF16 llama-tokenize
+    # --no-bos 288,379/288,379; build-mb instrument (fork eaa35a3bc carries muse-glimmer), 16 x 512 wikitext-2,
+    # CPU -t 4, add_bos false override; R PPL 7.3045 +- 0.29987 (KLD base 1,648,777,108 B sha256 64a71c06...,
+    # tokens equal official 8192); BF16-default control 99.779 % +- 0.073 (mean KLD 0.000017 +- 0.000001, max
+    # 0.001492, RMS dp 0.124 +- 0.007 %, PPL ratio 0.999982 +- 0.000111) PASS; row vs R same top-1 93.505 % +-
+    # 0.386 (3,815/4,080; 95 % Wilson 92.707-94.221; value+SE 93.891 < 95), mean KLD 0.025029 +- 0.001512, max
+    # 3.784714, RMS dp 4.566 +- 0.247 %, PPL(Q) 7.453524 vs base 7.304527 (ratio 1.020398 +- 0.004614). Only
+    # catalogue row Muse-Glimmer-30B-GGUF (llamacpp-hrx) resolves to this file; Muse-Glimmer-30B-Loom is another
+    # file (ggml-org Q4_K_M) untouched.
+    "Muse-Glimmer-30B-GGUF": "below the 95 % same-top-1 bar: 93.5 % (16 x 512 wikitext-2, mean KLD 0.0250) "
+                             "against the method-B F32-activation reference built from the BF16 "
+                             "unsloth/Muse-Glimmer-30B-GGUF; 99.8 % BF16-default control (engine#3847)",
+    # engine#3847 #3741 arm (b) slice L row #15 measured 2026-12-26 on
+    # unsloth/Qwen3-30B-A3B-GGUF@d5b1d57bd0b504ac62ae6c725904e96ef228dc74 : Qwen3-30B-A3B-Q4_0.gguf
+    # (17,379,988,032 B, sha256 8b8e9feb...): official Qwen/Qwen3-30B-A3B@ad44e777bcd18fa416d9da3bd8f70d33ebb85d39
+    # checked (Qwen3MoeForCausalLM/qwen3_moe, 48 layers, hidden 2048, ffn 6144, 128 experts top-8, expert ffn 768,
+    # 32 heads / 4 KV, head_dim 128, vocab 151936, ctx 40960, rope 1e6, silu); BF16 source same repo/rev shards
+    # 49,693,950,144 B sha256 db696cd9... + 11,401,853,280 B sha256 fc9e03dd... (total 61,095,803,424 B); row GGUF
+    # qwen3moe 48 blocks, 579 tensors Q4_0 331/F32 241/Q4_1 6/Q6_K 1; BF16 shard1 478 tensors BF16 279/F32 199;
+    # official tokenizer 0.23.3 wiki.test.raw (sha 173c87a5...) = 299,078 ids == row and BF16 llama-tokenize
+    # --no-bos 299,078/299,078; official chat_template.jinja 404 at repo; raw wikitext arm no template; build-mb
+    # instrument (fork eaa35a3bc), 16 x 512 wikitext-2, CPU -t 4, add_bos false override; R PPL 9.9097 +- 0.47798
+    # (KLD base 1,239,863,188 B sha256 86307f78..., tokens equal official 8192); BF16-default control 98.848 % +-
+    # 0.167 (mean KLD 0.001054 +- 0.000061, max 0.113849, RMS dp 1.075 +- 0.075 %, PPL ratio 1.000089 +- 0.001130)
+    # PASS; row vs R same top-1 90.858 % +- 0.451 (3,707/4,080; 95 % Wilson 89.935-91.704; value+SE 91.309 < 95),
+    # mean KLD 0.046733 +- 0.001785, max 2.581828, RMS dp 6.979 +- 0.324 %, PPL(Q) 9.995929 vs base 9.909676
+    # (ratio 1.008704 +- 0.006620). Only catalogue row Qwen3-30B-A3B-GGUF (llamacpp) resolves to this file;
+    # Qwen3-30B-A3B-HRX is Qwen/Qwen3-30B-A3B-GGUF Q4_K_M another file untouched; Instruct-2507 rows are row 16.
+    "Qwen3-30B-A3B-GGUF": "below the 95 % same-top-1 bar: 90.9 % (16 x 512 wikitext-2, mean KLD 0.0467) "
+                          "against the method-B F32-activation reference built from the BF16 "
+                          "unsloth/Qwen3-30B-A3B-GGUF; 98.8 % BF16-default control (engine#3847)",
 }
 
 def apply_quality_note(entry, model_id):
@@ -2739,6 +2778,10 @@ def self_test():
                                   "BF16-default control", "99.9 %", "engine#3847"),
             "Qwen3.6-27B-MTP-GGUF": ("below the 95 % same-top-1 bar", "95.1 %", "0.0132",
                                       "BF16-default control", "99.9 %", "engine#3847"),
+            "Muse-Glimmer-30B-GGUF": ("below the 95 % same-top-1 bar", "93.5 %", "0.0250",
+                                       "BF16-default control", "99.8 %", "engine#3847"),
+            "Qwen3-30B-A3B-GGUF": ("below the 95 % same-top-1 bar", "90.9 %", "0.0467",
+                                    "BF16-default control", "98.8 %", "engine#3847"),
         }
         def has_note(detail, needles):
             return all(n in (detail or "") for n in needles)

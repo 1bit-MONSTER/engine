@@ -1548,7 +1548,7 @@
   },
   "Muse-Glimmer-30B-GGUF": {
    "arch": "muse-glimmer",
-   "detail": "muse-glimmer (MuseGlimmerForConditionalGeneration)",
+   "detail": "muse-glimmer (MuseGlimmerForConditionalGeneration); below the 95 % same-top-1 bar: 93.5 % (16 x 512 wikitext-2, mean KLD 0.0250) against the method-B F32-activation reference built from the BF16 unsloth/Muse-Glimmer-30B-GGUF; 99.8 % BF16-default control (engine#3847)",
    "file": "unsloth/Muse-Glimmer-30B-GGUF@faa5b025:Muse-Glimmer-30B-UD-Q4_K_XL.gguf",
    "file_type": null,
    "recipe": "llamacpp-hrx",
@@ -2148,7 +2148,7 @@
   },
   "Qwen3-30B-A3B-GGUF": {
    "arch": "qwen3moe",
-   "detail": "qwen3moe (Qwen3MoeForCausalLM, +1)",
+   "detail": "qwen3moe (Qwen3MoeForCausalLM, +1); below the 95 % same-top-1 bar: 90.9 % (16 x 512 wikitext-2, mean KLD 0.0467) against the method-B F32-activation reference built from the BF16 unsloth/Qwen3-30B-A3B-GGUF; 98.8 % BF16-default control (engine#3847)",
    "file": "unsloth/Qwen3-30B-A3B-GGUF@d5b1d57b:Qwen3-30B-A3B-Q4_0.gguf",
    "file_type": null,
    "recipe": "llamacpp",

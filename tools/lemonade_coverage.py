@@ -688,6 +688,35 @@ ENTRY_QUALITY_NOTES = {
                        "on a tokenizer-normalized copy of the row (row GGUF tokenizer scores are corrupt: "
                        "336,808 IDs vs official 331,913) against the F32-activation reference built from the "
                        "official BF16 openbmb/MiniCPM3-4B converted to GGUF; 99.7 % BF16-default control (engine#3847)",
+    # engine#3847 #3741 arm (b) slice M row #35 measured 2026-12-26 on
+    # OpenBMB/MiniCPM-V-4-gguf@60090eeca29c : ggml-model-Q4_K_M.gguf (2,189,861,216 B, sha256 b0ff610e...):
+    # official openbmb/MiniCPM-V-4@c0d840f2874630f618bb5e6b23c697de4d76f055 (Apache-2.0) MiniCPMV text tower
+    # llm.* 291 tensors (hidden 2560/32L/32:2/head_dim 128/ffn 10240/vocab 73448/silu/rms 1e-6/tie false);
+    # official safetensors model-00001-of-00002.safetensors 4,966,445,072 B sha c1636a5c... +
+    # model-00002-of-00002.safetensors 3,152,707,944 B sha cd6ee63b...; BF16 reference = official text tower
+    # converted with fork eaa35a3bc --outtype bf16 -> MiniCPM-V-4-BF16.gguf 7,213,695,360 B sha 15811271...
+    # (291 tensors, arch llama, same metadata except BF16 records rope.scaling.type=longrope while row has none;
+    # no rope factors either side, #3723 caveat; 16 x 512 short wiki arm); official tokenizer.json sha 028e74a0...
+    # gives wiki.test.raw --no-bos 331,912 IDs sha f1931ccb == BF16 exactly; row also 331,912 but 1 token differs
+    # at position 0 (59320 single-space vs official/BF16 1345 double-space; token vocab arrays equal 73,448);
+    # build-mb fork eaa35a3bc, 16 x 512 wikitext-2, CPU -t 4, default BOS (add_bos_token=true); R (BF16 +
+    # GGML_CPU_BF16_ACT_F32=1) PPL 10.7420 +- 0.47025; same top-1 90.000 % +- 0.470 (4,096 scored positions;
+    # value-SE 89.530 < 95; 95 % Wilson 89.043-90.882), mean KLD 0.047158 +- 0.001758, max 4.476123,
+    # RMS dp 5.689 +- 0.218 %, PPL(Q) 11.085324 vs base 10.742025 (ratio 1.031958 +- 0.005996);
+    # BF16-default control 99.730 % +- 0.081 PASS (KLD 0.000031 +- 0.000001, max 0.002679, RMS 0.163 +- 0.007 %);
+    # ref KLD base methodb/ref-methodb-minicpmv4.kld 599,401,108 B sha da274516...; both rows
+    # MiniCPM-V-4-GGUF (llamacpp) and MiniCPM-V-4-HRX (llamacpp-hrx) resolve to this file; MiniCPM-V-4-1bit
+    # non-text untouched; no Loom row for this file.
+    "MiniCPM-V-4-GGUF": "below the 95 % same-top-1 bar: 90.0 % (16 x 512 wikitext-2, mean KLD 0.0472) "
+                        "against the F32-activation reference built from the official BF16 openbmb/MiniCPM-V-4 "
+                        "text tower converted to GGUF; 99.7 % BF16-default control (engine#3847); row tokenizer "
+                        "differs from official on 1 of 331,912 wiki tokens (position 0; vocab equal); #3723 longrope "
+                        "factors absent both sides",
+    "MiniCPM-V-4-HRX": "below the 95 % same-top-1 bar: 90.0 % (16 x 512 wikitext-2, mean KLD 0.0472) "
+                        "against the F32-activation reference built from the official BF16 openbmb/MiniCPM-V-4 "
+                        "text tower converted to GGUF; 99.7 % BF16-default control (engine#3847); row tokenizer "
+                        "differs from official on 1 of 331,912 wiki tokens (position 0; vocab equal); #3723 longrope "
+                        "factors absent both sides",
     "ZAYA1-8B-1bit": "below the 95 % same-top-1 bar: 69.3 % (16 x 512 wikitext-2, mean KLD 0.5722) for "
                      "1bit-MONSTER/ZAYA1-8B-GGUF:zaya1-8b-Q4_K_M.gguf against 1bit-MONSTER/ZAYA1-8B-GGUF:"
                      "zaya1-8b-f16.gguf (engine#3847)",
@@ -2917,6 +2946,10 @@ def self_test():
             "MiniCPM3-4B-GGUF": ("below the 95 % same-top-1 bar", "85.4 %", "0.1104", "99.7 %",
                                  "BF16-default control", "engine#3847"),
             "MiniCPM3-4B-HRX": ("below the 95 % same-top-1 bar", "85.4 %", "0.1104", "99.7 %",
+                                "BF16-default control", "engine#3847"),
+            "MiniCPM-V-4-GGUF": ("below the 95 % same-top-1 bar", "90.0 %", "0.0472", "99.7 %",
+                                 "BF16-default control", "engine#3847"),
+            "MiniCPM-V-4-HRX": ("below the 95 % same-top-1 bar", "90.0 %", "0.0472", "99.7 %",
                                 "BF16-default control", "engine#3847"),
             "Qwen3-VL-8B-Instruct-GGUF": ("below the 95 % same-top-1 bar", "90.6 %", "0.0407", "99.7 %",
                                           "BF16-default control", "engine#3847"),

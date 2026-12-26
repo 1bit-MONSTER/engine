@@ -2715,6 +2715,13 @@ def self_test():
            "ryzenai-llm non-text note is applied once")
         eq(e19["detail"].split("; ", 1)[0], "recipe ryzenai-llm does not serve a GGUF",
            "ryzenai-llm base detail is kept")
+        # A catalogue row can carry only one below-bar clause: editing ENTRY_QUALITY_NOTES must not leave the
+        # superseded note appended beside the new one (apply_quality_note only appends; the detail is regenerated).
+        snap = load_json(SNAPSHOT)[0] or {}
+        for mid, entry in (snap.get("entries") or {}).items():
+            n = (entry.get("detail") or "").count("below the 95 % same-top-1 bar")
+            if n > 1:
+                raise AssertionError(f"{mid}: catalogue detail carries {n} below-bar clauses: {entry['detail']!r}")
         at_bar_required = {
             "Mistral-7B-Instruct-v0.2-NPU": ("95.164 ± 0.585 pp", "1,279/1,344", "95 % CI 94.017-96.311 %", "engine#3847"),
             "Mistral-7B-Instruct-v0.3-NPU": ("95.015 ± 0.594 pp", "1,277/1,344", "95 % CI 93.851-96.178 %", "engine#3847"),

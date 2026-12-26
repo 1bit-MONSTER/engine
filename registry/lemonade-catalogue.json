@@ -419,7 +419,7 @@
   },
   "Gemma-4-12B-it-GGUF": {
    "arch": "gemma4",
-   "detail": "gemma4 (Gemma4ForCausalLM, +1); below the 95 % same-top-1 bar: 69.1 % (16 x 512 wikitext-2, mean KLD 0.7481) against the F32-activation reference built from the BF16 unsloth/gemma-4-12b-it-GGUF; 97.3 % BF16-default control (engine#3847); below the 95 % same-top-1 bar: 64.9 % (16 x 512 wikitext-2, mean KLD 0.9896) against the F32-activation reference built from the BF16 unsloth/gemma-4-12b-it-GGUF; 95.6 % BF16-default control (engine#3847)",
+   "detail": "gemma4 (Gemma4ForCausalLM, +1); below the 95 % same-top-1 bar: 64.9 % (16 x 512 wikitext-2, mean KLD 0.9896) against the F32-activation reference built from the BF16 unsloth/gemma-4-12b-it-GGUF; 95.6 % BF16-default control (engine#3847)",
    "file": "unsloth/gemma-4-12b-it-GGUF@fc034cff:gemma-4-12b-it-Q4_K_M.gguf",
    "file_type": null,
    "recipe": "llamacpp-hrx",
@@ -427,7 +427,7 @@
   },
   "Gemma-4-12B-it-MTP-GGUF": {
    "arch": "gemma4",
-   "detail": "gemma4 (Gemma4ForCausalLM, +1); below the 95 % same-top-1 bar: 69.1 % (16 x 512 wikitext-2, mean KLD 0.7481) against the F32-activation reference built from the BF16 unsloth/gemma-4-12b-it-GGUF; 97.3 % BF16-default control (engine#3847); below the 95 % same-top-1 bar: 64.9 % (16 x 512 wikitext-2, mean KLD 0.9896) against the F32-activation reference built from the BF16 unsloth/gemma-4-12b-it-GGUF; 95.6 % BF16-default control (engine#3847)",
+   "detail": "gemma4 (Gemma4ForCausalLM, +1); below the 95 % same-top-1 bar: 64.9 % (16 x 512 wikitext-2, mean KLD 0.9896) against the F32-activation reference built from the BF16 unsloth/gemma-4-12b-it-GGUF; 95.6 % BF16-default control (engine#3847)",
    "file": "unsloth/gemma-4-12b-it-GGUF@fc034cff:gemma-4-12b-it-Q4_K_M.gguf",
    "file_type": null,
    "recipe": "llamacpp-hrx",
@@ -483,7 +483,7 @@
   },
   "Gemma-4-E2B-it-GGUF": {
    "arch": "gemma4",
-   "detail": "gemma4 (Gemma4ForCausalLM, +1); below the 95 % same-top-1 bar: 83.1 % (16 x 512 wikitext-2, mean KLD 0.1799) against the F32-activation reference built from the BF16 unsloth/gemma-4-E2B-it-GGUF; 99.5 % BF16-default control (engine#3847); below the 95 % same-top-1 bar: 82.5 % (16 x 512 wikitext-2, mean KLD 0.1828) against the F32-activation reference built from the BF16 unsloth/gemma-4-E2B-it-GGUF; 99.6 % BF16-default control (engine#3847)",
+   "detail": "gemma4 (Gemma4ForCausalLM, +1); below the 95 % same-top-1 bar: 82.5 % (16 x 512 wikitext-2, mean KLD 0.1828) against the F32-activation reference built from the BF16 unsloth/gemma-4-E2B-it-GGUF; 99.6 % BF16-default control (engine#3847)",
    "file": "unsloth/gemma-4-E2B-it-GGUF@0314792d:gemma-4-E2B-it-Q4_K_M.gguf",
    "file_type": null,
    "recipe": "llamacpp",
@@ -491,7 +491,7 @@
   },
   "Gemma-4-E2B-it-HRX": {
    "arch": "gemma4",
-   "detail": "gemma4 (Gemma4ForCausalLM, +1); below the 95 % same-top-1 bar: 83.1 % (16 x 512 wikitext-2, mean KLD 0.1799) against the F32-activation reference built from the BF16 unsloth/gemma-4-E2B-it-GGUF; 99.5 % BF16-default control (engine#3847); below the 95 % same-top-1 bar: 82.5 % (16 x 512 wikitext-2, mean KLD 0.1828) against the F32-activation reference built from the BF16 unsloth/gemma-4-E2B-it-GGUF; 99.6 % BF16-default control (engine#3847)",
+   "detail": "gemma4 (Gemma4ForCausalLM, +1); below the 95 % same-top-1 bar: 82.5 % (16 x 512 wikitext-2, mean KLD 0.1828) against the F32-activation reference built from the BF16 unsloth/gemma-4-E2B-it-GGUF; 99.6 % BF16-default control (engine#3847)",
    "file": "unsloth/gemma-4-E2B-it-GGUF@0314792d:gemma-4-E2B-it-Q4_K_M.gguf",
    "file_type": null,
    "recipe": "llamacpp-hrx",
@@ -507,7 +507,7 @@
   },
   "Gemma-4-E4B-it-GGUF": {
    "arch": "gemma4",
-   "detail": "gemma4 (Gemma4ForCausalLM, +1); below the 95 % same-top-1 bar: 86.3 % (16 x 512 wikitext-2, mean KLD 0.0957) against the F32-activation reference built from the BF16 unsloth/gemma-4-E4B-it-GGUF; 99.6 % BF16-default control (engine#3847); below the 95 % same-top-1 bar: 86.2 % (16 x 512 wikitext-2, mean KLD 0.0962) against the F32-activation reference built from the BF16 unsloth/gemma-4-E4B-it-GGUF; 99.5 % BF16-default control (engine#3847)",
+   "detail": "gemma4 (Gemma4ForCausalLM, +1); below the 95 % same-top-1 bar: 86.2 % (16 x 512 wikitext-2, mean KLD 0.0962) against the F32-activation reference built from the BF16 unsloth/gemma-4-E4B-it-GGUF; 99.5 % BF16-default control (engine#3847)",
    "file": "unsloth/gemma-4-E4B-it-GGUF@bfc15c38:gemma-4-E4B-it-Q4_K_M.gguf",
    "file_type": null,
    "recipe": "llamacpp",
@@ -515,7 +515,7 @@
   },
   "Gemma-4-E4B-it-HRX": {
    "arch": "gemma4",
-   "detail": "gemma4 (Gemma4ForCausalLM, +1); below the 95 % same-top-1 bar: 86.3 % (16 x 512 wikitext-2, mean KLD 0.0957) against the F32-activation reference built from the BF16 unsloth/gemma-4-E4B-it-GGUF; 99.6 % BF16-default control (engine#3847); below the 95 % same-top-1 bar: 86.2 % (16 x 512 wikitext-2, mean KLD 0.0962) against the F32-activation reference built from the BF16 unsloth/gemma-4-E4B-it-GGUF; 99.5 % BF16-default control (engine#3847)",
+   "detail": "gemma4 (Gemma4ForCausalLM, +1); below the 95 % same-top-1 bar: 86.2 % (16 x 512 wikitext-2, mean KLD 0.0962) against the F32-activation reference built from the BF16 unsloth/gemma-4-E4B-it-GGUF; 99.5 % BF16-default control (engine#3847)",
    "file": "unsloth/gemma-4-E4B-it-GGUF@bfc15c38:gemma-4-E4B-it-Q4_K_M.gguf",
    "file_type": null,
    "recipe": "llamacpp-hrx",
@@ -3597,7 +3597,7 @@
   "gemma-4-12B-it-Loom": {
    "arch": "gemma4",
    "card": "loom-fun/unsloth-gemma-4-12B-it-loom",
-   "detail": "gemma4 (Gemma4ForCausalLM, +1); below the 95 % same-top-1 bar: 69.1 % (16 x 512 wikitext-2, mean KLD 0.7481) against the F32-activation reference built from the BF16 unsloth/gemma-4-12b-it-GGUF; 97.3 % BF16-default control (engine#3847); below the 95 % same-top-1 bar: 64.9 % (16 x 512 wikitext-2, mean KLD 0.9896) against the F32-activation reference built from the BF16 unsloth/gemma-4-12b-it-GGUF; 95.6 % BF16-default control (engine#3847)",
+   "detail": "gemma4 (Gemma4ForCausalLM, +1); below the 95 % same-top-1 bar: 64.9 % (16 x 512 wikitext-2, mean KLD 0.9896) against the F32-activation reference built from the BF16 unsloth/gemma-4-12b-it-GGUF; 95.6 % BF16-default control (engine#3847)",
    "file": "unsloth/gemma-4-12B-it-GGUF@fc034cff:gemma-4-12b-it-Q4_K_M.gguf",
    "file_type": null,
    "recipe": "loom",
@@ -3624,7 +3624,7 @@
   "gemma-4-E2B-it-Loom": {
    "arch": "gemma4",
    "card": "loom-fun/unsloth-gemma-4-E2B-it-loom",
-   "detail": "gemma4 (Gemma4ForCausalLM, +1); below the 95 % same-top-1 bar: 83.1 % (16 x 512 wikitext-2, mean KLD 0.1799) against the F32-activation reference built from the BF16 unsloth/gemma-4-E2B-it-GGUF; 99.5 % BF16-default control (engine#3847); below the 95 % same-top-1 bar: 82.5 % (16 x 512 wikitext-2, mean KLD 0.1828) against the F32-activation reference built from the BF16 unsloth/gemma-4-E2B-it-GGUF; 99.6 % BF16-default control (engine#3847)",
+   "detail": "gemma4 (Gemma4ForCausalLM, +1); below the 95 % same-top-1 bar: 82.5 % (16 x 512 wikitext-2, mean KLD 0.1828) against the F32-activation reference built from the BF16 unsloth/gemma-4-E2B-it-GGUF; 99.6 % BF16-default control (engine#3847)",
    "file": "unsloth/gemma-4-E2B-it-GGUF@0314792d:gemma-4-E2B-it-Q4_K_M.gguf",
    "file_type": null,
    "recipe": "loom",
@@ -3633,7 +3633,7 @@
   "gemma-4-E4B-it-Loom": {
    "arch": "gemma4",
    "card": "loom-fun/unsloth-gemma-4-E4B-it-loom",
-   "detail": "gemma4 (Gemma4ForCausalLM, +1); below the 95 % same-top-1 bar: 86.3 % (16 x 512 wikitext-2, mean KLD 0.0957) against the F32-activation reference built from the BF16 unsloth/gemma-4-E4B-it-GGUF; 99.6 % BF16-default control (engine#3847); below the 95 % same-top-1 bar: 86.2 % (16 x 512 wikitext-2, mean KLD 0.0962) against the F32-activation reference built from the BF16 unsloth/gemma-4-E4B-it-GGUF; 99.5 % BF16-default control (engine#3847)",
+   "detail": "gemma4 (Gemma4ForCausalLM, +1); below the 95 % same-top-1 bar: 86.2 % (16 x 512 wikitext-2, mean KLD 0.0962) against the F32-activation reference built from the BF16 unsloth/gemma-4-E4B-it-GGUF; 99.5 % BF16-default control (engine#3847)",
    "file": "unsloth/gemma-4-E4B-it-GGUF@bfc15c38:gemma-4-E4B-it-Q4_K_M.gguf",
    "file_type": null,
    "recipe": "loom",

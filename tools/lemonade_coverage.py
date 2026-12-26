@@ -1418,6 +1418,23 @@ ENTRY_QUALITY_NOTES = {
                                         "mean KLD 0.0352) against the method-B F32-activation reference built "
                                         "from the BF16 unsloth/Qwen3-30B-A3B-Instruct-2507-GGUF; "
                                         "99.1 % BF16-default control (engine#3847)",
+    # engine#3847 #3741 arm (b) slice M row #58 measured 2026-12-26 on
+    # Qwen/Qwen3-VL-8B-Instruct-GGUF@f982a07559d4a2f6c8744d840bf6fccab30eea96 : Qwen3VL-8B-Instruct-Q4_K_M.gguf
+    # (5,027,784,800 B, sha256 67d1659b...): official Qwen/Qwen3-VL-8B-Instruct@0c351dd01ed87e9c1b53cbc748cba10e6187ff3b
+    # (ungated apache-2.0) checked; Qwen3VLForConditionalGeneration/qwen3_vl, text tower qwen3_vl_text hidden 4096,
+    # 36 layers, 32:8 heads, head_dim 128, ffn 12288, vocab 151936, ctx 262144; vision_config present, text-only arm
+    # (mmproj not pulled); official BF16 safetensors 4 shards 17,534,339,512 B converted with fork eaa35a3bc
+    # convert_hf_to_gguf.py --outtype bf16 -> BF16 GGUF 16,388,045,184 B sha256 26f3c227... (399 tensors, qwen3vl);
+    # build-mb instrument (fork eaa35a3bc), 16 x 512 wikitext-2, CPU -t 4, add_bos false; R PPL 9.7725 +- 0.43203
+    # (KLD base 1,239,863,188 B sha256 834dbd46...); BF16-default control 99.730 % +- 0.081 (KLD 0.000022 +- 0.000003)
+    # PASS; row vs R same top-1 90.613 % +- 0.457 (4,096 scored positions; 95 % Wilson 89.681-91.468; value+SE 91.070
+    # < 95), mean KLD 0.040658 +- 0.002670, max 8.390930, RMS dp 6.136 +- 0.334 %, PPL(Q) 10.098282 vs base
+    # 9.772507 (ratio 1.033336 +- 0.005941). Raw wikitext arm (no chat template); tokenizer 299,078/299,078 wiki IDs
+    # sha 08798958 equal official for row and converted BF16. Only catalogue row Qwen3-VL-8B-Instruct-GGUF (llamacpp)
+    # resolves to this file; Qwen3-VL-8B-Instruct-Loom uses unsloth@b93a7ee7 Q4_K_M (different file), untouched.
+    "Qwen3-VL-8B-Instruct-GGUF": "below the 95 % same-top-1 bar: 90.6 % (16 x 512 wikitext-2, mean KLD 0.0407) "
+                                 "against the BF16 reference built from Qwen/Qwen3-VL-8B-Instruct; 99.7 % "
+                                 "BF16-default control (engine#3847)",
 }
 
 def apply_quality_note(entry, model_id):
@@ -2742,6 +2759,8 @@ def self_test():
                                  "BF16-default control", "engine#3847"),
             "MiniCPM4-8B-HRX": ("below the 95 % same-top-1 bar", "92.9 %", "0.0232", "99.7 %",
                                 "BF16-default control", "engine#3847"),
+            "Qwen3-VL-8B-Instruct-GGUF": ("below the 95 % same-top-1 bar", "90.6 %", "0.0407", "99.7 %",
+                                          "BF16-default control", "engine#3847"),
             "ZAYA1-8B-1bit": ("below the 95 % same-top-1 bar", "69.3 %", "0.5722"),
             "ZAYA1-8B-PM-1bit": ("below the 95 % same-top-1 bar", "69.3 %", "0.5722"),
             "nomic-embed-text-v1-GGUF": ("below the 0.999 embedding cosine bar", "0.837", "0.864",

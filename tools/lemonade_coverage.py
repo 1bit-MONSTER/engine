@@ -1588,6 +1588,58 @@ ENTRY_QUALITY_NOTES = {
     "gpt-oss-120b-mxfp-GGUF": "below the 95 % same-top-1 bar: 83.9 % (16 x 512 wikitext-2, mean KLD 0.0454) "
                                "against the F16 reference gpt-oss-120b-F16.gguf (reference = F16, no BF16 published; "
                                "100.0 % F16 self-control) (engine#3847)",
+    # engine#3847 #3741 arm (b) slice L row #17 measured 2026-12-26 on
+    # unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF@b17cb02dd882d5b6ab62fc777ad2995f19668350 :
+    # Qwen3-Coder-30B-A3B-Instruct-Q4_K_M.gguf (18,556,689,568 B, sha256 fadc3e5f...): official
+    # Qwen/Qwen3-Coder-30B-A3B-Instruct@b2cff646eb4bb1d68355c01b18ae02e7cf42d120 checked (Qwen3MoeForCausalLM/
+    # qwen3_moe coder, 48 layers, hidden 2048, ffn 5472, MoE ffn 768, 128 experts top-8, 32 heads / 4 KV,
+    # head_dim 128, vocab 151936, ctx 262144, rope 1e7); BF16 source same repo/rev shards 49,655,154,016 B
+    # sha256 c432d5b6... + 11,440,652,032 B sha256 cd36c4d1... (total 61,095,806,048 B); row GGUF qwen3moe
+    # 579 tensors Q4_K 289/F32 241/Q6_K 49; BF16 shard1 471 tensors BF16 275/F32 196; official tokenizer 0.23.3
+    # wiki.test.raw (sha 173c87a5...) = 299,078 ids == row and BF16 llama-tokenize --no-bos 299,078/299,078;
+    # build-mb instrument (fork eaa35a3bc), 16 x 512 wikitext-2, CPU -t 4, add_bos false override; R PPL
+    # 10.8077 +- 0.52341 (KLD base 1,239,863,188 B sha256 2a387edd..., tokens equal official 8192); BF16-default
+    # control 99.020 % +- 0.154 (mean KLD 0.000806 +- 0.000047, max 0.078793, RMS dp 0.783 +- 0.055 %, PPL
+    # ratio 0.997914 +- 0.000885) PASS; row vs R same top-1 93.358 % +- 0.390 (3,809/4,080; 95 % Wilson
+    # 92.552-94.082; value+SE 93.748 < 95), mean KLD 0.023043 +- 0.000820, max 1.382275, RMS dp 4.273 +- 0.158 %,
+    # PPL(Q) 11.014022 vs base 10.807656 (ratio 1.019094 +- 0.004742). Only catalogue row
+    # Qwen3-Coder-30B-A3B-Instruct-GGUF (llamacpp) resolves to this file; -Loom is ggml-org Q4_K_M another file
+    # untouched; -1bit non-text untouched.
+    "Qwen3-Coder-30B-A3B-Instruct-GGUF": "below the 95 % same-top-1 bar: 93.4 % (16 x 512 wikitext-2, "
+                                        "mean KLD 0.0230) against the method-B F32-activation reference built "
+                                        "from the BF16 unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF; "
+                                        "99.0 % BF16-default control (engine#3847)",
+    # engine#3847 #3741 arm (b) slice L rows #19+#20 measured 2026-12-26 on
+    # unsloth/gemma-4-31B-it-GGUF@c1ac76e99d5513b141e8adde7288b85c3f9c32ec : gemma-4-31B-it-Q4_K_M.gguf
+    # (18,323,733,440 B, sha256 38bd64c8...): official google/gemma-4-31B-it@842da3794eaa0b77d5f08bae87a17459d91ff475
+    # checked (Gemma4ForConditionalGeneration/gemma4, 60 text layers, hidden 5376, ffn 21504, 32 heads / KV list
+    # 60, key/value 512 (SWA 256), vocab 262144, ctx 262144, softcap 30, rope 1e6); BF16 source same repo/rev
+    # shards 49,950,156,960 B sha256 9aa27a4f... + 11,463,033,568 B sha256 eca90838... (total 61,413,190,528 B);
+    # row GGUF gemma4 60 blocks, 833 tensors F32 422/Q4_K 356/Q6_K 55; BF16 shard1 673 tensors BF16 349/F32 324;
+    # official tokenizer 0.23.3 wiki.test.raw (sha 173c87a5...) = 295,215 ids == row and BF16 llama-tokenize
+    # --no-bos 295,215/295,215; raw WikiText invalid for Gemma-4 family (row 7 proof 8076322646) -> template-aware
+    # rendered chat 4x512 corpus (row template 845f1ee4... identical row 7, corpus sha 86cc360b..., meta
+    # d4e00547..., expected tokens sha c1f67e19..., 1,020 scored positions) with own build-mb-parse fork eaa35a3bc
+    # + common_tokenize(false,true) patch; R PPL 28.5203 +- 4.81019 (KLD base 534,790,132 B sha256 33ad0560...,
+    # tokens 2048/2048 equal expected); BF16-default control 99.902 % +- 0.098 (mean KLD 0.000107 +- 0.000036,
+    # max 0.034245, RMS dp 0.479 +- 0.138 %, PPL ratio 1.000564 +- 0.001127) PASS; row vs R same top-1
+    # 95.196 % +- 0.670 (971/1,020; 95 % Wilson 93.706-96.347; value-SE 94.526 < 95 under slice 1-SE rule as
+    # XL#93/row 7; value+SE 95.866 > 95 noted transparently), mean KLD 0.051716 +- 0.007554, max 5.387892,
+    # RMS dp 6.643 +- 0.856 %, PPL(Q) 27.928824 vs base 28.520357 (ratio 0.979259 +- 0.021312). Rows
+    # Gemma-4-31B-it-GGUF, Gemma-4-31B-it-MTP-GGUF and gemma-4-31B-it-Loom all resolve to this file
+    # (one measurement covers all three).
+    "Gemma-4-31B-it-GGUF": "below the 95 % same-top-1 bar: 95.2 % (4 x 512 rendered chat corpus, mean KLD "
+                            "0.0517, value-SE 94.5 < 95) against the method-B F32-activation reference built "
+                            "from the BF16 unsloth/gemma-4-31B-it-GGUF with build-mb-parse (eaa35a3bc + "
+                            "parse_special, add_special=false); 99.9 % BF16-default control (engine#3847)",
+    "Gemma-4-31B-it-MTP-GGUF": "below the 95 % same-top-1 bar: 95.2 % (4 x 512 rendered chat corpus, mean KLD "
+                                "0.0517, value-SE 94.5 < 95) against the method-B F32-activation reference built "
+                                "from the BF16 unsloth/gemma-4-31B-it-GGUF with build-mb-parse (eaa35a3bc + "
+                                "parse_special, add_special=false); 99.9 % BF16-default control (engine#3847)",
+    "gemma-4-31B-it-Loom": "below the 95 % same-top-1 bar: 95.2 % (4 x 512 rendered chat corpus, mean KLD "
+                           "0.0517, value-SE 94.5 < 95) against the method-B F32-activation reference built "
+                           "from the BF16 unsloth/gemma-4-31B-it-GGUF with build-mb-parse (eaa35a3bc + "
+                           "parse_special, add_special=false); 99.9 % BF16-default control (engine#3847)",
 }
 
 def apply_quality_note(entry, model_id):
@@ -3070,6 +3122,14 @@ def self_test():
                                    "BF16-default control", "engine#3847"),
             "gpt-oss-120b-mxfp-GGUF": ("below the 95 % same-top-1 bar", "83.9 %", "0.0454", "F16",
                                        "100.0 % F16 self-control", "engine#3847"),
+            "Qwen3-Coder-30B-A3B-Instruct-GGUF": ("below the 95 % same-top-1 bar", "93.4 %", "0.0230",
+                                                   "BF16-default control", "99.0 %", "engine#3847"),
+            "Gemma-4-31B-it-GGUF": ("below the 95 % same-top-1 bar", "95.2 %", "0.0517",
+                                    "BF16-default control", "99.9 %", "engine#3847"),
+            "Gemma-4-31B-it-MTP-GGUF": ("below the 95 % same-top-1 bar", "95.2 %", "0.0517",
+                                        "BF16-default control", "99.9 %", "engine#3847"),
+            "gemma-4-31B-it-Loom": ("below the 95 % same-top-1 bar", "95.2 %", "0.0517",
+                                    "BF16-default control", "99.9 %", "engine#3847"),
         }
         def has_note(detail, needles):
             return all(n in (detail or "") for n in needles)

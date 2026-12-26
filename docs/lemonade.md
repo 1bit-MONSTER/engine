@@ -411,7 +411,7 @@ original local GGUF with Lemonade and load it with an explicit context.
 With the default local API address, run the following after editing the path.
 
 ```sh
-api=http://127.0.0.1:8000/api/v1
+api=http://127.0.0.1:13305/api/v1
 curl -fsS "$api/pull" -H 'Content-Type: application/json' \
   -d '{"model_name":"user.BitNet","checkpoint":"/models/ggml-model-i2_s.gguf","recipe":"onebit","labels":["chat"]}'
 curl -fsS "$api/load" -H 'Content-Type: application/json' \

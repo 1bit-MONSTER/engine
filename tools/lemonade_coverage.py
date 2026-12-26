@@ -1454,6 +1454,26 @@ ENTRY_QUALITY_NOTES = {
     "Qwen3-VL-8B-Instruct-GGUF": "below the 95 % same-top-1 bar: 90.6 % (16 x 512 wikitext-2, mean KLD 0.0407) "
                                  "against the BF16 reference built from Qwen/Qwen3-VL-8B-Instruct; 99.7 % "
                                  "BF16-default control (engine#3847)",
+    # engine#3847 #3741 arm (b) slice M row #56 measured 2026-12-26 on
+    # openbmb/MiniCPM-o-2_6-gguf@4659f57732eddf7996cdafbd1a646c1db5ff1084 : Model-7.6B-Q4_K_M.gguf
+    # (4,681,260,960 B, sha256 4f635fc0...): official openbmb/MiniCPM-o-2_6@cf0b69a6118cd3b2c90bb37f3f4366e2fba802ab
+    # (ungated apache-2.0) checked; text tower GGUF arch qwen2 (official MiniCPMO config text hidden 3584, 28 layers,
+    # 28:4 heads, ffn 18944, vocab 151700, ctx 32768, silu, bos 151643 eos 151645; vision/audio ignored, no mmproj);
+    # authors publish F16 only (no BF16) -> F16 reference ruling: reference F16 GGUF same repo/rev
+    # Model-7.6B-F16.gguf 15,232,626,272 B sha256 d43cdc07... (339 tensors, arch qwen2, add_bos false), CPU
+    # F32-activation path GGML_CPU_BF16_ACT_F32=1; F16 self-control 100.000 % +- 0.000 (KLD 0.000000, max 0.000065).
+    # build-mb instrument (fork eaa35a3bc), 16 x 512 wikitext-2, CPU -t 4; R PPL 9.4902 +- 0.39288 (KLD base
+    # 1,237,937,428 B sha256 700e2fee...); row vs R same top-1 91.348 % +- 0.440 (4,096 scored positions; 95 % Wilson
+    # 90.448-92.171; value+SE 91.788 < 95), mean KLD 0.026671 +- 0.000877, max 1.951284, RMS dp 4.828 +- 0.254 %,
+    # PPL(Q) 9.605944 vs base 9.490210 (ratio 1.012195 +- 0.004376). Raw wikitext arm (no chat template); tokenizer
+    # 299,078/299,078 wiki IDs sha 08798958 equal official for row and F16. Same file served by catalogue rows
+    # MiniCPM-o-2.6-Vision-GGUF (llamacpp) and MiniCPM-o-2.6-HRX (llamacpp-hrx).
+    "MiniCPM-o-2.6-Vision-GGUF": "below the 95 % same-top-1 bar: 91.3 % (16 x 512 wikitext-2, mean KLD 0.0267) "
+                                 "against the F16 reference (no BF16 published) openbmb/MiniCPM-o-2_6; "
+                                 "100.0 % F16 self-control (engine#3847)",
+    "MiniCPM-o-2.6-HRX": "below the 95 % same-top-1 bar: 91.3 % (16 x 512 wikitext-2, mean KLD 0.0267) "
+                         "against the F16 reference (no BF16 published) openbmb/MiniCPM-o-2_6; "
+                         "100.0 % F16 self-control (engine#3847)",
 }
 
 def apply_quality_note(entry, model_id):
@@ -2780,6 +2800,10 @@ def self_test():
                                 "BF16-default control", "engine#3847"),
             "Qwen3-VL-8B-Instruct-GGUF": ("below the 95 % same-top-1 bar", "90.6 %", "0.0407", "99.7 %",
                                           "BF16-default control", "engine#3847"),
+            "MiniCPM-o-2.6-Vision-GGUF": ("below the 95 % same-top-1 bar", "91.3 %", "0.0267", "100.0 %",
+                                          "F16 self-control", "engine#3847"),
+            "MiniCPM-o-2.6-HRX": ("below the 95 % same-top-1 bar", "91.3 %", "0.0267", "100.0 %",
+                                  "F16 self-control", "engine#3847"),
             "ZAYA1-8B-1bit": ("below the 95 % same-top-1 bar", "69.3 %", "0.5722"),
             "ZAYA1-8B-PM-1bit": ("below the 95 % same-top-1 bar", "69.3 %", "0.5722"),
             "nomic-embed-text-v1-GGUF": ("below the 0.999 embedding cosine bar", "0.837", "0.864",

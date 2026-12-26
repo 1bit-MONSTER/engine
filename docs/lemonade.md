@@ -20,12 +20,10 @@ limitations under the License.
 1bit engine**, which runs there as Lemonade's `onebit` backend; the `onebit` recipe passes Lemonade's own LLM
 test suite on HRX: 31 of 31 tests run, all pass (2 skipped;
 2026-11-05). Lemonade
-is the server users talk to, with its own catalog, downloads, router and UI. For the models it
-serves with 1bit, it runs the engine as a backend, the same way it runs `llama-server`. For a GGUF
-it starts the engine's HRX `llama-server` directly, one HTTP hop
-([#475](https://github.com/1bit-MONSTER/engine/pull/475), [below](#the-recipe-that-runs-it)); for
-the other routes it starts `1bit serve` ([serve.md](serve.md)), waits for `/health`, and forwards
-OpenAI requests to it. The engine exposes nothing but that OpenAI-compatible API.
+is the server users talk to, with its own catalog, downloads, router and UI. For models assigned to the `onebit` recipe, Lemonade starts
+[`1bit serve`](serve.md), waits for health and forwards OpenAI requests to the engine.
+The engine selects the backend and manages its worker. Operators can explicitly enable
+[direct launch for eligible GGUF plans](#the-recipe-that-runs-it).
 
 The GPU route is moving to Loom: AMD's Loom model programs on HRX, served by `loom-serve` behind
 `1bit serve`, one model at a time once each passes an A/B and accuracy gate
@@ -97,13 +95,14 @@ backend selector picks the device (`hrx` or `npu`; unset,
 the recipe sends `--device auto`). Replies already carry Lemonade's model name (`--alias`),
 so requests pass through unchanged.
 
-**One hop for GGUF models** (fork branch `1bit/one-hop`). For a `.gguf`, the recipe first runs that
-command with `--print-backend`: serve makes its load-time checks (architecture, memory, recipes)
-and prints the llama-server it would start, and Lemonade starts that llama-server itself and
-talks to it directly, as it does for `llamacpp`. A request then crosses one HTTP hop instead of
-two. NPU model directories, `--pm` and `--laya` still run through `1bit serve`
-(serve exits 5 for them), and `LEMONADE_ONEBIT_ONE_HOP=0` keeps serve in the path for every model
-([serve.md, "One hop from Lemonade"](serve.md#one-hop-from-lemonade---print-backend)).
+**Backend ownership for GGUF models**. Leave `LEMONADE_ONEBIT_ONE_HOP` unset to keep
+`1bit serve` in the request path. Automatic selection can still query `--print-backend`
+to report CPU placement. To supply a local table of validated Loom routes, set
+`LEMONADE_ONEBIT_LOOM_ROUTES` to its JSON file path in the daemon environment.
+
+Only `LEMONADE_ONEBIT_ONE_HOP=1` lets Lemonade launch an eligible HRX
+`llama-server` directly after the engine checks the model. CPU and Loom plans still run
+through the engine. See [the plan contract](serve.md#one-hop-from-lemonade---print-backend).
 
 **A LoRA adapter rides the same argv** (engine#3969). A recipe that starts serve with
 `--lora adapter.gguf` (or `--lora-scaled adapter.gguf SCALE`) gets it one hop too: `--print-backend`
@@ -383,10 +382,9 @@ curl http://127.0.0.1:8000/v1/chat/completions -H 'Content-Type: application/jso
 
 ## Installed Loom chat workers
 
-The onebit recipe can launch a local OpenAI-compatible worker directly. Lemonade
-handles its API, process lifetime and model alias. The engine selects the
-worker and supplies the model, port and context. The worker owns tokenization,
-inference and streaming. This uses the existing `--print-backend` contract.
+Lemonade manages the API and the lifetime of `1bit serve`. The engine selects
+and supervises the Loom worker, translates the model alias and supplies the model,
+port and context. The worker handles tokenization, inference and streaming.
 
 Set `ONEBIT_LOOM_WORKERS` in the Lemonade process environment to the JSON
 array itself. Only the operator should supply this value. For example,

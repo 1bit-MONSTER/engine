@@ -17,8 +17,8 @@ limitations under the License.
 # `1bit serve`: the engine behind one OpenAI-compatible API
 
 The engine runs inside Lemonade ([lemonade.md](lemonade.md)) as a backend, the way Lemonade runs
-`llama-server`. Lemonade runs `1bit serve`, and for a GGUF it starts the `llama-server` that serve
-names, one HTTP hop ([below](#one-hop-from-lemonade---print-backend)).
+`llama-server`. Lemonade normally runs `1bit serve` for GGUF models too. Operators can
+[opt into direct launch](#one-hop-from-lemonade---print-backend) for eligible HRX plans.
 
 > **Since 12-13 a GGUF on `hrx`/`cpu` is served in this process** (engine#3847, one binary): the
 > model is loaded here and `/v1/chat/completions`, `/v1/completions` and `/completion` are answered by
@@ -656,8 +656,8 @@ Until then, scrape serve's port directly.
 
 ## One hop from Lemonade (`--print-backend`)
 
-For a `.gguf` on HRX, Lemonade does not need serve in the request path. Lemonade's `onebit`
-recipe (our fork, branch `1bit/one-hop`) runs serve's command with `--print-backend` added:
+With `LEMONADE_ONEBIT_ONE_HOP=1` in the daemon environment, the `onebit` recipe
+can launch an eligible HRX worker directly. It requests a plan from the engine first.
 
 ```
 $ 1bit serve -m Qwen3-4B-Q4_K_M.gguf --port 8001 --device hrx --alias Qwen3-4B-1bit --print-backend
@@ -672,12 +672,12 @@ two processes (lemond, llama-server) instead of two hops and three.
 
 | Exit | Meaning | Lemonade |
 |---|---|---|
-| 0 | the plan is on stdout | starts it |
+| 0 | the plan is on stdout | starts an eligible worker only with explicit opt-in. CPU and Loom stay under `1bit serve` |
 | 3 | the model does not fit ([above](#will-it-fit)) | fails the load with serve's line in its log |
 | 5 | the route needs serve in the request path: an NPU model directory, `--device npu`, `hybrid`, `--pm`, `--laya`, `--laya-models`, `--embed` or `--rerank` | runs `1bit serve` as before |
 
 Any other exit (an older engine without the flag) also falls back to `1bit serve`, and
-`LEMONADE_ONEBIT_ONE_HOP=0` in lemond's environment turns one hop off. `env` lists only variables
+any setting other than the exact value `1` keeps the engine in the request path. `env` lists only variables
 the caller's environment does not set already, so a value the user set still wins, as under serve.
 
 `--print-backend-env` prints only `env`, one `NAME=VALUE` line each, for a caller that builds the

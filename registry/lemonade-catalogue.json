@@ -274,7 +274,7 @@
   },
   "Flint-GGUF": {
    "arch": "flint",
-   "detail": "flint (FlintForCausalLM)",
+   "detail": "flint (FlintForCausalLM); below the 95 % same-top-1 bar: 87.6 % (16 x 512 wikitext-2, mean KLD 0.1230) against the F32-activation reference built from the BF16 unsloth/flint-GGUF; 95.0 % BF16-default control (at the bar; engine#3847)",
    "file": "unsloth/flint-GGUF@20468edf:flint-UD-Q4_K_XL.gguf",
    "file_type": null,
    "recipe": "llamacpp-hrx",

@@ -1136,6 +1136,29 @@ ENTRY_QUALITY_NOTES = {
                                     "reference built from the BF16 unsloth/gemma-4-26B-A4B-it-GGUF with "
                                     "build-mb-parse (eaa35a3bc + parse_special, add_special=false); "
                                     "98.4 % BF16-default control (engine#3847)",
+    # engine#3847 #3741 arm (b) slice XL row #95 measured 2026-12-25 on
+    # unsloth/flint-GGUF@20468edfc38ab43d6914cc88b08cbecb05d0fc62 : flint-UD-Q4_K_XL.gguf
+    # (25,054,688,704 B, sha256 63c2ecc4...): official RecursiveSI/flint@2a247be0c0aec895ccb0ac7ca92229ec6df37288
+    # (Apache-2.0 card/README; GGUF metadata general.license other/flint-preview noted) checked: FlintForCausalLM /
+    # flint, 49 layers (2 dense + 47 MoE), hidden 2048, 32:4 heads, head_dim 128, 256 routed experts top-6 + shared
+    # expert 1024, sigmoid gating, 256K ctx, sliding window 513 (35 sliding + 14 full-attention no-RoPE layers),
+    # per-head QK RMSNorm + attention sinks, vocab 150,144, bos 150000/eos [150001,150003,150005,150018], add_bos
+    # false; BF16 source same repo/rev BF16/flint-BF16-00001..00003-of-00003.gguf 79,576,479,200 B (shards
+    # 5,421,216 B sha256 90aca088... + 49,945,779,296 B sha256 7d306a4a... + 29,625,278,688 B sha256 af963bc8...);
+    # official tokenizer 0.23.3 wiki.test.raw == row and BF16 llama-tokenize --no-bos 281,932/281,932 ids (sha
+    # f813f484...); GGUF chat_template 2,328 B sha256 7940f4ff... byte-identical to official chat_template.jinja;
+    # build-mb instrument (fork eaa35a3bc, flint.cpp supported), 16 x 512 wikitext-2, CPU -t 4, R = BF16 3-shard
+    # GGUF with GGML_CPU_BF16_ACT_F32=1 PPL 24.4743 +- 1.55978; same top-1 87.647 % +- 0.515 (4,096 scored
+    # positions; 95 % Wilson 86.603-88.619; value+SE 88.161 < 95), mean KLD 0.122960 +- 0.007590, max 10.298779,
+    # RMS dp 7.363 +- 0.311 %, PPL(Q) 24.226876 vs base 24.474271 (ratio 0.989892 +- 0.011263); **BF16-default
+    # control 95.000 % +- 0.341 (k=3891/4096; 95 % Wilson 94.284-95.622; value-SE 94.659 < 95) AT THE BAR / not a
+    # clean PASS** (KLD 0.032842 +- 0.004015) -- control caveat recorded, row still unambiguously BELOW. Raw
+    # wikitext arm (no chat template). Only catalogue row Flint-GGUF (llamacpp-hrx) resolves to this file;
+    # Flint-Loom is another file (ggml-org/Flint-GGUF@468307a1:Flint-Q4_K_M.gguf, unlabelled) and
+    # flint-40b-a2.5b is non-text onebit untouched.
+    "Flint-GGUF": "below the 95 % same-top-1 bar: 87.6 % (16 x 512 wikitext-2, mean KLD 0.1230) "
+                  "against the F32-activation reference built from the BF16 unsloth/flint-GGUF; "
+                  "95.0 % BF16-default control (at the bar; engine#3847)",
 }
 
 def apply_quality_note(entry, model_id):
@@ -2552,6 +2575,8 @@ def self_test():
                                "BF16-default control", "99.8 %", "engine#3847"),
             "Playable1-HRX": ("below the 95 % same-top-1 bar", "88.6 %", "0.0614",
                               "BF16-default control", "99.8 %", "engine#3847"),
+            "Flint-GGUF": ("below the 95 % same-top-1 bar", "87.6 %", "0.1230",
+                           "BF16-default control", "95.0 %", "at the bar", "engine#3847"),
         }
         def has_note(detail, needles):
             return all(n in (detail or "") for n in needles)

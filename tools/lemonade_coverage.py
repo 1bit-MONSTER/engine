@@ -1035,6 +1035,25 @@ ENTRY_QUALITY_NOTES = {
     "Qwen2.5-Omni-3B-HRX": "below the 95 % same-top-1 bar: 82.8 % (16 x 512 wikitext-2, mean KLD 0.2061) "
                            "against the BF16 reference built from Qwen/Qwen2.5-Omni-3B; 99.7 % BF16-default "
                            "control (engine#3847)",
+    # engine#3847 #3741 arm (b) slice M row #53 measured 2026-12-26 on
+    # ggml-org/Qwen2.5-VL-7B-Instruct-GGUF@508edd0a : Qwen2.5-VL-7B-Instruct-Q4_K_M.gguf (4,683,072,032 B,
+    # sha256 9258bf05...): official Qwen/Qwen2.5-VL-7B-Instruct@cc594898 (ungated apache-2.0) checked;
+    # qwen2_5_vl / Qwen2_5_VLForConditionalGeneration (text tower: hidden 3584, 28 layers, 28:4 heads, ffn
+    # 18944, vocab 152064, ctx 128000, bf16). Reference = BF16 GGUF converted from the official BF16
+    # safetensors (5 shards 16,584,414,560 B; fork-llama ba8cc9a5a convert_hf_to_gguf.py --outtype bf16,
+    # 15,237,851,808 B), run with GGML_CPU_BF16_ACT_F32=1; build-mb instrument (fork eaa35a3bc), 16 x 512
+    # wikitext-2, CPU -t 4; same top-1 91.691 % +- 0.432 (4,096 scored positions; 95 % Wilson 90.806-92.498),
+    # mean KLD 0.025253 +- 0.000642, max 1.476897, RMS dp 4.012 +- 0.176 %, PPL(Q) 11.681847 vs base
+    # 11.502037 (ratio 1.015633 +- 0.004233); BF16-default control 99.877 % +- 0.055 (KLD 0.000026) PASS.
+    # Raw wikitext arm (no chat template); tokenizer 299,078/299,078 wiki IDs equal official for row and
+    # BF16. Same file served as Qwen2.5-VL-7B-Instruct-GGUF (llamacpp-hrx) and Qwen2.5-VL-7B-Instruct-Loom
+    # (loom).
+    "Qwen2.5-VL-7B-Instruct-GGUF": "below the 95 % same-top-1 bar: 91.7 % (16 x 512 wikitext-2, mean KLD "
+                                    "0.0253) against the BF16 reference built from Qwen/Qwen2.5-VL-7B-Instruct; "
+                                    "99.9 % BF16-default control (engine#3847)",
+    "Qwen2.5-VL-7B-Instruct-Loom": "below the 95 % same-top-1 bar: 91.7 % (16 x 512 wikitext-2, mean KLD "
+                                    "0.0253) against the BF16 reference built from Qwen/Qwen2.5-VL-7B-Instruct; "
+                                    "99.9 % BF16-default control (engine#3847)",
     # engine#3847 #3741 arm (b) slice M row #46 measured 2026-12-25 on
     # unsloth/gemma-4-E4B-it-GGUF@bfc15c38 : gemma-4-E4B-it-Q4_K_M.gguf (4,977,171,584 B, sha256 85a896a0...):
     # official google/gemma-4-E4B-it@4ecc2ba63bcac23ba4a767fc87025b1450f84c9c (ungated, apache-2.0 card) checked;
@@ -2625,6 +2644,10 @@ def self_test():
                                       "BF16-default control", "engine#3847"),
             "Qwen2.5-Omni-3B-HRX": ("below the 95 % same-top-1 bar", "82.8 %", "0.2061", "99.7 %",
                                      "BF16-default control", "engine#3847"),
+            "Qwen2.5-VL-7B-Instruct-GGUF": ("below the 95 % same-top-1 bar", "91.7 %", "0.0253", "99.9 %",
+                                             "BF16-default control", "engine#3847"),
+            "Qwen2.5-VL-7B-Instruct-Loom": ("below the 95 % same-top-1 bar", "91.7 %", "0.0253", "99.9 %",
+                                             "BF16-default control", "engine#3847"),
             "Gemma-4-E4B-it-GGUF": ("below the 95 % same-top-1 bar", "86.3 %", "0.0957", "99.6 %",
                                      "BF16-default control", "engine#3847"),
             "Gemma-4-E4B-it-HRX": ("below the 95 % same-top-1 bar", "86.3 %", "0.0957", "99.6 %",

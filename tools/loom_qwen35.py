@@ -32,13 +32,16 @@ def plan(config):
     hidden = config["hidden"]
     heads = gdn["v_heads"]
     inner = gdn["inner"]
+    dimensions = (hidden, heads, inner, gdn["k_heads"], gdn["head_k"], gdn["head_v"])
+    if any(type(d) is not int or d <= 0 for d in dimensions):
+        raise ValueError("invalid recurrent dimensions")
     qkv = 2 * gdn["k_heads"] * gdn["head_k"] + inner
-    if min(hidden, heads, inner, qkv) <= 0 or inner != heads * gdn["head_v"]:
+    if inner != heads * gdn["head_v"]:
         raise ValueError("invalid recurrent geometry")
     tensors = dict(config["tensors"])
     views = {}
     for layer in config["recurrent_layers"]:
-        if not isinstance(layer, int) or not 0 <= layer < config["layers"]:
+        if type(layer) is not int or not 0 <= layer < config["layers"]:
             raise ValueError("invalid recurrent layer")
         for fused, parts in (
             ("attn_qkv_gate", (("attn_qkv", qkv), ("attn_gate", inner))),

@@ -53,6 +53,27 @@ class BindTest(unittest.TestCase):
         self.assertIn("%beta = view.subview %merged_blk_0_ssm_beta_alpha_weight[0]", text)
         self.assertIn(IR.splitlines()[-1], text)
 
+    def test_grouped_heads_multiple_layers(self):
+        cfg = fixture()
+        cfg.update(hidden=4096, layers=4, recurrent_layers=[0, 2])
+        cfg["gdn"].update(v_heads=32, k_heads=16, inner=4096)
+        cfg["tensors"] = {}
+        for layer in (0, 2):
+            for name, rows in (("attn_qkv_gate", 12288), ("ssm_beta_alpha", 64)):
+                cfg["tensors"][f"blk.{layer}.{name}.weight"] = dict(type="q8_0", shape=[4096, rows])
+        logical, views = plan(cfg)
+        self.assertEqual(len(views), 4)
+        self.assertEqual(logical["tensors"]["blk.2.attn_qkv.weight"]["shape"], [4096, 8192])
+        self.assertEqual(views["blk.2.attn_qkv_gate.weight"][1][1:], (8192 * 4352, 4096 * 4352))
+        self.assertEqual(views["blk.0.ssm_beta_alpha.weight"][1][1:], (32 * 4352, 32 * 4352))
+
+    def test_invalid_dimensions(self):
+        for dim in fixture()["gdn"]:
+            cfg = fixture()
+            cfg["gdn"][dim] = 0
+            with self.assertRaises(ValueError):
+                plan(cfg)
+
     def test_mixed_formats(self):
         cfg = fixture()
         cfg["tensors"]["blk.0.attn_qkv_gate.weight"]["type"] = "q6_k"

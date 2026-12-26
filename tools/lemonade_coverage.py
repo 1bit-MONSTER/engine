@@ -1731,6 +1731,29 @@ ENTRY_QUALITY_NOTES = {
     "Qwen3-Coder-Next-GGUF": "below the 95 % same-top-1 bar: 86.7 % (16 x 512 wikitext-2, mean KLD 0.1523) "
                               "against the BF16 reference built from Qwen/Qwen3-Coder-Next via CPU streaming; "
                               "96.0 % BF16-default control (engine#3847)",
+    # engine#3847 #3741 arm (b) slice L row #23 measured 2026-12-26 on
+    # Qwen/Qwen2.5-Coder-32B-Instruct-GGUF@9d3053fce650 : qwen2.5-coder-32b-instruct-q4_k_m-00001..00003-of-00003.gguf
+    # (3 shards 7,990,120,512 + 7,943,826,304 + 3,917,389,312 = 19,851,336,128 B; sha256 0a9145d2... /
+    # de1e27aa... / 4d893bec...): official Qwen/Qwen2.5-Coder-32B-Instruct@381fc969f78efac66bc87ff7ddeadb7e73c218a7
+    # (ungated apache-2.0) checked; Qwen2ForCausalLM/qwen2 64L, hidden 5120, 40 heads / 8 KV, ffn 27648,
+    # vocab 152064, ctx 32768, rope 1e7, bf16; official BF16 safetensors 14 shards 65,527,841,688 B checked
+    # (771/771 tensors BF16; index metadata total_size 65,527,752,704 differs by 88,984 B, recorded; worklist
+    # prior 65,527,904,936 differs by 63,248 B). Reference = BF16 GGUF converted with fork eaa35a3bc
+    # convert_hf_to_gguf.py --outtype bf16: 65,535,970,144 B sha256 eee892dd... (771 tensors, arch qwen2, 64
+    # blocks, hidden 5120, 40:8, ffn 27648, ctx 32768, add_bos false, add_eos false). Official tokenizer 0.23.3
+    # wiki.test.raw = 299,078 ids == row and BF16 llama-tokenize 299,078/299,078 (sha 08798958...). build-mb
+    # instrument (fork eaa35a3bc), 16 x 512 wikitext-2, CPU -t 4, add_bos false override; R PPL 7.4234 +- 0.30811
+    # (KLD base 1,240,907,668 B sha256 5b008087...); BF16-default control 99.804 % +- 0.069 PASS (mean KLD
+    # 0.000019 +- 0.000001, max 0.001132, RMS dp 0.132 +- 0.007 %, PPL ratio 0.999971 +- 0.000112); row vs R
+    # same top-1 93.775 % +- 0.378 (4,096 scored positions; 95 % Wilson 92.993-94.475; value+SE 94.153 < 95),
+    # mean KLD 0.018138 +- 0.000541, max 0.648452, RMS dp 3.916 +- 0.150 %, PPL(Q) 7.670621 vs base 7.423401
+    # (ratio 1.033303 +- 0.003789). Raw wikitext arm (no chat template). Only catalogue row
+    # Qwen2.5-Coder-32B-Instruct-GGUF (llamacpp, 3-shard q4_k_m) resolves to this file set; the HRX row uses the
+    # separate single-file qwen2.5-coder-32b-instruct-q4_k_m.gguf 19,851,335,872 B sha256 4d64b316... (untouched)
+    # and the 1bit row is non-text untouched.
+    "Qwen2.5-Coder-32B-Instruct-GGUF": "below the 95 % same-top-1 bar: 93.8 % (16 x 512 wikitext-2, mean KLD 0.0181) "
+                                       "against the BF16 reference built from Qwen/Qwen2.5-Coder-32B-Instruct; "
+                                       "99.8 % BF16-default control (engine#3847)",
 }
 
 def apply_quality_note(entry, model_id):
@@ -3233,6 +3256,8 @@ def self_test():
                                     "BF16-default control", "engine#3847"),
             "Qwen3-Coder-Next-GGUF": ("below the 95 % same-top-1 bar", "86.7 %", "0.1523", "BF16-default control",
                                       "96.0 %", "engine#3847"),
+            "Qwen2.5-Coder-32B-Instruct-GGUF": ("below the 95 % same-top-1 bar", "93.8 %", "0.0181", "99.8 %",
+                                                "BF16-default control", "engine#3847"),
         }
         def has_note(detail, needles):
             return all(n in (detail or "") for n in needles)

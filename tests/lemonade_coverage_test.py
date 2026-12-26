@@ -270,6 +270,8 @@ def main():
         "Gemma-4-E4B-it-HRX": ("86.2 %", "0.0962", "BF16-default control", "99.5 %", "engine#3847"),
         "gemma-4-E4B-it-Loom": ("86.2 %", "0.0962", "BF16-default control", "99.5 %", "engine#3847"),
         "Qwen3-Embedding-4B-GGUF": ("95.0 %", "0.0456", "BF16-default control", "99.4 %", "engine#3847"),
+        "MiniCPM-V-4.5-GGUF": ("90.0 %", "0.0333", "BF16-default control", "99.7 %", "engine#3847"),
+        "MiniCPM-V-4.5-HRX": ("90.0 %", "0.0333", "BF16-default control", "99.7 %", "engine#3847"),
         "Gemma-4-12B-it-GGUF": ("64.9 %", "0.9896", "BF16-default control", "95.6 %", "engine#3847"),
         "Gemma-4-12B-it-MTP-GGUF": ("64.9 %", "0.9896", "BF16-default control", "95.6 %", "engine#3847"),
         "gemma-4-12B-it-Loom": ("64.9 %", "0.9896", "BF16-default control", "95.6 %", "engine#3847"),

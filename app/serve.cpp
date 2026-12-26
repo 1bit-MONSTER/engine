@@ -1543,6 +1543,7 @@ struct Launch {
     std::vector<std::string> env_override;  // set in place of the inherited value (Child)
     bool hybrid = false;     // --device hybrid: the prompt's KV comes from the prefill provider (app/serve_hybrid.h)
     std::string slot_dir;    // hybrid: the backend's --slot-save-path, where the handoff files go
+    bool loom_worker = false; // operator-installed OpenAI worker, /health readiness
     bool loom = false;       // the Loom GPU route: loom-serve, not llama-server (app/loom_route.h)
     std::string loom_model;  // loom: the card's model.id, which every request must name
     std::string loom_props;  // loom: the /props answer, from the card as loom-serve was started with it (engine#3743)
@@ -3010,11 +3011,54 @@ bool loom_fetch_off(const Options& o) {
 
 // The Loom launch for this model, or nothing (the llama.cpp route serves it). Only for the GPU route: --device auto
 // or hrx, a .gguf, no --no-loom / ONEBIT_NO_LOOM=1.
+// An operator can install a compiled Loom worker for an exact checkpoint.
+// Only this process's configuration supplies code paths. Never look for an
+// executable in a model download or take a command from the GGUF or request.
+static std::optional<Launch> installed_loom_worker(const Options& o, int port) {
+    const char* config = std::getenv("ONEBIT_LOOM_WORKERS");
+    if (!config || !*config || !o.llama_server.empty() || o.llama_child) return std::nullopt;
+    const json workers = json::parse(config);
+    if (!workers.is_array()) throw std::runtime_error("ONEBIT_LOOM_WORKERS must contain an array");
+    std::error_code ec;
+    const auto size = fs::file_size(o.model, ec);
+    if (ec) return std::nullopt;
+    std::string hash;
+    for (const auto& entry : workers) {
+        if (entry.at("size").get<uint64_t>() != size ||
+            entry.at("architecture").get<std::string>() != gguf_architecture(o.model)) continue;
+        const auto sha = entry.at("sha256").get<std::string>();
+        if (sha.size() != 64) throw std::runtime_error("invalid Loom worker checkpoint SHA-256");
+        if (hash.empty()) hash = loom::sha256_of_file(o.model);
+        if (hash != sha) continue;
+        const int cap = entry.at("max_context").get<int>();
+        if (cap <= 0 || o.ctx_size > cap)
+            throw std::runtime_error("installed Loom worker supports at most " + std::to_string(cap) + " context tokens");
+        if (o.parallel > 1 || !o.role.empty() || !o.mmproj.empty() || !o.loras.empty() ||
+            !o.mtp.empty() || !o.dflash.empty() || !o.ple.empty() || !o.ple_sidecar.empty() ||
+            !o.ctk.empty() || !o.ctv.empty() || o.reasoning_budget >= 0 || !o.flash_attn.empty() ||
+            !o.audio_model.empty() || o.moe_slots || !o.embed.empty() || !o.rerank.empty())
+            throw std::runtime_error("installed Loom worker supports single-slot text chat only");
+        Launch l;
+        l.argv = entry.at("argv").get<std::vector<std::string>>();
+        if (l.argv.empty() || !fs::path(l.argv.front()).is_absolute() || !fs::is_regular_file(l.argv.front()))
+            throw std::runtime_error("installed Loom worker requires an absolute executable path");
+        l.loom_worker = true;
+        l.device = "loom";
+        l.port = port;
+        l.ctx = o.ctx_size > 0 ? o.ctx_size : cap;
+        l.argv.insert(l.argv.end(), {"-m", fs::absolute(o.model).string(), "--port", std::to_string(port),
+                                     "--alias", model_id(o), "--ctx-size", std::to_string(l.ctx)});
+        return l;
+    }
+    return std::nullopt;
+}
+
 std::optional<Launch> loom_launch_for(const Options& o, int child_port) {
     if (o.device != "auto" && o.device != "hrx") return std::nullopt;
     if (fs::path(o.model).extension() != ".gguf") return std::nullopt;
     if (o.no_loom) return std::nullopt;
     if (const char* e = std::getenv("ONEBIT_NO_LOOM"); e && *e && std::string(e) != "0") return std::nullopt;
+    if (auto worker = installed_loom_worker(o, child_port)) return worker;
     loom::LoomRoutes table = load_loom_routes(o);
     // engine#3877: a route whose card is a gated community package (registry gate-pass for this route, unflagged) and
     // is not installed under <cards>/<card> resolves to that package's community directory, fetched on first use.
@@ -3987,7 +4031,7 @@ int print_backend(const Options& o, const Launch& l) {
     // device, and a route that cannot be inspected is a route nobody can debug from a ticket.
     const bool llama = l.device.rfind("hrx", 0) == 0 || l.device.rfind("cpu", 0) == 0 ||
                        l.device.rfind("vulkan", 0) == 0 || l.device.rfind("cuda", 0) == 0;
-    if (!llama) return serve_only("--device " + l.device + " is not a llama-server");
+    if (!llama && !l.loom_worker) return serve_only("--device " + l.device + " is not a llama-server");
     std::vector<std::string> argv = l.argv;
     auto has = [&argv](const char* flag) { return std::find(argv.begin(), argv.end(), flag) != argv.end(); };
     if (!o.alias.empty() && !has("--alias")) argv.insert(argv.end(), {"--alias", o.alias});
@@ -3997,7 +4041,7 @@ int print_backend(const Options& o, const Launch& l) {
     // ... but not for the in-process surface: llama-serve has no --cache-reuse, and handing it one would kill the
     // child at startup with its usage line. The vulkan arm's flags are the surface's own, by construction.
     // cuda is the same in-process llama-serve surface as vulkan: llama-serve has no --cache-reuse either
-    if (o.role.empty() && l.device.rfind("vulkan", 0) != 0 && l.device.rfind("cuda", 0) != 0 && !has("--cache-reuse"))
+    if (!l.loom_worker && o.role.empty() && l.device.rfind("vulkan", 0) != 0 && l.device.rfind("cuda", 0) != 0 && !has("--cache-reuse"))
         argv.insert(argv.end(), {"--cache-reuse", "256"});
     json env = json::object();
     // A value the user set wins for the entries serve merely *offers* -- and the entries serve OWNS (`env_override`,

@@ -3015,12 +3015,9 @@ bool loom_fetch_off(const Options& o) {
 // Only this process's configuration supplies code paths. Never look for an
 // executable in a model download or take a command from the GGUF or request.
 static std::optional<Launch> installed_loom_worker(const Options& o, int port) {
-    const char* path = std::getenv("ONEBIT_LOOM_WORKERS");
-    if (!path || !*path || !o.llama_server.empty() || o.llama_child) return std::nullopt;
-    if (!fs::path(path).is_absolute()) throw std::runtime_error("ONEBIT_LOOM_WORKERS must be absolute");
-    std::ifstream input(path);
-    if (!input) throw std::runtime_error("cannot read ONEBIT_LOOM_WORKERS");
-    const json workers = json::parse(input);
+    const char* config = std::getenv("ONEBIT_LOOM_WORKERS");
+    if (!config || !*config || !o.llama_server.empty() || o.llama_child) return std::nullopt;
+    const json workers = json::parse(config);
     if (!workers.is_array()) throw std::runtime_error("ONEBIT_LOOM_WORKERS must contain an array");
     std::error_code ec;
     const auto size = fs::file_size(o.model, ec);

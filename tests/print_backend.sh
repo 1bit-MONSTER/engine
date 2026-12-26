@@ -81,14 +81,13 @@ python3 - "$bin" "$scratch" <<'PY' || fail=1
 import hashlib, json, os, pathlib, subprocess, sys
 root = pathlib.Path(sys.argv[2])
 model = root / "small.gguf"
-manifest = root / "workers.json"
 entry = dict(size=model.stat().st_size, architecture="qwen3", max_context=512,
              sha256=hashlib.sha256(model.read_bytes()).hexdigest(), argv=[sys.executable, "fixture.py"])
 def plan(*args, **changes):
-    manifest.write_text(json.dumps([{**entry, **changes}]))
+    manifest = json.dumps([{**entry, **changes}])
     result = subprocess.run([sys.argv[1], "serve", "-m", str(model), "--alias", "user.Any",
                              "--port", "43117", "--print-backend", *args],
-                            env=dict(os.environ, ONEBIT_LOOM_WORKERS=str(manifest)), capture_output=True)
+                            env=dict(os.environ, ONEBIT_LOOM_WORKERS=manifest), capture_output=True)
     return json.loads(result.stdout) if not result.returncode else {}
 for device in ("auto", "hrx"):
     launch = plan("--device", device, "--ctx-size", "256")

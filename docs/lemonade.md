@@ -388,8 +388,10 @@ handles its API, process lifetime and model alias. The engine selects the
 worker and supplies the model, port and context. The worker owns tokenization,
 inference and streaming. This uses the existing `--print-backend` contract.
 
-Set `ONEBIT_LOOM_WORKERS` in the Lemonade process environment to an absolute
-path to a trusted, operator-maintained JSON file. Keep it outside downloads.
+Set `ONEBIT_LOOM_WORKERS` in the Lemonade process environment to the JSON
+array itself. Only the operator should supply this value. For example,
+`export ONEBIT_LOOM_WORKERS="$(cat /etc/1bit/workers.json)"` reads a local
+configuration before starting Lemonade. Keep this file outside downloads.
 For example, after building the [BitNet worker](https://github.com/1bit-MONSTER/loom-kernels/tree/main/bitnet-i2s)
 for the local GPU, adjust these paths to the installed interpreter and script.
 

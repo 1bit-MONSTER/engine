@@ -1135,6 +1135,29 @@ ENTRY_QUALITY_NOTES = {
                                "value-SE 94.6 < 95) against the method-B F32-activation reference built from "
                                "the BF16 conversion of official Qwen/Qwen3-Embedding-4B; 99.4 % BF16-default "
                                "control (engine#3847)",
+    # engine#3847 #3741 arm (b) slice M row #57 measured 2026-12-26 on
+    # OpenBMB/MiniCPM-V-4_5-gguf@6c477db4 : MiniCPM-V-4_5-Q4_K_M.gguf (5,026,714,304 B, sha256 c1c3c331...):
+    # official openbmb/MiniCPM-V-4_5@14a2004908140699317e2109e90573c1e6323c36 (ungated, apache-2.0) checked;
+    # MiniCPMV / minicpmv, text tower qwen3-like (hidden 4096, 36 layers, 32:8 heads, head_dim 128, ffn 12288,
+    # vocab 151748, tie false, rope_theta 1e6, max_pos 40960); vision siglip tower unused, no mmproj.
+    # Reference = BF16 GGUF of the text tower: fork converters have no MiniCPMV 4.5 class, so the 399 llm.*
+    # tensors were stripped from the official BF16 safetensors (4 shards 17,391,890,184 B) into a qwen3 HF dir
+    # and converted with fork-llama ba8cc9a5a convert_hf_to_gguf.py --outtype bf16 -> 16,384,959,552 B sha
+    # 11999fc4... (header arch qwen3, 36/4096/32:8/ffn 12288/ctx 40960/rope 1e6), run with
+    # GGML_CPU_BF16_ACT_F32=1; build-mb instrument (fork eaa35a3bc), 16 x 512 wikitext-2, CPU -t 4, add_bos/
+    # add_eos false; R PPL 8.4370 +- 0.33234; row vs R same top-1 89.951 % +- 0.471 (4,096 scored positions;
+    # 95 % Wilson 88.993-90.835), mean KLD 0.033311 +- 0.000941, max 1.290200, RMS dp 5.011 +- 0.182 %,
+    # PPL(Q) 8.661247 vs base 8.436969 (ratio 1.026583 +- 0.004438); BF16-default control 99.681 % +- 0.088
+    # (KLD 0.000027) PASS. Official tokenizer 299,078 wiki ids sha 08798958... == row == BF16 (3-way exact).
+    # Same file served as MiniCPM-V-4.5-GGUF (llamacpp) and MiniCPM-V-4.5-HRX (llamacpp-hrx); 1bit unaffected.
+    "MiniCPM-V-4.5-GGUF": "below the 95 % same-top-1 bar: 90.0 % (16 x 512 wikitext-2, mean KLD 0.0333) "
+                           "against the method-B F32-activation reference built from the BF16 text-tower "
+                           "conversion of official OpenBMB/MiniCPM-V-4_5; 99.7 % BF16-default control "
+                           "(engine#3847)",
+    "MiniCPM-V-4.5-HRX": "below the 95 % same-top-1 bar: 90.0 % (16 x 512 wikitext-2, mean KLD 0.0333) "
+                          "against the method-B F32-activation reference built from the BF16 text-tower "
+                          "conversion of official OpenBMB/MiniCPM-V-4_5; 99.7 % BF16-default control "
+                          "(engine#3847)",
     # engine#3847 #3741 arm (b) slice M row #64 measured 2026-12-25 on
     # unsloth/gemma-4-12b-it-GGUF@fc034cff : gemma-4-12b-it-Q4_K_M.gguf (7,121,861,440 B, sha256 0a270ec9...):
     # official google/gemma-4-12B-it@43c9d014b231474fa7212dbb48a762566c2b255d (ungated, apache-2.0 card) checked;
@@ -2767,6 +2790,10 @@ def self_test():
                                      "BF16-default control", "engine#3847"),
             "Qwen3-Embedding-4B-GGUF": ("below the 95 % same-top-1 bar", "95.0 %", "0.0456",
                                         "value-SE 94.6 < 95", "BF16-default control", "99.4 %", "engine#3847"),
+            "MiniCPM-V-4.5-GGUF": ("below the 95 % same-top-1 bar", "90.0 %", "0.0333", "99.7 %",
+                                    "BF16-default control", "engine#3847"),
+            "MiniCPM-V-4.5-HRX": ("below the 95 % same-top-1 bar", "90.0 %", "0.0333", "99.7 %",
+                                   "BF16-default control", "engine#3847"),
             "Gemma-4-12B-it-GGUF": ("below the 95 % same-top-1 bar", "64.9 %", "0.9896", "95.6 %",
                                      "BF16-default control", "engine#3847"),
             "Gemma-4-12B-it-MTP-GGUF": ("below the 95 % same-top-1 bar", "64.9 %", "0.9896", "95.6 %",

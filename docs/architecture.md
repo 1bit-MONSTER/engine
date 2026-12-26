@@ -36,8 +36,8 @@ the README is the short version.
   [#3166](https://github.com/1bit-MONSTER/engine/pull/3166)). v2026.47 carries the Loom route in `1bit serve` and its first gated entry (Qwen3.8-27B UD-Q4_K_XL, [#3261](https://github.com/1bit-MONSTER/engine/pull/3261)). It activates only when that model's Loom card and `loom-serve` are installed, which this release does not ship, so every GPU model runs on HRX (with AMD's Loom kernels in ggml-hrx) by default; whole-model Loom programs arrive model by model. By default every GPU model runs on
   the llama.cpp route: AMD's ggml-hrx with its Loom kernels and our HIP kernels, which stays as the
   fallback for models without a Loom program and gets no new kernel work. On that route, every ggml weight type runs on HRX, including NVFP4, Q2_0,
-  MXFP4 and the ternary TQ, PTQ and PQ formats. For a GGUF, Lemonade starts the engine's
-  `llama-server` directly, one HTTP hop
+  MXFP4 and the ternary TQ, PTQ and PQ formats. Lemonade keeps `1bit serve` in charge of GGUF requests
+  by default. Direct HRX launch requires `LEMONADE_ONEBIT_ONE_HOP=1`
   ([#475](https://github.com/1bit-MONSTER/engine/pull/475),
   [serve.md](serve.md#one-hop-from-lemonade---print-backend)). Placement is strict by default: the
   whole graph runs on HRX, or the load stops with the node that would not

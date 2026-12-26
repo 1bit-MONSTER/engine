@@ -20,7 +20,7 @@
 // whatever is loaded, and a load that cannot fit runs into an allocation failure or the box's OOM
 // minutes later. The estimate follows tools/mem-budget/mem_budget.py (checked against HRX0 server
 // logs) from the GGUF header alone, no weights read:
-//   weights   the GGUF file sizes, every shard
+//   weights   all GGUF shards plus planned conversion and tied copies
 //   KV        per attention layer: n_head_kv x (key + value length) x context x cache type bytes;
 //             MLA (kv_lora_rank): kv_lora_rank + rope dims per token, no separate V; a hybrid
 //             gated delta-net (qwen35*, qwen3next): one layer in full_attention_interval; per-layer
@@ -38,6 +38,8 @@
 #pragma once
 
 #include "fa_default.h"
+#include "gguf_meta.h"
+#include <optional>
 #include "sysinfo.h"
 
 #include <algorithm>
@@ -50,6 +52,7 @@
 #include <fstream>
 #include <map>
 #include <regex>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -442,7 +445,8 @@ inline bool functional_ubatch_argv(const std::vector<std::string>& argv) {
 // value an unset context takes. So the child does not differ from an in-process route here, and the
 // floor was under-estimating the KV by 10x on a 40k-context model: the direction that answers "fits"
 // for something that will then OOM.
-inline void add_llama_server(Need& need, const std::vector<std::string>& argv, bool force_hrx = false) {
+inline void add_llama_server(Need& need, const std::vector<std::string>& argv, bool force_hrx = false,
+                             std::optional<uint64_t> weight_extra = {}) {
     auto arg = [&](std::initializer_list<const char*> names) -> std::string {
         for (size_t i = 0; i + 1 < argv.size(); i++)
             for (const char* n : names)
@@ -470,7 +474,23 @@ inline void add_llama_server(Need& need, const std::vector<std::string>& argv, b
     // 0 below = resolve from the model's own context_length, which is what an unset -c allocates on every
     // arm (see this function's header comment for the measurement that retired the 4096 CPU floor).
     const long long ctx = n_ctx;
-    const ModelNeed m = model_need(model, ctx, n_seq, kb, vb, kv_unified);
+    // The fork copies the target's conversion setting to an external drafter.
+    // Price each independent allocation once. An own-head draft shares the target.
+    const bool expand_fp4 = arg({"--dequant-rocmfp4"}) == "f16";
+    auto priced_model = [&](const std::string& path, long long context, bool target) {
+        ModelNeed priced = model_need(path, context, n_seq, kb, vb, kv_unified);
+        uint64_t extra = 0;
+        if (target && weight_extra) {
+            extra = *weight_extra;
+        } else if (expand_fp4) {
+            const auto fp4 = gguf_rocmfp4_use(path);
+            extra = fp4.budget(false, gpu && priced.arch == "gemma4").extra();
+        }
+        if (extra > UINT64_MAX - priced.weights) throw std::overflow_error("model weight size overflow");
+        priced.weights += extra;
+        return priced;
+    };
+    const ModelNeed m = priced_model(model, ctx, true);
     // the ubatch the scores are built for: -ub, else llama.cpp's 512 (never above -b)
     auto arg_or_env = [&](std::initializer_list<const char*> names, const char* envn) -> std::string {
         std::string v = arg(names);
@@ -504,7 +524,7 @@ inline void add_llama_server(Need& need, const std::vector<std::string>& argv, b
     need.contexts = (first_launch ? 0 : need.contexts) + launch_contexts;
     const std::string draft = arg({"-md", "--model-draft"});
     if (!draft.empty()) {
-        const ModelNeed d = model_need(draft, m.n_ctx, n_seq, kb, vb, kv_unified);
+        const ModelNeed d = priced_model(draft, m.n_ctx, false);
         const bool fa_off_d = flash_attn_off(arg({"-fa", "--flash-attn"}), d.arch, gpu);
         const uint64_t compute_d = compute_need(d, n_ubatch, fa_off_d);
         const uint64_t host_d = (!fa_off_d && gpu && d.n_ctx > kHrxFlashAttnMaxKv) ? host_score_need_bytes(d, n_ubatch) : 0;
@@ -601,7 +621,7 @@ struct CtxChoice {
 };
 
 inline CtxChoice default_ctx(const std::vector<std::string>& argv, const sysinfo::Memory& mem,
-                             long long floor = kDefaultCtxFloor, bool device_is_hrx = false) {
+                             long long floor = kDefaultCtxFloor, bool device_is_hrx = false, std::optional<uint64_t> weight_extra = {}) {
     CtxChoice c;
     // engine#4644: the device can be passed explicitly (device_is_hrx) for a route whose argv does not carry
     // `--device HRX0` -- the in-process arm is priced from a synthesised command line. The argv sniff stays for
@@ -616,7 +636,7 @@ inline CtxChoice default_ctx(const std::vector<std::string>& argv, const sysinfo
         Need n;
         std::vector<std::string> a = argv;
         if (ctx > 0) { a.push_back("-c"); a.push_back(std::to_string(ctx)); }
-        add_llama_server(n, a, device_is_hrx);
+        add_llama_server(n, a, device_is_hrx, weight_extra);
         n.gpu = true;   // engine#4644: this route is HRX (the device was passed explicitly): judge() prices the GTT pool
         return n;
     };
@@ -712,11 +732,11 @@ inline void preflight_drop_drafter(std::vector<std::string>& argv) {
 
 inline PreflightChoice preflight_reprice(std::vector<std::string>& argv, const sysinfo::Memory& mem,
                                          long long floor = kDefaultCtxFloor, bool allow_ctx_demote = true,
-                                         bool ubatch_from_recipe = true) {
+                                         bool ubatch_from_recipe = true, std::optional<uint64_t> weight_extra = {}) {
     PreflightChoice r;
     if (preflight_disabled()) return r;
     Need before;
-    add_llama_server(before, argv);
+    add_llama_server(before, argv, false, weight_extra);
     if (before.parts.empty() || !before.gpu) return r;
     const Verdict vb = judge(before, mem);
     if (!vb.checked || vb.roomy) return r;   // roomy = fits and leaves the graph-program cache its 4 GiB (BACKLOG line 508)
@@ -730,7 +750,7 @@ inline PreflightChoice preflight_reprice(std::vector<std::string>& argv, const s
     auto try_candidate = [&](PreflightAction act, const std::vector<std::string>& cand, long long new_ctx,
                              long long new_ubatch, int new_contexts) -> bool {
         Need after;
-        add_llama_server(after, cand);
+        add_llama_server(after, cand, false, weight_extra);
         const Verdict va = judge(after, mem);
         if (after.parts.empty() || !va.checked || !va.roomy) return false;
         argv = cand;

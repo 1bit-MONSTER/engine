@@ -32,6 +32,7 @@ struct Gguf {
     uint64_t n_kv = 0;
     std::vector<std::string> tensors;
     std::vector<uint32_t> types;
+    std::vector<std::vector<uint64_t>> shapes;
     template <class T> void raw(T v) { b.append(reinterpret_cast<const char*>(&v), sizeof v); }
     void str(const std::string& s) { raw<uint64_t>(s.size()); b += s; }
     void kv_u32(const std::string& k, uint32_t v) { str(k); raw<uint32_t>(4); raw(v); ++n_kv; }
@@ -46,7 +47,11 @@ struct Gguf {
         for (size_t i = 0; i < n; ++i) raw<float>(0.5f * i);
         ++n_kv;
     }
-    void tensor(const std::string& name, uint32_t type = 0) { tensors.push_back(name); types.push_back(type); }
+    void tensor(const std::string& name, uint32_t type = 0, std::vector<uint64_t> shape = {1}) {
+        tensors.push_back(name);
+        types.push_back(type);
+        shapes.push_back(shape);
+    }
     std::string write(const std::string& path) const {
         std::ofstream f(path, std::ios::binary);
         const uint32_t magic = 0x46554747u, version = 3;
@@ -60,12 +65,12 @@ struct Gguf {
         for (size_t i = 0; i < tensors.size(); ++i) {
             const auto& t = tensors[i];
             const uint64_t len = t.size();
-            const uint32_t n_dims = 1, type = types[i];
-            const uint64_t dim = 1, off = 0;
+            const uint32_t n_dims = shapes[i].size(), type = types[i];
+            const uint64_t off = 0;
             f.write(reinterpret_cast<const char*>(&len), 8);
             f.write(t.data(), static_cast<std::streamsize>(t.size()));
             f.write(reinterpret_cast<const char*>(&n_dims), 4);
-            f.write(reinterpret_cast<const char*>(&dim), 8);
+            f.write(reinterpret_cast<const char*>(shapes[i].data()), 8 * n_dims);
             f.write(reinterpret_cast<const char*>(&type), 4);
             f.write(reinterpret_cast<const char*>(&off), 8);
         }
@@ -274,7 +279,38 @@ int main() {
     expect("  a walkable tensor directory is known", fp4_use.ok);
     expect("  their weights are counted once", fp4_use.elements == 3);
     expect("  and priced as two bytes each, not as the codes", fp4_use.extra_bytes() == 6);
+    Gguf fp4_first, fp4_second;
+    fp4_first.tensor("token_embd.weight", 14, {2816, 262144});
+    fp4_first.tensor("blk.0.ffn_down_exps.weight", 100, {32, 2, 4});
+    fp4_first.tensor("blk.0.ffn_gate_up_exps.weight", 101, {32, 1, 2});
+    fp4_first.tensor("blk.0.attn_q.weight", 101, {32, 1});
+    fp4_first.tensor("blk.1.ffn_down_exps.weight", 101, {32, 1, 513});
+    fp4_first.tensor("blk.2.ffn_down_exps.weight", 100, {32, 1, 2});
+    const auto fp4_shard1 = fp4_first.write(dir / "mixed-00001-of-00002.gguf");
+    fp4_second.tensor("blk.0.ffn_down_exps.scale", 0, {4});
+    fp4_second.tensor("blk.0.ffn_gate_up_exps.scale", 0, {3});
+    fp4_second.tensor("blk.2.ffn_down_exps.input_scale", 1, {2});
+    const auto fp4_shard2 = fp4_second.write(dir / "mixed-00002-of-00002.gguf");
+    const auto use = onebit::gguf_rocmfp4_use(fp4_shard1);
+    const auto mixed = use.budget(true, true);
+    const auto full = use.budget(false, true);
+    expect("retain eligible expert only across shards, reject mismatched scale, input scale and 513 experts",
+           use.ok && mixed.retained == 1 && mixed.converted == 4 && mixed.expansion == 516*47 + 2*46);
+    expect("F16 fallback charges every conversion", full.retained == 0 && full.converted == 5 &&
+           full.expansion == mixed.expansion + 8*46 && full.expansion == use.extra_bytes());
+    expect("tied Q6_K embedding charged only for separate placement",
+           full.tied == 605552640 && use.budget(false, false).tied == 0);
+    fp4_second.tensor("output.weight", 14, {2816, 262144});
+    fp4_second.write(fp4_shard2);
+    expect("explicit output in another shard prevents duplication",
+           onebit::gguf_rocmfp4_use(fp4_shard1).budget(true, true).tied == 0);
+    fp4_second.kv_u32("split.count", 3);
+    fp4_second.write(fp4_shard2);
+    expect("mismatched split count cannot authorize a discount", !onebit::gguf_rocmfp4_use(fp4_shard1).ok);
+    const auto missing = onebit::gguf_rocmfp4_use(half1_path);
+    expect("a missing second shard is unknown even before finding an FP4 weight", missing.split && !missing.ok);
     const auto plain_use = onebit::gguf_rocmfp4_use(whole_path);
+    expect("plain GGUF has no surcharge", plain_use.budget(true, true).extra() == 0);
     expect("a file with only F32 tensors has none",
            plain_use.ok && plain_use.tensors100 == 0 && plain_use.tensors101 == 0);
     expect("ROCmFP4 in a file that is not a GGUF is unknown", !onebit::gguf_rocmfp4_use((dir / "text.gguf").string()).ok);

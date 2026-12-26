@@ -56,7 +56,8 @@ import os, struct, sys
 def s(x): b = x.encode(); return struct.pack("<Q", len(b)) + b
 def u32(k, v): return s(k) + struct.pack("<I", 4) + struct.pack("<I", v)
 # tensor_info: name, n_dims, dims[n_dims], type (0 = F32), offset
-def tensor(name, ty=0): return s(name) + struct.pack("<I", 1) + struct.pack("<Q", 1) + struct.pack("<I", ty) + struct.pack("<Q", 0)
+def tensor(name, ty=0):
+    return s(name) + struct.pack("<IQIQ", 1, 32 if ty in (100, 101) else 1, ty, 0)
 kv = [s("general.architecture") + struct.pack("<I", 8) + s("qwen3"), u32("qwen3.block_count", 28),
       u32("qwen3.context_length", 40960), u32("qwen3.embedding_length", 1024), u32("qwen3.attention.head_count", 16),
       u32("qwen3.attention.head_count_kv", 8)]
@@ -66,8 +67,9 @@ block = [tensor("blk.28.nextn.eh_proj.weight"), tensor("blk.28.nextn.enorm.weigh
 for name, size, extra, tens in (("huge", 4 << 40, [], []), ("small", 0, [], []),
                                 ("mtp", 0, [u32("qwen3.nextn_predict_layers", 1)], block),
                                 ("mtpclaim", 0, [u32("qwen3.nextn_predict_layers", 1)], []),
-                                # engine#3851: ROCmFP4 ships both of its types (100, and its _FAST 101), neither of
-                                # which any backend can multiply, so the loader has to materialise them at load
+                                # ROCmFP4 can start in a later shard or appear in the main file.
+                                ("late-00001-of-00002", 0, [s("split.count") + struct.pack("<IH", 2, 2)], [tensor("blk.0.attn_norm.weight")]),
+                                ("late-00002-of-00002", 0, [], [tensor("blk.0.attn_q.weight", 101)]),
                                 ("fp4", 0, [], [tensor("blk.0.attn_q.weight", 101), tensor("blk.1.attn_q.weight", 100)])):
     p = f"{sys.argv[1]}/{name}.gguf"
     with open(p, "wb") as f:
@@ -306,10 +308,7 @@ check "hrx plan without a drafter: ONEBIT_WARMUP=spec selects nothing (exit $rc)
 out=$(mplan small cpu); rc=$?
 check "cpu plan: no warmup (exit $rc)" '[ "$rc" = 0 ] && [ "$(get "\"warmup\" in d")" = False ]'
 
-# engine#3851: a GGUF whose tensors are ROCmFP4 (ggml types 100/101) cannot be multiplied by any backend, so the
-# pinned loader refuses it unless it is told to materialise them as F16 while loading (--dequant-rocmfp4 f16). The
-# flag reaches llama-server only if serve passes it, and the types are far enough below the quality bar that the
-# warning is part of the feature, not a nicety.
+# engine#3851: serve requests portable F16 materialisation and warns about measured quality.
 out=$("$bin" serve -m "$scratch/fp4.gguf" --device cpu --llama-server "$here/fake_backend.py" --no-mem-check \
       --port 43137 --print-backend 2>"$scratch/err"); rc=$?
 check "a ROCmFP4 file plans --dequant-rocmfp4 f16 (exit $rc)" \
@@ -320,6 +319,41 @@ out=$("$bin" serve -m "$scratch/small.gguf" --device cpu --llama-server "$here/f
       --port 43138 --print-backend 2>"$scratch/err"); rc=$?
 check "a file without ROCmFP4 tensors gets no flag and no warning (exit $rc)" \
     '[ "$rc" = 0 ] && [ "$(get "\"--dequant-rocmfp4\" in d[\"argv\"]")" = False ] && ! grep -q ROCmFP4 "$scratch/err"'
+
+# A later-only FP4 split needs writable storage even if a recipe or the environment requests mmap.
+python3 - "$bin" "$scratch" "$here/fake_backend.py" <<'PY_FP4' || fail=1
+import json, os, pathlib, subprocess, sys
+binary, scratch, backend = sys.argv[1:]
+root = pathlib.Path(scratch)
+late = "late-00001-of-00002"
+recipe = root / "load-mode.json"
+recipe.write_text(json.dumps({"recipes": [{"id": "mmap", "args": ["-lm", "mmap"], "measured": "fixture"}]}))
+for target, draft, mode in [(late, "", "mmap"), ("small", late, "auto"), ("fp4", late, None), ("small", "", None)]:
+    args = [binary, "serve", "-m", str(root / (target + ".gguf")), "--device", "cpu", "--no-mem-check",
+            "--llama-server", backend, "--print-backend", "--recipes", str(recipe)]
+    if draft:
+        args += ["--dflash", str(root / (draft + ".gguf"))]
+    env = os.environ.copy()
+    env.pop("LLAMA_ARG_LOAD_MODE", None)
+    if mode:
+        env["LLAMA_ARG_LOAD_MODE"] = mode
+    argv = json.loads(subprocess.check_output(args, env=env))["argv"]
+    modes = [argv[i+1] for i, a in enumerate(argv) if a in ("-lm", "--load-mode")]
+    if late in (target, draft):
+        assert modes == ["none"] and argv.count("--dequant-rocmfp4") == 1, argv
+    else:
+        assert modes == ["mmap"] and "--dequant-rocmfp4" not in argv, argv
+print("ok   late-only ROCmFP4 target and draft select one writable load mode")
+(root / "late-00002-of-00002.gguf").unlink()
+for target, draft in [(late, ""), ("small", late)]:
+    args = [binary, "serve", "-m", str(root / (target + ".gguf")), "--device", "cpu",
+            "--llama-server", backend, "--print-backend"]
+    if draft:
+        args += ["--dflash", str(root / (draft + ".gguf"))]
+    result = subprocess.run(args, capture_output=True, text=True)
+    assert result.returncode != 0 and "incomplete GGUF tensor directory" in result.stderr, result
+print("ok   incomplete target and draft splits refused before admission")
+PY_FP4
 
 if [ -r /proc/meminfo ]; then
     "$bin" serve -m "$scratch/huge.gguf" --device cpu --port 43121 --llama-server "$here/fake_backend.py" \

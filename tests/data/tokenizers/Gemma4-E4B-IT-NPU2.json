@@ -1,5 +1,5 @@
 {
- "source": "tokenizers 0.23.2, Gemma4-E4B-IT-NPU2 tokenizer.json sha256 cc8d3a0ce364",
+ "source": "tokenizers 1.0.1, Gemma4-E4B-IT-NPU2 tokenizer.json sha256 cc8d3a0ce364",
  "add_special": false,
  "cases": [
   {

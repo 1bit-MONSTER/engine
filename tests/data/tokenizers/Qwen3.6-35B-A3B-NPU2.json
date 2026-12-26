@@ -1,5 +1,5 @@
 {
- "source": "tokenizers 0.23.2, Qwen3.6-35B-A3B-NPU2 tokenizer.json sha256 5f9e4d4901a9",
+ "source": "tokenizers 1.0.1, Qwen3.6-35B-A3B-NPU2 tokenizer.json sha256 5f9e4d4901a9",
  "add_special": false,
  "cases": [
   {

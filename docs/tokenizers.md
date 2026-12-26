@@ -20,11 +20,17 @@ The engine reads any model's `tokenizer.json` through Hugging Face
 `tokenizers`, the Rust library behind the `tokenizers` npm and PyPI packages,
 at the same release as those packages.
 
-- `third_party/tokenizers` = `huggingface/tokenizers` **v0.23.2** (`88a4498a`).
+- `third_party/tokenizers` = `huggingface/tokenizers` **v1.0.1** (`45b5067c`).
 - `hf_tokenizers/` is our C ABI over it: `onebit_tok_from_json`, `_encode`,
   `_decode`, `_vocab_size` and `_last_error`. It is built as a static library
-  with `default-features = false, features = ["onig"]`; the progress bar and
-  the unigram-training accelerator are for training only.
+  with `default-features = false` and the features an inference build of any
+  Hub `tokenizer.json` needs: every model (`bpe`, `unigram`, `wordpiece`,
+  `wordlevel`), `normalizers`, `unicode-scripts`, `convert` (v1 reads the
+  canonical `2.0` format; `convert` upgrades the `1.0` files the Hub serves, in
+  memory) and `regex` (fancy-regex with Oniguruma-syntax compatibility, for a
+  `Split`/`Replace` pattern the built-in bitcannon pre-tokenizers do not cover;
+  v1 removed the `onig` feature). Hub download (`http`), the JSON writer
+  (`serialize`) and the thread pool (`parallelism`) stay off.
   `hf_tokenizers/include/hf_tokenizer.h` adds a small C++ owner,
   `onebit::HfTokenizer`.
 - The Rust release is pinned in `hf_tokenizers/rust-toolchain.toml` (1.98.1;
@@ -43,7 +49,7 @@ cmake --build build --target hf_tokenizer_test && (cd build && ctest -R hf_token
 ```
 
 `tests/data/tokenizers/<model>.json` holds golden cases made with Python
-`tokenizers==0.23.2` by `tools/make_tokenizer_golden.py`. The corpus mixes
+`tokenizers==1.0.1` (Python 3.12) by `tools/make_tokenizer_golden.py`. The corpus mixes
 English, code, numbers, whitespace runs, eight scripts, emoji with ZWJ and
 chat markup. Each file names the sha256 of the tokenizer.json it came from.
 

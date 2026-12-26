@@ -56,6 +56,9 @@ if len(sys.argv) < 3:
 tok_path, out = sys.argv[1], sys.argv[2]
 label = sys.argv[3] if len(sys.argv) > 3 else tok_path
 tok = tokenizers.Tokenizer.from_file(tok_path)
+# tokenizers v1 encodes and decodes on an immutable CompiledTokenizer (tok.compile()); 0.x on the Tokenizer itself
+if hasattr(tok, "compile"):
+    tok = tok.compile()
 cases = []
 for text in CORPUS:
     ids = tok.encode(text, add_special_tokens=False).ids

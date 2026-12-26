@@ -632,6 +632,22 @@ ENTRY_QUALITY_NOTES = {
     "Qwen3-VL-4B-Instruct-HRX": "below the 95 % same-top-1 bar: 91.1 % (16 x 512 wikitext-2, mean KLD 0.0588) "
                                 "against the F32-activation reference built from the official BF16 Qwen/Qwen3-VL-4B-Instruct "
                                 "converted to GGUF; 99.7 % BF16-default control (engine#3847)",
+    # engine#3847 #3741 arm (b) slice M row #47 measured 2026-12-26 on
+    # OpenBMB/MiniCPM4-8B-GGUF@5e4751f57b11 : MiniCPM4-8B-Q4_K_M.gguf (4,965,526,048 B, sha256 80b99ec4...):
+    # official openbmb/MiniCPM4-8B@bb2ae14c (ungated; MiniCPMForCausalLM minicpm 32 layers/hidden 4096/
+    # 32:2 heads/ffn 16384/vocab 73448/ctx 32768 longrope; scale_emb 12/scale_depth 1.4/dim_model_base 256;
+    # safetensors header 86/86 BF16) checked; BF16 reference = official safetensors converted to BF16 GGUF
+    # with fork eaa35a3bc (293 tensors, 16,372,735,232 B); build-mb instrument, 16 x 512 wikitext-2, CPU -t 4;
+    # same top-1 92.868 % +- 0.403 (4,096 scored positions; 95 % Wilson 92.039-93.617), mean KLD
+    # 0.023226 +- 0.000586, max 0.454342, RMS dp 3.841 +- 0.136 %, PPL(Q) 12.695007 vs base 12.489376
+    # (ratio 1.016465 +- 0.004160); BF16-default control 99.706 % +- 0.085 (KLD 0.000022). Same file served as
+    # MiniCPM4-8B-GGUF (llamacpp) and MiniCPM4-8B-HRX (llamacpp-hrx); both rows carry it; 1bit non-text untouched.
+    "MiniCPM4-8B-GGUF": "below the 95 % same-top-1 bar: 92.9 % (16 x 512 wikitext-2, mean KLD 0.0232) "
+                        "against the F32-activation reference built from the official BF16 openbmb/MiniCPM4-8B "
+                        "converted to GGUF; 99.7 % BF16-default control (engine#3847)",
+    "MiniCPM4-8B-HRX": "below the 95 % same-top-1 bar: 92.9 % (16 x 512 wikitext-2, mean KLD 0.0232) "
+                       "against the F32-activation reference built from the official BF16 openbmb/MiniCPM4-8B "
+                       "converted to GGUF; 99.7 % BF16-default control (engine#3847)",
     "ZAYA1-8B-1bit": "below the 95 % same-top-1 bar: 69.3 % (16 x 512 wikitext-2, mean KLD 0.5722) for "
                      "1bit-MONSTER/ZAYA1-8B-GGUF:zaya1-8b-Q4_K_M.gguf against 1bit-MONSTER/ZAYA1-8B-GGUF:"
                      "zaya1-8b-f16.gguf (engine#3847)",
@@ -2572,6 +2588,10 @@ def self_test():
                                           "BF16-default control", "engine#3847"),
             "Qwen3-VL-4B-Instruct-HRX": ("below the 95 % same-top-1 bar", "91.1 %", "0.0588", "99.7 %",
                                          "BF16-default control", "engine#3847"),
+            "MiniCPM4-8B-GGUF": ("below the 95 % same-top-1 bar", "92.9 %", "0.0232", "99.7 %",
+                                 "BF16-default control", "engine#3847"),
+            "MiniCPM4-8B-HRX": ("below the 95 % same-top-1 bar", "92.9 %", "0.0232", "99.7 %",
+                                "BF16-default control", "engine#3847"),
             "ZAYA1-8B-1bit": ("below the 95 % same-top-1 bar", "69.3 %", "0.5722"),
             "ZAYA1-8B-PM-1bit": ("below the 95 % same-top-1 bar", "69.3 %", "0.5722"),
             "nomic-embed-text-v1-GGUF": ("below the 0.999 embedding cosine bar", "0.837", "0.864",

@@ -1070,6 +1070,28 @@ ENTRY_QUALITY_NOTES = {
     "Qwen2.5-VL-7B-Instruct-Loom": "below the 95 % same-top-1 bar: 91.7 % (16 x 512 wikitext-2, mean KLD "
                                     "0.0253) against the BF16 reference built from Qwen/Qwen2.5-VL-7B-Instruct; "
                                     "99.9 % BF16-default control (engine#3847)",
+    # engine#3847 #3741 arm (b) slice M row #63 measured 2026-12-26 on
+    # ggml-org/Qwen2.5-Omni-7B-GGUF@89b78543 : Qwen2.5-Omni-7B-Q4_K_M.gguf (4,683,072,384 B, sha256 09883dff...):
+    # official Qwen/Qwen2.5-Omni-7B@ae9e1690 (ungated; license "other" per card: README metadata license_name
+    # apache-2.0, ggml-org card says qwen-research) checked; qwen2_5_omni / Qwen2_5OmniModel (thinker text tower:
+    # hidden 3584, 28 layers, 28:4 heads, ffn 18944, vocab 152064, ctx 32768, rope_theta 1e6, bf16; vision hidden
+    # 1280, audio 32 layers). Official README: Transformers (Qwen2_5OmniForConditionalGeneration preview branch);
+    # ggml-org card cites llama.cpp PR 13784, text/audio/image input, no video/audio generation. Reference = BF16 GGUF
+    # converted from official BF16 safetensors (5 shards 22,362,861,192 B; fork-llama ba8cc9a5a convert_hf_to_gguf.py
+    # --outtype bf16, 15,237,852,224 B sha256 6e70d45a...), run with GGML_CPU_BF16_ACT_F32=1; build-mb instrument
+    # (fork eaa35a3bc), 16 x 512 wikitext-2, CPU -t 4; same top-1 92.721 % +- 0.407 (4,096 scored positions; 95 %
+    # Wilson 91.885-93.477), mean KLD 0.022126 +- 0.000656, max 2.047888, RMS dp 3.962 +- 0.217 %, PPL(Q) 10.511314
+    # vs base 10.103891 (ratio 1.040323 +- 0.004133); BF16-default control 99.755 % +- 0.077 (KLD 0.000024) PASS.
+    # Raw wikitext arm (no chat template/audio/vision/tools); 3-way tokenizer exact 299,078 wiki ids sha256 f422718d...
+    # official==row==BF16, chat_template 1,281 B sha256 d027e14d... official==row==BF16; all runs
+    # --override-kv tokenizer.ggml.add_bos_token=bool:false. Same file served as Qwen2.5-Omni-7B-GGUF (llamacpp) and
+    # Qwen2.5-Omni-7B-HRX (llamacpp-hrx).
+    "Qwen2.5-Omni-7B-GGUF": "below the 95 % same-top-1 bar: 92.7 % (16 x 512 wikitext-2, mean KLD 0.0221) "
+                            "against the BF16 reference built from Qwen/Qwen2.5-Omni-7B; 99.8 % BF16-default "
+                            "control (engine#3847)",
+    "Qwen2.5-Omni-7B-HRX": "below the 95 % same-top-1 bar: 92.7 % (16 x 512 wikitext-2, mean KLD 0.0221) "
+                           "against the BF16 reference built from Qwen/Qwen2.5-Omni-7B; 99.8 % BF16-default "
+                           "control (engine#3847)",
     # engine#3847 #3741 arm (b) slice M row #46 measured 2026-12-25 on
     # unsloth/gemma-4-E4B-it-GGUF@bfc15c38 : gemma-4-E4B-it-Q4_K_M.gguf (4,977,171,584 B, sha256 85a896a0...):
     # official google/gemma-4-E4B-it@4ecc2ba63bcac23ba4a767fc87025b1450f84c9c (ungated, apache-2.0 card) checked;
@@ -2675,6 +2697,10 @@ def self_test():
                                              "BF16-default control", "engine#3847"),
             "Qwen2.5-VL-7B-Instruct-Loom": ("below the 95 % same-top-1 bar", "91.7 %", "0.0253", "99.9 %",
                                              "BF16-default control", "engine#3847"),
+            "Qwen2.5-Omni-7B-GGUF": ("below the 95 % same-top-1 bar", "92.7 %", "0.0221", "99.8 %",
+                                      "BF16-default control", "engine#3847"),
+            "Qwen2.5-Omni-7B-HRX": ("below the 95 % same-top-1 bar", "92.7 %", "0.0221", "99.8 %",
+                                     "BF16-default control", "engine#3847"),
             "Gemma-4-E4B-it-GGUF": ("below the 95 % same-top-1 bar", "86.2 %", "0.0962", "99.5 %",
                                      "BF16-default control", "engine#3847"),
             "Gemma-4-E4B-it-HRX": ("below the 95 % same-top-1 bar", "86.2 %", "0.0962", "99.5 %",

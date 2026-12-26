@@ -1615,7 +1615,7 @@
   },
   "Nemotron-3-Nano-30B-A3B-GGUF": {
    "arch": "nemotron_h_moe",
-   "detail": "nemotron_h_moe (NemotronHPuzzleForCausalLM)",
+   "detail": "nemotron_h_moe (NemotronHPuzzleForCausalLM); below the 95 % same-top-1 bar: 93.2 % (16 x 512 wikitext-2, mean KLD 0.0214) against the F32-activation reference built from the BF16 unsloth/Nemotron-3-Nano-30B-A3B-GGUF; 98.4 % BF16-default control (engine#3847)",
    "file": "unsloth/Nemotron-3-Nano-30B-A3B-GGUF@9ad8b366:Nemotron-3-Nano-30B-A3B-UD-Q4_K_XL.gguf",
    "file_type": null,
    "recipe": "llamacpp-hrx",

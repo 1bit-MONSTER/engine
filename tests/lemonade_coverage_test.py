@@ -310,6 +310,7 @@ def main():
         "gemma-4-31B-it-Loom": ("95.2 %", "0.0517", "BF16-default control", "99.9 %", "engine#3847"),
         "K2-Horizon-32B-GGUF": ("92.5 %", "0.0285", "BF16-default control", "99.8 %", "engine#3847"),
         "K2-Horizon-32B-HRX": ("92.5 %", "0.0285", "BF16-default control", "99.8 %", "engine#3847"),
+        "Qwen3-Coder-Next-GGUF": ("86.7 %", "0.1523", "BF16-default control", "96.0 %", "engine#3847"),
     }
     # AT THE BAR (within 1 SE) under cl-closer's interim rule: listed separately, not labelled below-bar
     # until the owner's bar ruling; they are absent from ENTRY_QUALITY_NOTES and the catalogue detail.

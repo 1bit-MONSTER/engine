@@ -2353,7 +2353,7 @@
   },
   "Qwen3-Coder-Next-GGUF": {
    "arch": "qwen3next",
-   "detail": "qwen3next (Qwen3NextForCausalLM)",
+   "detail": "qwen3next (Qwen3NextForCausalLM); below the 95 % same-top-1 bar: 86.7 % (16 x 512 wikitext-2, mean KLD 0.1523) against the BF16 reference built from Qwen/Qwen3-Coder-Next via CPU streaming; 96.0 % BF16-default control (engine#3847)",
    "file": "unsloth/Qwen3-Coder-Next-GGUF@ce09c67b:Qwen3-Coder-Next-MXFP4_MOE.gguf",
    "file_type": 38,
    "recipe": "llamacpp-hrx",

@@ -850,3 +850,44 @@ card coverage is `tools/ci/loom_coverage_check.py`. The machine-readable form of
 `registry/census.json` `routes`, so the census PR lists the routes beside the backend coverage. The NPU Loom
 route has one measured model and is counted as `opt-in` (no model census count: it is a card, not a `.gguf`).
 `config/routes.json` `router.opt_in` records the switch: `ONEBIT_LOOM_EMBED=1` with `--embedding -m <Loom card>`.
+
+## Local Qwen3.5 cards with merged recurrent projections
+
+For [#4905](https://github.com/1bit-MONSTER/engine/issues/4905), use the
+[DomainMix Q8_0 GGUF](https://huggingface.co/1bit-MONSTER/Uni-Merge-Qwen3.5-0.8B-DomainMix-16in1-GGUF/tree/08cecf3dcc8ec638c22282c8be6f63aa4496e6bc)
+and the [matching tokenizer](https://huggingface.co/inclusionAI/Uni-Merge-Qwen3.5-0.8B-DomainMix-16in1/blob/84cb468ffbc4b56b883f104847d26b6cfde0b67f/tokenizer.json).
+The local builder uses the installed AMD Loom starter and its tools environment.
+Keep the GGUF in place since the card references it by symlink.
+
+```sh
+model=Uni-Merge-Qwen3.5-0.8B-DomainMix-16in1
+file="$PWD/$model-Q8_0.gguf"
+echo "1b2f4582b29d443d02b82147ef39d431630125a5dd1aa44adda313ebb9fa891f  $file" | sha256sum -c - || exit 1
+export LOOM_SKILL_DIR="$HOME/.agents/skills/loom-port-llm"
+"$HOME/loom/.tools/bin/python" tools/loom_qwen35.py \
+  --starter "$LOOM_SKILL_DIR/starter" --tokenizer "$PWD/tokenizer.json" \
+  --model-id "inclusionAI/$model" "$file" "$PWD/domainmix-card"
+```
+
+The builder gives the generator the logical tensor shapes it expects, then
+binds two byte views per physical tensor in the generated Loom program.
+QKV precedes gate, and beta precedes alpha even when the generator reads
+alpha first. This avoids a split checkpoint and preserves the original GGUF
+hash. The builder refuses missing projections, format or size mismatches
+and unexpected generated bindings. It targets dense qwen35 with quantized
+GDN projections (Q8_0, Q4_K or Q6_K) and disables speculative decoding.
+
+On Strix Halo, switching the small matrix-vector operations from int8
+activations to floating activations (`ACT_Q8=0`) changed Q8_0 agreement
+against HRX from 351/393 to 393/393 positions on the same 24 greedy
+continuations, with thinking off. This compares independently generated
+answers by position. It does not establish logit equality. The corresponding
+Q4_K_M run reached 380/407 positions, below 95%. Use Q8_0 for this model.
+
+The local experiment used engine `418490a38076`, Loom 0.3.0 and the
+original 833,594,240-byte Q8_0 checkpoint. Across four interleaved rounds,
+the median of round medians was 211.02 decode tokens/s through the engine
+Loom route and 198.77 through HRX. Each arm streamed four 128-token
+continuations per round after warmup. Prompt tokens divided by time to
+first token for two 2,188-token prompts per round gave 13,136 and 4,202
+tokens/s respectively. This builder does not change the default route.

@@ -1116,6 +1116,25 @@ ENTRY_QUALITY_NOTES = {
     "gemma-4-E4B-it-Loom": "below the 95 % same-top-1 bar: 86.2 % (16 x 512 wikitext-2, mean KLD 0.0962) "
                             "against the F32-activation reference built from the BF16 "
                             "unsloth/gemma-4-E4B-it-GGUF; 99.5 % BF16-default control (engine#3847)",
+    # engine#3847 #3741 arm (b) slice M row #34 measured 2026-12-26 on
+    # Qwen/Qwen3-Embedding-4B-GGUF@f4602530 : Qwen3-Embedding-4B-Q8_0.gguf (4,279,660,224 B, sha256 b60ae5ce...):
+    # official Qwen/Qwen3-Embedding-4B@5cf2132abc99cad020ac570b19d031efec650f2b (ungated, apache-2.0) checked;
+    # Qwen3ForCausalLM / qwen3, hidden 2560, 36 layers, 32:8 heads, head_dim 128, intermediate 9728, vocab 151665,
+    # tie_word_embeddings true; Qwen2Tokenizer add_bos false; tokenizer.json sha 83cdf8c3...; official wiki ids
+    # 299,078 sha 08798958... == row == BF16. Reference = BF16 GGUF converted from the official BF16 safetensors
+    # (2 shards 8,043,592,088 B; fork eaa35a3bc convert_hf_to_gguf.py --outtype bf16, 8,049,889,344 B sha
+    # 19a7f1e6...), run with GGML_CPU_BF16_ACT_F32=1; build-mb instrument (fork eaa35a3bc), 16 x 512 wikitext-2,
+    # CPU -t 4, --override-kv tokenizer.ggml.add_eos_token=bool:false (the GGUFs declare add_eos_token=true;
+    # perplexity asserts !add_eos); R PPL 1168.1694 +- 117.02384 (embedding model, causal-PPL scale is high, same
+    # for R and control); row Q8_0 vs R same top-1 94.975 % +- 0.342 (4,096 scored positions; 95 % Wilson
+    # 94.263-95.603; value-SE 94.633 < 95), mean KLD 0.045575 +- 0.010986, max 22.610615, RMS dp 2.174 +- 0.463 %,
+    # PPL(Q) 1136.456609 vs base 1168.168525 (ratio 0.972853 +- 0.006227); BF16-default control 99.363 % +- 0.125
+    # (KLD 0.001032) PASS. Same file served only by Qwen3-Embedding-4B-GGUF (llamacpp); Qwen3-Embedding-4B-HRX is
+    # another file (Q4_K_M 2,496,703,776 B sha 2b0cf8f1...) unlabelled.
+    "Qwen3-Embedding-4B-GGUF": "below the 95 % same-top-1 bar: 95.0 % (16 x 512 wikitext-2, mean KLD 0.0456, "
+                               "value-SE 94.6 < 95) against the method-B F32-activation reference built from "
+                               "the BF16 conversion of official Qwen/Qwen3-Embedding-4B; 99.4 % BF16-default "
+                               "control (engine#3847)",
     # engine#3847 #3741 arm (b) slice M row #64 measured 2026-12-25 on
     # unsloth/gemma-4-12b-it-GGUF@fc034cff : gemma-4-12b-it-Q4_K_M.gguf (7,121,861,440 B, sha256 0a270ec9...):
     # official google/gemma-4-12B-it@43c9d014b231474fa7212dbb48a762566c2b255d (ungated, apache-2.0 card) checked;
@@ -2746,6 +2765,8 @@ def self_test():
                                     "BF16-default control", "engine#3847"),
             "gemma-4-E4B-it-Loom": ("below the 95 % same-top-1 bar", "86.2 %", "0.0962", "99.5 %",
                                      "BF16-default control", "engine#3847"),
+            "Qwen3-Embedding-4B-GGUF": ("below the 95 % same-top-1 bar", "95.0 %", "0.0456",
+                                        "value-SE 94.6 < 95", "BF16-default control", "99.4 %", "engine#3847"),
             "Gemma-4-12B-it-GGUF": ("below the 95 % same-top-1 bar", "64.9 %", "0.9896", "95.6 %",
                                      "BF16-default control", "engine#3847"),
             "Gemma-4-12B-it-MTP-GGUF": ("below the 95 % same-top-1 bar", "64.9 %", "0.9896", "95.6 %",

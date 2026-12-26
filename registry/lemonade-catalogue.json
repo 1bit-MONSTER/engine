@@ -1960,7 +1960,7 @@
   },
   "Qwen2.5-Omni-3B-GGUF": {
    "arch": "qwen2vl",
-   "detail": "qwen2vl (Qwen2VLForConditionalGeneration, +3)",
+   "detail": "qwen2vl (Qwen2VLForConditionalGeneration, +3); below the 95 % same-top-1 bar: 82.8 % (16 x 512 wikitext-2, mean KLD 0.2061) against the BF16 reference built from Qwen/Qwen2.5-Omni-3B; 99.7 % BF16-default control (engine#3847)",
    "file": "ggml-org/Qwen2.5-Omni-3B-GGUF@75f1b73b:Qwen2.5-Omni-3B-Q4_K_M.gguf",
    "file_type": null,
    "recipe": "llamacpp",
@@ -1968,7 +1968,7 @@
   },
   "Qwen2.5-Omni-3B-HRX": {
    "arch": "qwen2vl",
-   "detail": "qwen2vl (Qwen2VLForConditionalGeneration, +3)",
+   "detail": "qwen2vl (Qwen2VLForConditionalGeneration, +3); below the 95 % same-top-1 bar: 82.8 % (16 x 512 wikitext-2, mean KLD 0.2061) against the BF16 reference built from Qwen/Qwen2.5-Omni-3B; 99.7 % BF16-default control (engine#3847)",
    "file": "ggml-org/Qwen2.5-Omni-3B-GGUF@75f1b73b:Qwen2.5-Omni-3B-Q4_K_M.gguf",
    "file_type": null,
    "recipe": "llamacpp-hrx",

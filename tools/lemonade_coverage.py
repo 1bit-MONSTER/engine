@@ -616,6 +616,22 @@ ENTRY_QUALITY_NOTES = {
     "Jan-nano-128k-HRX": "below the 95 % same-top-1 bar: 89.8 % (16 x 512 wikitext-2, mean KLD 0.0506) "
                          "against the F32-activation reference built from the official BF16 Menlo/Jan-nano-128k "
                          "converted to GGUF; 99.9 % BF16-default control (engine#3847)",
+    # engine#3847 #3741 arm (b) slice M row #38 measured 2026-12-26 on
+    # Qwen/Qwen3-VL-4B-Instruct-GGUF@1cd86afb9a95 : Qwen3VL-4B-Instruct-Q4_K_M.gguf (2,497,281,664 B, sha256 66358cb1...):
+    # official Qwen/Qwen3-VL-4B-Instruct@ebb281ec (ungated apache-2.0; Qwen3VLForConditionalGeneration qwen3_vl text tower
+    # 36 layers/hidden 2560/32:8 heads/ffn 9728/vocab 151936/ctx 262144; safetensors header 231/231 BF16) checked;
+    # BF16 reference = official safetensors text tower converted to BF16 GGUF with fork eaa35a3bc (398 tensors);
+    # build-mb instrument, 16 x 512 wikitext-2, CPU -t 4; same top-1 91.103 % +- 0.446 (4,096 scored positions;
+    # 95 % Wilson 90.192-91.937), mean KLD 0.058776 +- 0.006950, max 13.393081, RMS dp 7.036 +- 0.484 %,
+    # PPL(Q) 13.113704 vs base 12.732535 (ratio 1.029937 +- 0.008062); BF16-default control
+    # 99.730 % +- 0.081 (KLD 0.000031). Same file served as Qwen3-VL-4B-Instruct-GGUF (llamacpp) and
+    # Qwen3-VL-4B-Instruct-HRX (llamacpp-hrx); both rows carry it. Loom row is a different file and untouched.
+    "Qwen3-VL-4B-Instruct-GGUF": "below the 95 % same-top-1 bar: 91.1 % (16 x 512 wikitext-2, mean KLD 0.0588) "
+                                 "against the F32-activation reference built from the official BF16 Qwen/Qwen3-VL-4B-Instruct "
+                                 "converted to GGUF; 99.7 % BF16-default control (engine#3847)",
+    "Qwen3-VL-4B-Instruct-HRX": "below the 95 % same-top-1 bar: 91.1 % (16 x 512 wikitext-2, mean KLD 0.0588) "
+                                "against the F32-activation reference built from the official BF16 Qwen/Qwen3-VL-4B-Instruct "
+                                "converted to GGUF; 99.7 % BF16-default control (engine#3847)",
     "ZAYA1-8B-1bit": "below the 95 % same-top-1 bar: 69.3 % (16 x 512 wikitext-2, mean KLD 0.5722) for "
                      "1bit-MONSTER/ZAYA1-8B-GGUF:zaya1-8b-Q4_K_M.gguf against 1bit-MONSTER/ZAYA1-8B-GGUF:"
                      "zaya1-8b-f16.gguf (engine#3847)",
@@ -2512,6 +2528,10 @@ def self_test():
                                    "BF16-default control", "engine#3847"),
             "Jan-nano-128k-HRX": ("below the 95 % same-top-1 bar", "89.8 %", "0.0506", "99.9 %",
                                   "BF16-default control", "engine#3847"),
+            "Qwen3-VL-4B-Instruct-GGUF": ("below the 95 % same-top-1 bar", "91.1 %", "0.0588", "99.7 %",
+                                          "BF16-default control", "engine#3847"),
+            "Qwen3-VL-4B-Instruct-HRX": ("below the 95 % same-top-1 bar", "91.1 %", "0.0588", "99.7 %",
+                                         "BF16-default control", "engine#3847"),
             "ZAYA1-8B-1bit": ("below the 95 % same-top-1 bar", "69.3 %", "0.5722"),
             "ZAYA1-8B-PM-1bit": ("below the 95 % same-top-1 bar", "69.3 %", "0.5722"),
             "nomic-embed-text-v1-GGUF": ("below the 0.999 embedding cosine bar", "0.837", "0.864",

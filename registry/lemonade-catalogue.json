@@ -2449,7 +2449,7 @@
   },
   "Qwen3-VL-4B-Instruct-GGUF": {
    "arch": "qwen3vl",
-   "detail": "qwen3vl (Qwen3ASRForConditionalGeneration, +1)",
+   "detail": "qwen3vl (Qwen3ASRForConditionalGeneration, +1); below the 95 % same-top-1 bar: 91.1 % (16 x 512 wikitext-2, mean KLD 0.0588) against the F32-activation reference built from the official BF16 Qwen/Qwen3-VL-4B-Instruct converted to GGUF; 99.7 % BF16-default control (engine#3847)",
    "file": "Qwen/Qwen3-VL-4B-Instruct-GGUF@1cd86afb:Qwen3VL-4B-Instruct-Q4_K_M.gguf",
    "file_type": null,
    "recipe": "llamacpp",
@@ -2457,7 +2457,7 @@
   },
   "Qwen3-VL-4B-Instruct-HRX": {
    "arch": "qwen3vl",
-   "detail": "qwen3vl (Qwen3ASRForConditionalGeneration, +1)",
+   "detail": "qwen3vl (Qwen3ASRForConditionalGeneration, +1); below the 95 % same-top-1 bar: 91.1 % (16 x 512 wikitext-2, mean KLD 0.0588) against the F32-activation reference built from the official BF16 Qwen/Qwen3-VL-4B-Instruct converted to GGUF; 99.7 % BF16-default control (engine#3847)",
    "file": "Qwen/Qwen3-VL-4B-Instruct-GGUF@1cd86afb:Qwen3VL-4B-Instruct-Q4_K_M.gguf",
    "file_type": null,
    "recipe": "llamacpp-hrx",

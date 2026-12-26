@@ -523,6 +523,22 @@ ENTRY_QUALITY_NOTES = {
     "gpt-oss-20b-Loom": "below the 95 % same-top-1 bar: 54.7 % (16 x 512 wikitext-2, mean KLD 0.2794) "
                         "against the F16 reference gpt-oss-20b-F16.gguf (reference = F16, no BF16 published; "
                         "100.0 % F16 self-control) (engine#3847)",
+    # engine#3847 #3741 arm (b) slice XL row #102 measured 2026-12-26 on
+    # unsloth/gpt-oss-120b-GGUF@ff1a82da : gpt-oss-120b-Q4_K_M-00001-of-00002.gguf (49,630,904,192 B,
+    # sha256 b1d7474c...) + -00002-of-00002.gguf (13,137,819,360 B, sha256 b7cc4f7d...) = 62,768,723,552 B:
+    # official openai/gpt-oss-120b@b5c939de is MXFP4-native (README + original/dtypes.json: BF16 attn/embed/
+    # norm/router + FP4 + UE8 experts; no authors BF16/F16 full model), so 12-25 01:52Z ruling applies:
+    # reference = F16 (no BF16 published) = unsloth/gpt-oss-120b-GGUF@ff1a82da : gpt-oss-120b-F16.gguf
+    # 65,369,017,728 B sha256 2d1f0298... (687 tensors: 108 MXFP4 expert + 146 F16 + 433 F32), CPU
+    # F32-activation path where kernel has one, -nr (no CPU_REPACK extra buffer; 60.9 GB repack would exceed
+    # the 67 GB RAM window); self-control F16 vs itself 100.000 +- 0.000 (KLD 0.000000); build-mb fork
+    # eaa35a3bc, 16 x 512 wikitext-2, CPU -t 4; same top-1 66.225 % +- 0.741 (4,096 scored positions; 95 %
+    # Wilson 64.762-67.658), mean KLD 0.140488 +- 0.004159, max 6.694698, RMS dp 5.621 +- 0.351 %, PPL(Q)
+    # 289.711409 vs base 419.583497 (ratio 0.690474 +- 0.008355; raw-wikitext reference PPL high). Same file
+    # served as gpt-oss-120b-GGUF (llamacpp-hrx) only; -mxfp-GGUF is a different row/file.
+    "gpt-oss-120b-GGUF": "below the 95 % same-top-1 bar: 66.2 % (16 x 512 wikitext-2, mean KLD 0.1405) "
+                         "against the F16 reference gpt-oss-120b-F16.gguf (reference = F16, no BF16 published; "
+                         "100.0 % F16 self-control) (engine#3847)",
     # engine#3847 #3741 arm (b) slice S row #22 measured 2026-12-25 on
     # unsloth/Qwen3-1.7B-GGUF@d7f544ee : Qwen3-1.7B-Q4_0.gguf (1,056,782,912 B, sha256 c876f159...):
     # official Qwen/Qwen3-1.7B@70d244cc (ungated apache-2.0; Qwen3ForCausalLM 28 layers/hidden 2048/
@@ -2706,6 +2722,8 @@ def self_test():
             "gpt-oss-20b-HRX": ("below the 95 % same-top-1 bar", "54.7 %", "0.2794", "F16",
                                   "100.0 % F16 self-control", "engine#3847"),
             "gpt-oss-20b-Loom": ("below the 95 % same-top-1 bar", "54.7 %", "0.2794", "F16",
+                                   "100.0 % F16 self-control", "engine#3847"),
+            "gpt-oss-120b-GGUF": ("below the 95 % same-top-1 bar", "66.2 %", "0.1405", "F16",
                                    "100.0 % F16 self-control", "engine#3847"),
             "Qwen3-1.7B-GGUF": ("below the 95 % same-top-1 bar", "85.0 %", "0.1169", "99.7 %",
                                 "BF16-default control", "engine#3847"),

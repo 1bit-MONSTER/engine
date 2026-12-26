@@ -1193,6 +1193,30 @@ ENTRY_QUALITY_NOTES = {
                           "against the method-B F32-activation reference built from the BF16 text-tower "
                           "conversion of official OpenBMB/MiniCPM-V-4_5; 99.7 % BF16-default control "
                           "(engine#3847)",
+    # engine#3847 #3741 arm (b) slice M row #56 measured 2026-12-26 on
+    # OpenBMB/MiniCPM-o-2_6-gguf@4659f577 : Model-7.6B-Q4_K_M.gguf (4,681,260,960 B, sha256 4f635fc0...):
+    # official openbmb/MiniCPM-o-2_6@cf0b69a6118cd3b2c90bb37f3f4366e2fba802ab (ungated, apache-2.0) checked;
+    # MiniCPMO / minicpmo, text tower qwen2-style (hidden 3584, 28 layers, 28:4 heads, ffn 18944, vocab
+    # 151700, tie false, rope 1e6, max_pos 32768, q/k/v biases); vision/audio/tts towers unused, no mmproj.
+    # Reference = BF16 GGUF of the text tower: fork converters have no MiniCPMO (2.6) class, so the 339 llm.*
+    # tensors were stripped from the official BF16 safetensors (4 shards 17,350,177,600 B) into a
+    # Qwen2ForCausalLM HF dir and converted with fork-llama ba8cc9a5a convert_hf_to_gguf.py --outtype bf16 ->
+    # 15,232,626,400 B sha cb29006c... (header arch qwen2, 28/3584/28:4/ffn 18944/ctx 32768/rope 1e6), run
+    # with GGML_CPU_BF16_ACT_F32=1; build-mb instrument (fork eaa35a3bc), 16 x 512 wikitext-2, CPU -t 4,
+    # add_bos/add_eos false; R PPL 9.4902 +- 0.39288; row vs R same top-1 91.348 % +- 0.440 (4,096 scored
+    # positions; 95 % Wilson 90.448-92.171), mean KLD 0.026671 +- 0.000877, max 1.952229, RMS dp 4.829
+    # +- 0.254 %, PPL(Q) 9.605944 vs base 9.490237 (ratio 1.012192 +- 0.004376); BF16-default control
+    # 99.755 % +- 0.077 (KLD 0.000027) PASS. Official tokenizer 299,078 wiki ids sha 08798958... == row ==
+    # BF16 (3-way exact). Same file served as MiniCPM-o-2.6-Vision-GGUF (llamacpp) and MiniCPM-o-2.6-HRX
+    # (llamacpp-hrx).
+    "MiniCPM-o-2.6-Vision-GGUF": "below the 95 % same-top-1 bar: 91.3 % (16 x 512 wikitext-2, mean KLD 0.0267) "
+                                 "against the method-B F32-activation reference built from the BF16 text-tower "
+                                 "conversion of official OpenBMB/MiniCPM-o-2_6; 99.8 % BF16-default control "
+                                 "(engine#3847)",
+    "MiniCPM-o-2.6-HRX": "below the 95 % same-top-1 bar: 91.3 % (16 x 512 wikitext-2, mean KLD 0.0267) "
+                         "against the method-B F32-activation reference built from the BF16 text-tower "
+                         "conversion of official OpenBMB/MiniCPM-o-2_6; 99.8 % BF16-default control "
+                         "(engine#3847)",
     # engine#3847 #3741 arm (b) slice M row #52 measured 2026-12-26 on
     # Qwen/Qwen3-Embedding-8B-GGUF@69d0e58a : Qwen3-Embedding-8B-Q8_0.gguf (8,047,105,824 B, sha256 d20ddc71...):
     # official Qwen/Qwen3-Embedding-8B@1d8ad4ca9b3dd8059ad90a75d4983776a23d44af (ungated, apache-2.0) checked;
@@ -2916,6 +2940,10 @@ def self_test():
             "MiniCPM-V-4.5-GGUF": ("below the 95 % same-top-1 bar", "90.0 %", "0.0333", "99.7 %",
                                     "BF16-default control", "engine#3847"),
             "MiniCPM-V-4.5-HRX": ("below the 95 % same-top-1 bar", "90.0 %", "0.0333", "99.7 %",
+                                   "BF16-default control", "engine#3847"),
+            "MiniCPM-o-2.6-Vision-GGUF": ("below the 95 % same-top-1 bar", "91.3 %", "0.0267", "99.8 %",
+                                          "BF16-default control", "engine#3847"),
+            "MiniCPM-o-2.6-HRX": ("below the 95 % same-top-1 bar", "91.3 %", "0.0267", "99.8 %",
                                    "BF16-default control", "engine#3847"),
             "Qwen3-Embedding-8B-GGUF": ("below the 95 % same-top-1 bar", "92.1 %", "0.0403", "98.6 %",
                                         "BF16-default control", "engine#3847"),

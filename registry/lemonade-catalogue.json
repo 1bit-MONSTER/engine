@@ -1444,7 +1444,7 @@
   },
   "MiniCPM4.1-8B-GGUF": {
    "arch": "minicpm",
-   "detail": "minicpm (MiniCPMForCausalLM)",
+   "detail": "minicpm (MiniCPMForCausalLM); below the 95 % same-top-1 bar: 91.1 % (16 x 512 wikitext-2, mean KLD 0.0330) against the BF16 reference built from openbmb/MiniCPM4.1-8B; 99.6 % BF16-default control (engine#3847)",
    "file": "OpenBMB/MiniCPM4.1-8B-GGUF@ebb834d0:MiniCPM4.1-8B-Q4_K_M.gguf",
    "file_type": null,
    "recipe": "llamacpp",
@@ -1452,7 +1452,7 @@
   },
   "MiniCPM4.1-8B-HRX": {
    "arch": "minicpm",
-   "detail": "minicpm (MiniCPMForCausalLM)",
+   "detail": "minicpm (MiniCPMForCausalLM); below the 95 % same-top-1 bar: 91.1 % (16 x 512 wikitext-2, mean KLD 0.0330) against the BF16 reference built from openbmb/MiniCPM4.1-8B; 99.6 % BF16-default control (engine#3847)",
    "file": "OpenBMB/MiniCPM4.1-8B-GGUF@ebb834d0:MiniCPM4.1-8B-Q4_K_M.gguf",
    "file_type": null,
    "recipe": "llamacpp-hrx",

@@ -37,20 +37,40 @@ load_tensors:        CUDA0 model buffer size =  4045.20 MiB
 load_tensors:    CUDA_Host model buffer size =   100.50 MiB"""
 
 
-def reply(args, case, **kwargs):
-    return {"text": case["expect"][0], "tokens": [], "prompt_tokens": 99, "secs": 0.125}
-
-
 class Proof(unittest.TestCase):
     def setUp(self):
         args = argparse.Namespace(url="http://localhost", needle_words=3600, repeat=3, prime=True,
                                   no_cache_check=False, no_logprobs=True, known_fresh_nondet="",
-                                  min_divergence=8, max_lp_delta=0.5, cache_margin=1.0)
-        with patch.object(kat, "ask", reply), patch("urllib.request.urlopen") as health, \
-                contextlib.redirect_stdout(io.StringIO()):
-            health.return_value.__enter__.return_value.read.return_value = b'{"status":"ok"}'
+                                  min_divergence=8, max_lp_delta=0.5, cache_margin=1.0, model="kat", timeout=10)
+        answers = {case["prompt"]: case["expect"][0] for case in kat.cases(args.needle_words)}
+
+        # Exercise kat.ask and the OpenAI wire format, including the CUDA
+        # endpoint's absence of token logprobs. Only mock the network.
+        def respond(request, timeout):
+            if isinstance(request, str):
+                self.assertEqual(request, args.url + "/health")
+                return io.BytesIO(b'{"status":"ok"}')
+            self.assertEqual(request.full_url, args.url + "/v1/chat/completions")
+            body = json.loads(request.data)
+            self.assertNotIn("logprobs", body)
+            self.assertEqual(body["temperature"], 0)
+            text = answers[body["messages"][0]["content"]]
+            response = {"choices": [{"message": {"role": "assistant", "content": text}}],
+                        "usage": {"prompt_tokens": 99, "completion_tokens": 2}}
+            return io.BytesIO(json.dumps(response).encode())
+
+        with patch("urllib.request.urlopen", respond), contextlib.redirect_stdout(io.StringIO()):
             self.cpu = kat.run(args)
             self.cuda = kat.run(args, {row["name"]: row for row in self.cpu["cases"]})
+
+    def test_all_buffers_checked(self):
+        prefix = LOG + "\nload_tensors: CUDA1 model buffer size = "
+        row = gate.proof(self.cpu, self.cuda, prefix + "3.14 MiB", "Q6_K", "")
+        self.assertEqual(row["cuda_model_mib"], [("CUDA0", "4045.20"), ("CUDA1", "3.14")])
+        for value in ("1..22 MiB", "inf MiB", "NaN MiB", "-1.00 MiB", "3.14 KiB",
+                      "17592186044417.00 MiB", "9" * 400 + ".00 MiB"):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "invalid CUDA"):
+                gate.proof(self.cpu, self.cuda, prefix + value, "Q6_K", "")
 
     def test_native(self):
         proof = gate.proof(self.cpu, self.cuda, LOG, "Q6_K", "offloaded 0/29 layers to GPU")

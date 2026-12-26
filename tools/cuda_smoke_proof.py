@@ -47,7 +47,17 @@ def proof(cpu, cuda, log, quant, cpu_log):
     if any(int(n) for n in re.findall(r"offloaded (\d+)/\d+ layers to GPU", cpu_log)):
         raise ValueError("CPU reference reports GPU layers")
     layers = re.findall(r"offloaded (\d+)/(\d+) layers to GPU", log)
-    buffers = re.findall(r"\b(CUDA\d+)\s+model buffer size\s*=\s*([\d.]+) MiB", log)
+    # Check every device line, including any following a valid allocation. The
+    # loader prints a size_t byte count as MiB with two decimal places.
+    buffers = []
+    for line in log.splitlines():
+        match = re.search(r"\b(CUDA[0-9]+)\s+model buffer size\s*=\s*(.*)", line)
+        if not match:
+            continue
+        value = re.fullmatch(r"([0-9]+\.[0-9]{2}) MiB\s*", match[2])
+        if not value or float(value[1]) > 2**44:
+            raise ValueError("invalid CUDA device model buffer size")
+        buffers.append((match[1], value[1]))
     if len(layers) != 1 or not 0 < int(layers[0][0]) <= int(layers[0][1]):
         raise ValueError("expected one positive GPU layer count")
     if not any(float(size) > 0 for _, size in buffers):

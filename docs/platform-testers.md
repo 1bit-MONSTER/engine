@@ -25,6 +25,18 @@ Pick one row and reply on [engine #3883](https://github.com/1bit-MONSTER/engine/
 | Apple Silicon | [Metal smoke](metal-smoke.md) | Report the module, selected route, planned device and live device. A Metal choice can still launch CPU. |
 | Linux with NVIDIA | [CUDA smoke](cuda-tester.md) | Report toolkit, driver, GPU, model precision, offloaded layers and the paired CPU and CUDA result. |
 
+## Native Windows result
+
+On Windows x64 build 26300.9974 with an Intel Core i9-12900HK, the CPU preview from
+`8c177fedd702` returned 20 on two dot-product self-tests. It identified a Qwen3-0.6B
+Q4_K_M GGUF as `qwen3`. Two greedy runs of “The capital of France is” with a 12-token
+limit produced byte-identical output beginning with “Paris”. A missing model and
+an overlong prompt returned exit code 1. Invalid token counts returned 2.
+
+This covers the standalone CPU preview. Windows server and GPU execution remain untested.
+For replication, the GGUF SHA-256 was
+`ac2d97712095a558e31573f62f466a3f9d93990898b0ec79d7c974c1780d524a`.
+
 ## Prepare a checkout
 
 Use the revision linked in the testing invitation. From the root of a fresh checkout record `git rev-parse HEAD` and `git submodule status third_party/llama.cpp` after initializing submodules. The Windows target needs only the pinned llama.cpp submodule. For the full engine use the [source build prerequisites](install.md). Apple and NVIDIA smoke scripts build the engine, so use GCC and G++ 16 or newer with C++26 support, CMake 3.24 or newer and the relevant GPU toolchain. Apple Clang alone cannot currently configure the root project. Record missing dependencies or unavailable submodules instead of changing pins.

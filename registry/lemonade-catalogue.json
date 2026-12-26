@@ -1928,7 +1928,7 @@
   },
   "Qwen2.5-Coder-32B-Instruct-GGUF": {
    "arch": "qwen2",
-   "detail": "qwen2 (AudioFlamingo3ForConditionalGeneration, +6)",
+   "detail": "qwen2 (AudioFlamingo3ForConditionalGeneration, +6); below the 95 % same-top-1 bar: 93.8 % (16 x 512 wikitext-2, mean KLD 0.0181) against the BF16 reference built from Qwen/Qwen2.5-Coder-32B-Instruct; 99.8 % BF16-default control (engine#3847)",
    "file": "Qwen/Qwen2.5-Coder-32B-Instruct-GGUF@9d3053fc:qwen2.5-coder-32b-instruct-q4_k_m-00001-of-00003.gguf",
    "file_type": 15,
    "recipe": "llamacpp",

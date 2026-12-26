@@ -1708,7 +1708,29 @@ ENTRY_QUALITY_NOTES = {
     "K2-Horizon-32B-HRX": "below the 95 % same-top-1 bar: 92.5 % (16 x 512 wikitext-2, mean KLD 0.0285) "
                            "against the F32-activation reference built from the BF16 IFM/K2-Horizon-32B-GGUF; "
                            "99.8 % BF16-default control (engine#3847)",
-
+    # engine#3847 #3741 arm (b) slice XL row #97 measured 2026-12-26 on
+    # unsloth/Qwen3-Coder-Next-GGUF@ce09c67b53bc8739eef83fe67b2f5d293c270632 : Qwen3-Coder-Next-MXFP4_MOE.gguf
+    # (48,033,779,712 B, sha256 bf0d98f2...): official Qwen/Qwen3-Coder-Next@a7fbcb5c0e12d62a448eaa0e260346bf5dcc0feb
+    # checked (apache-2.0; Qwen3NextForCausalLM/qwen3next, 48 layers, hidden 2048, 16 Q / 2 KV, head_dim 256,
+    # 512 experts top-10, moe/shared intermediate 512, ffn 5120, vocab 151936, ctx 262144, non-thinking, no MTP or
+    # vision config); BF16 reference 4 shards 159,458,415,168 B (sha256 4bc6d059.../f3258410.../83b2f953.../
+    # 89280f8d...); official tokenizer raw wiki.test.raw = 299,078 ids (comma sha eed91a9e...) == BF16 and row
+    # llama-tokenize --ids --no-bos 299,078/299,078; raw wikitext arm (no chat template); embedded template 6055 B
+    # sha 7fe13683... differs official 6068 B sha c79a8330... (recorded, not used). Reference = method-B BF16 + F32
+    # activation on fork ecca4a7ff CPU MoE streamer, 16 x 512 wikitext-2, CPU -t 4, add_bos false, -b 8 -ub 8
+    # (streamer max batch 8) with local LD_PRELOAD no_prefetch shim disclosed (as-shipped --load-mode mmap
+    # MAP_POPULATE prefetches all 159 GB on this non-lazy arch; no numeric/fork change): R PPL 5.8952 +- 0.25783,
+    # KLD base 1,239,863,188 B sha256 2ca883f0..., 2403 s, peak RSS 26.98 GiB; BF16-default control (GGML_CPU_BF16_ACT_F32
+    # unset) same top-1 95.980 % +- 0.308 PASS by 1 SE (mean KLD 0.012625 +- 0.000565, max 0.723221, RMS dp
+    # 3.888 +- 0.164 %, PPL ratio 1.000673 +- 0.003502, 2276 s, peak RSS 26.87 GiB); row vs R streamed CPU b8
+    # F32-activation same top-1 86.667 % +- 0.532 (4,096 positions; 95 % Wilson 85.6-87.7 %; value-SE 86.135 < 95;
+    # value+SE 87.199 < 95), mean KLD 0.152294 +- 0.005525, max 5.259359, RMS dp 12.892 +- 0.390 %, PPL(Q)
+    # 6.146798 +- 0.272454 vs base 5.895191 +- 0.257827 (ratio 1.042680 +- 0.012576), 1105 s, peak RSS 9.29 GiB;
+    # proof engine#3847 comment 8102760127. Only catalogue row Qwen3-Coder-Next-GGUF (llamacpp-hrx, MXFP4_MOE row)
+    # resolves to this file; Qwen3-Coder-Next-1bit is non-text untouched; no separate HRX row.
+    "Qwen3-Coder-Next-GGUF": "below the 95 % same-top-1 bar: 86.7 % (16 x 512 wikitext-2, mean KLD 0.1523) "
+                              "against the BF16 reference built from Qwen/Qwen3-Coder-Next via CPU streaming; "
+                              "96.0 % BF16-default control (engine#3847)",
 }
 
 def apply_quality_note(entry, model_id):
@@ -3209,6 +3231,8 @@ def self_test():
                                      "BF16-default control", "engine#3847"),
             "K2-Horizon-32B-HRX": ("below the 95 % same-top-1 bar", "92.5 %", "0.0285", "99.8 %",
                                     "BF16-default control", "engine#3847"),
+            "Qwen3-Coder-Next-GGUF": ("below the 95 % same-top-1 bar", "86.7 %", "0.1523", "BF16-default control",
+                                      "96.0 %", "engine#3847"),
         }
         def has_note(detail, needles):
             return all(n in (detail or "") for n in needles)

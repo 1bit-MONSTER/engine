@@ -1364,7 +1364,7 @@
   },
   "MiniCPM-o-2.6-HRX": {
    "arch": "qwen2",
-   "detail": "qwen2 (AudioFlamingo3ForConditionalGeneration, +6)",
+   "detail": "qwen2 (AudioFlamingo3ForConditionalGeneration, +6); below the 95 % same-top-1 bar: 91.3 % (16 x 512 wikitext-2, mean KLD 0.0267) against the method-B F32-activation reference built from the BF16 text-tower conversion of official OpenBMB/MiniCPM-o-2_6; 99.8 % BF16-default control (engine#3847)",
    "file": "openbmb/MiniCPM-o-2_6-gguf@4659f577:Model-7.6B-Q4_K_M.gguf",
    "file_type": null,
    "recipe": "llamacpp-hrx",
@@ -1372,7 +1372,7 @@
   },
   "MiniCPM-o-2.6-Vision-GGUF": {
    "arch": "qwen2",
-   "detail": "qwen2 (AudioFlamingo3ForConditionalGeneration, +6)",
+   "detail": "qwen2 (AudioFlamingo3ForConditionalGeneration, +6); below the 95 % same-top-1 bar: 91.3 % (16 x 512 wikitext-2, mean KLD 0.0267) against the method-B F32-activation reference built from the BF16 text-tower conversion of official OpenBMB/MiniCPM-o-2_6; 99.8 % BF16-default control (engine#3847)",
    "file": "OpenBMB/MiniCPM-o-2_6-gguf@4659f577:Model-7.6B-Q4_K_M.gguf",
    "file_type": null,
    "recipe": "llamacpp",

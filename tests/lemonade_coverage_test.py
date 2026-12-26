@@ -273,6 +273,8 @@ def main():
         "Qwen3-Embedding-4B-GGUF": ("95.0 %", "0.0456", "BF16-default control", "99.4 %", "engine#3847"),
         "MiniCPM-V-4.5-GGUF": ("90.0 %", "0.0333", "BF16-default control", "99.7 %", "engine#3847"),
         "MiniCPM-V-4.5-HRX": ("90.0 %", "0.0333", "BF16-default control", "99.7 %", "engine#3847"),
+        "MiniCPM-o-2.6-Vision-GGUF": ("91.3 %", "0.0267", "BF16-default control", "99.8 %", "engine#3847"),
+        "MiniCPM-o-2.6-HRX": ("91.3 %", "0.0267", "BF16-default control", "99.8 %", "engine#3847"),
         "Qwen3-Embedding-8B-GGUF": ("92.1 %", "0.0403", "BF16-default control", "98.6 %", "engine#3847"),
         "Gemma-4-12B-it-GGUF": ("64.9 %", "0.9896", "BF16-default control", "95.6 %", "engine#3847"),
         "Gemma-4-12B-it-MTP-GGUF": ("64.9 %", "0.9896", "BF16-default control", "95.6 %", "engine#3847"),

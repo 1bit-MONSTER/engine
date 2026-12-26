@@ -1070,6 +1070,25 @@ ENTRY_QUALITY_NOTES = {
     "Qwen2.5-VL-7B-Instruct-Loom": "below the 95 % same-top-1 bar: 91.7 % (16 x 512 wikitext-2, mean KLD "
                                     "0.0253) against the BF16 reference built from Qwen/Qwen2.5-VL-7B-Instruct; "
                                     "99.9 % BF16-default control (engine#3847)",
+    # engine#3847 #3741 arm (b) slice M row #48 measured 2026-12-26 on
+    # openbmb/MiniCPM4.1-8B-GGUF@ebb834d0 : MiniCPM4.1-8B-Q4_K_M.gguf (4,965,526,048 B, sha256 9d2ffb91...):
+    # official openbmb/MiniCPM4.1-8B@3a8dfed9 (ungated apache-2.0) checked; minicpm / MiniCPMForCausalLM
+    # dense: hidden 4096, 32 layers, 32:2 heads, ffn 16384, vocab 73448, rope_theta 10000, ctx 65536, bf16.
+    # Reference = BF16 GGUF converted from the official BF16 safetensors (4 shards 16,370,541,568 B;
+    # fork-llama ba8cc9a5a convert_hf_to_gguf.py --outtype bf16, 16,372,735,520 B), run with
+    # GGML_CPU_BF16_ACT_F32=1; build-mb instrument (fork eaa35a3bc), 16 x 512 wikitext-2, CPU -t 4; same
+    # top-1 91.078 % +- 0.446 (4,096 scored positions; 95 % Wilson 90.166-91.913), mean KLD 0.033033 +-
+    # 0.000889, max 1.136203, RMS dp 4.491 +- 0.180 %, PPL(Q) 12.776166 vs base 12.515566 (ratio 1.020822
+    # +- 0.005190); BF16-default control 99.583 % +- 0.101 (KLD 0.000031) PASS. Raw wikitext arm (no chat
+    # template; official add_bos_token true, no-BOS stream compared per protocol); tokenizer 331,912/331,912
+    # wiki IDs equal official for row and BF16. Same file served as MiniCPM4.1-8B-GGUF (llamacpp) and
+    # MiniCPM4.1-8B-HRX (llamacpp-hrx).
+    "MiniCPM4.1-8B-GGUF": "below the 95 % same-top-1 bar: 91.1 % (16 x 512 wikitext-2, mean KLD 0.0330) "
+                          "against the BF16 reference built from openbmb/MiniCPM4.1-8B; 99.6 % BF16-default "
+                          "control (engine#3847)",
+    "MiniCPM4.1-8B-HRX": "below the 95 % same-top-1 bar: 91.1 % (16 x 512 wikitext-2, mean KLD 0.0330) "
+                         "against the BF16 reference built from openbmb/MiniCPM4.1-8B; 99.6 % BF16-default "
+                         "control (engine#3847)",
     # engine#3847 #3741 arm (b) slice M row #63 measured 2026-12-26 on
     # ggml-org/Qwen2.5-Omni-7B-GGUF@89b78543 : Qwen2.5-Omni-7B-Q4_K_M.gguf (4,683,072,384 B, sha256 09883dff...):
     # official Qwen/Qwen2.5-Omni-7B@ae9e1690 (ungated; license "other" per card: README metadata license_name
@@ -2755,6 +2774,10 @@ def self_test():
                                              "BF16-default control", "engine#3847"),
             "Qwen2.5-VL-7B-Instruct-Loom": ("below the 95 % same-top-1 bar", "91.7 %", "0.0253", "99.9 %",
                                              "BF16-default control", "engine#3847"),
+            "MiniCPM4.1-8B-GGUF": ("below the 95 % same-top-1 bar", "91.1 %", "0.0330", "99.6 %",
+                                   "BF16-default control", "engine#3847"),
+            "MiniCPM4.1-8B-HRX": ("below the 95 % same-top-1 bar", "91.1 %", "0.0330", "99.6 %",
+                                  "BF16-default control", "engine#3847"),
             "Qwen2.5-Omni-7B-GGUF": ("below the 95 % same-top-1 bar", "92.7 %", "0.0221", "99.8 %",
                                       "BF16-default control", "engine#3847"),
             "Qwen2.5-Omni-7B-HRX": ("below the 95 % same-top-1 bar", "92.7 %", "0.0221", "99.8 %",

@@ -40,6 +40,7 @@ from pathlib import Path
 # through Qwen2Model (conversion/qwen.py:166 -> :110), which does not.
 ARCHES = {
     # arch string (general.architecture) -> (HF architectures[0] it answers to, permute q/k)
+    "bitnet": (("BitnetForCausalLM", "BitNetForCausalLM"), False),
     "llama": (("LlamaForCausalLM", "MistralForCausalLM"), True),
     "qwen3": (("Qwen3ForCausalLM",), False),
     # engine#3857 phase 2: the dense qwen2 family (Qwen2.5 and the Qwen2-derived cards). Same tensors as qwen3

@@ -1399,6 +1399,8 @@ add_test(NAME model_picker_tsv_check COMMAND python3 -I ${CMAKE_SOURCE_DIR}/tool
 add_test(NAME hf2gguf_convert COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/hf2gguf_convert_test.py
          $<TARGET_FILE:onebit>)
 set_tests_properties(hf2gguf_convert PROPERTIES SKIP_RETURN_CODE 77)
+add_test(NAME bitnet_i2s COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/bitnet_i2s.py)
+set_tests_properties(bitnet_i2s PROPERTIES SKIP_RETURN_CODE 77)
 # engine#3857: the accuracy gate's own arms. It runs llama-perplexity against two GGUFs for the real
 # answer, so the row here is the offline half: argument order (candidate in -m, reference in -md), the
 # summary parse, the inclusive bar, and that a run which could not measure exits 2 instead of reading

@@ -126,6 +126,9 @@ def checkpoint(dirpath, arch="Qwen3ForCausalLM", extra=None, two_d_dtype="F16", 
         if arch.startswith("Qwen2"):   # qwen2/qwen2.5 carry q/k/v attention biases; qwen3 and llama do not
             for proj, rows in (("q_proj", HEADS * HD), ("k_proj", KV * HD), ("v_proj", KV * HD)):
                 add(p + f"self_attn.{proj}.bias", [rows])
+        if arch == "BitNetForCausalLM":
+            add(p + "self_attn.attn_sub_norm.weight", [H])
+            add(p + "mlp.ffn_sub_norm.weight", [FFN])
         if arch.startswith("Qwen3"):   # qwen3 carries per-head q/k norms; llama does not
             add(p + "self_attn.q_norm.weight", [HD])
             add(p + "self_attn.k_norm.weight", [HD])
@@ -3720,6 +3723,49 @@ def main():
             fnb, _ = read(nbout)
             same(fnb.get("tokenizer.ggml.add_bos_token"), True,
                  "no tokenizer_config.json still means BOS for a non-gpt2 family")
+
+        bitnet = os.path.join(tmp, "bitnet")
+        os.mkdir(bitnet)
+        weights = checkpoint(bitnet, arch="BitNetForCausalLM", two_d_dtype="F32")
+        # Mean magnitude 1. Both half-way cases must round to zero.
+        pattern = struct.pack("<4f", -2, -0.5, 0.5, 1)
+        weights = [(name, shape, dtype, pattern * (len(raw) // 16) if "q_proj" in name else raw)
+                   for name, shape, dtype, raw in weights if name != "lm_head.weight"]
+        # BF16 embeddings can land between half a subnormal and the smallest F16.
+        name, shape, dtype, raw = weights[0]
+        weights[0] = (name, shape, dtype, struct.pack("<2f", 2**-25, 1.5 * 2**-25) + raw[8:])
+        write_safetensors(os.path.join(bitnet, "model.safetensors"), weights)
+        cfg = os.path.join(bitnet, "config.json")
+        with open(cfg) as f:
+            config = json.load(f)
+        config["eos_token_id"] = V - 3
+        for act in (None, "relu2", "silu", "unknown"):
+            if act:
+                with open(cfg, "w") as f:
+                    json.dump(dict(config, hidden_act=act), f)
+            dst = os.path.join(tmp, f"bitnet-{act}.gguf")
+            res = run(binary, [bitnet, "--out", dst, "--dtype", "f32"])
+            if act == "unknown":
+                check(res.returncode != 0 and "unsupported BitNet hidden activation" in res.stderr,
+                      "unknown BitNet activation refused")
+                continue
+            check(res.returncode == 0, f"BitNet {act} converts", res.stderr)
+            if res.returncode == 0:
+                fields, tensors = read(dst)
+                same(fields.get("bitnet.hidden_activation"), act, "explicit BitNet activation only")
+                same(tensors["blk.0.attn_q.weight"].data.tobytes(),
+                     struct.pack("<4f", -1, -0.0, 0, 1) * (H * H // 4), "BitNet ternary projection")
+                same(tensors["token_embd.weight"].data.tobytes(), weights[0][3], "unchanged embeddings")
+                same(fields.get("tokenizer.ggml.eos_token_id"), V - 1, "BitNet uses the tokenizer end of turn")
+        with open(cfg, "w") as f:
+            json.dump(dict(config, hidden_act="relu2"), f)
+        dst = os.path.join(tmp, "bitnet-f16.gguf")
+        res = run(binary, [bitnet, "--out", dst, "--dtype", "f16"])
+        check(res.returncode == 0, "BitNet F16 conversion", res.stderr)
+        if res.returncode == 0:
+            _, tensors = read(dst)
+            same(tensors["token_embd.weight"].data.tobytes()[:4], struct.pack("<2H", 0, 1),
+                 "round F16 subnormals at the half-way boundary")
 
         oracle_rows(binary, tmp)
 

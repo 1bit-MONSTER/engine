@@ -238,7 +238,8 @@ uint16_t f32_to_f16(float v) {
     if (biased == 0xffu) return static_cast<uint16_t>(sign | 0x7c00u | (mant != 0 ? 0x200u : 0u));
     const int32_t exp = static_cast<int32_t>(biased) - 127;
     if (exp > 15) return static_cast<uint16_t>(sign | 0x7c00u);
-    if (exp < -24) return static_cast<uint16_t>(sign);
+    // At exponent -25, values above the halfway point round to the smallest subnormal.
+    if (exp < -25) return static_cast<uint16_t>(sign);
     if (exp < -14) {
         const uint32_t shift = static_cast<uint32_t>(-exp - 14);
         const uint32_t m = mant | 0x800000u;
@@ -927,6 +928,15 @@ void load_tokenizer(const fs::path& dir, const json& cfg, Tokenizer& tok, const 
         if (tok.types[i] == 5 && tok.tokens[i].empty()) tok.tokens[i] = "[PAD" + std::to_string(i) + "]";
     }
 
+    auto token_id = [&](const char* text_key) -> int64_t {
+        if (tc.is_object() && tc.contains(text_key) && tc[text_key].is_string()) {
+            const std::string text = tc[text_key].get<std::string>();
+            for (size_t i = 0; i < tok.tokens.size(); ++i) {
+                if (tok.tokens[i] == text) return static_cast<int64_t>(i);
+            }
+        }
+        return -1;
+    };
     // ids: config.json's own, else tokenizer_config.json's token text looked up in the table.
     auto id_from = [&](const char* cfg_key, const char* text_key) -> int64_t {
         int64_t v = -1;
@@ -940,16 +950,12 @@ void load_tokenizer(const fs::path& dir, const json& cfg, Tokenizer& tok, const 
         if (cfg.is_object() && cfg.contains(cfg_key) && cfg[cfg_key].is_array() && !cfg[cfg_key].empty() &&
             (cfg[cfg_key][0].is_number_unsigned() || cfg[cfg_key][0].is_number_integer()))
             return cfg[cfg_key][0].get<int64_t>();
-        if (tc.is_object() && tc.contains(text_key) && tc[text_key].is_string()) {
-            const std::string text = tc[text_key].get<std::string>();
-            for (size_t i = 0; i < tok.tokens.size(); ++i) {
-                if (tok.tokens[i] == text) return static_cast<int64_t>(i);
-            }
-        }
-        return -1;
+        return token_id(text_key);
     };
     tok.bos = id_from("bos_token_id", "bos_token");
-    tok.eos = id_from("eos_token_id", "eos_token");
+    // BitNet 2B4T's tokenizer ends a chat turn at eot_id, while config.json names end_of_text.
+    tok.eos = arch == "bitnet" ? token_id("eos_token") : -1;
+    if (tok.eos < 0) tok.eos = id_from("eos_token_id", "eos_token");
     tok.unk = id_from("unk_token_id", "unk_token");
     tok.pad = id_from("pad_token_id", "pad_token");
     // "Add BOS" comes from tokenizer_config.json when it says so, and otherwise from the architecture: llama.cpp
@@ -1037,7 +1043,7 @@ void load_tokenizer(const fs::path& dir, const json& cfg, Tokenizer& tok, const 
     // engine#3857 slice 11: measured, not guessed -- the pin picks this by hashing GLM-4.6's own tokenizer
     // (conversion/base.py get_vocab_base_pre: a1336059… -> "glm4", base.py:1872).
     else if (arch == "glm4moe") tok.pre = "glm4";
-    else if (arch == "llama")
+    else if (arch == "llama" || arch == "bitnet")
         tok.pre = std::find(tok.tokens.begin(), tok.tokens.end(), "<|begin_of_text|>") != tok.tokens.end() ? "llama-bpe"
                                                                                                           : "default";
 }
@@ -1441,6 +1447,12 @@ std::string metadata_block(const Ctx& c, const Tokenizer& tok, const std::string
         GgufWriter kw(kvs);
         const std::string a = arch->arch;
         kw.kv_str("general.architecture", a);
+        if (a == "bitnet" && c.cfg.contains("hidden_act") && !c.cfg.at("hidden_act").is_null()) {
+            const auto act = c.cfg.at("hidden_act").get<std::string>();
+            if (act != "relu2" && act != "silu")
+                throw std::runtime_error("unsupported BitNet hidden activation " + act);
+            kw.kv_str("bitnet.hidden_activation", act);
+        }
         kw.kv_str("general.name", name);
         kw.kv_u32("general.file_type", file_type);
         kw.kv_u32("general.quantization_version", 2);
@@ -1541,7 +1553,11 @@ std::string metadata_block(const Ctx& c, const Tokenizer& tok, const std::string
         if (tok.pad >= 0) kw.kv_u32("tokenizer.ggml.padding_token_id", static_cast<uint32_t>(tok.pad));
         kw.kv_bool("tokenizer.ggml.add_bos_token", tok.add_bos);
         kw.kv_bool("tokenizer.ggml.add_eos_token", tok.add_eos);
-        if (!tok.from_vocab_json && traits.bpe_keys) {
+        if (a == "bitnet") {
+            if (c.tcfg.contains("clean_up_tokenization_spaces") && c.tcfg["clean_up_tokenization_spaces"].is_boolean())
+                kw.kv_bool("tokenizer.ggml.clean_spaces", c.tcfg["clean_up_tokenization_spaces"].get<bool>());
+            kw.kv_bool("tokenizer.ggml.add_sep_token", false);
+        } else if (!tok.from_vocab_json && traits.bpe_keys) {
             kw.kv_bool("tokenizer.ggml.clean_spaces", false);
             kw.kv_bool("tokenizer.ggml.normalizer.nfc", true);
         }
@@ -2899,7 +2915,7 @@ Result convert(const Options& opts) {
 
         // engine#3858: one element of the checkpoint's own type as f32. FP8 stays exact; the
         // weight's scale is applied by the caller, per row.
-        auto decode = [&](uint64_t k) -> float {
+        auto raw_decode = [&](uint64_t k) -> float {
             if (p.in_dtype == "F32") {
                 float v;
                 std::memcpy(&v, s + k * 4, 4);
@@ -2919,6 +2935,21 @@ Result convert(const Options& opts) {
             if (p.in_dtype == "I8")
                 return static_cast<float>(static_cast<int8_t>(s[k])) - p.zp;
             return fp8_e4m3_to_f32(static_cast<uint8_t>(s[k]));
+        };
+        // Match BitNet weight_quant on floating linear projections only.
+        const bool ternary = std::string_view(arch->arch) == "bitnet" && dims.size() == 2 &&
+                             p.gguf_name.rfind("blk.", 0) == 0;
+        float inverse = 1.0f;
+        if (ternary) {
+            if (!n_elem || p.qr || p.scale || (p.in_dtype != "F32" && p.in_dtype != "F16" && p.in_dtype != "BF16"))
+                throw std::runtime_error("expected floating BitNet projection " + p.gguf_name);
+            double sum = 0;
+            for (uint64_t k = 0; k < n_elem; ++k) sum += std::abs(raw_decode(k));
+            inverse = 1.0f / std::max(static_cast<float>(sum / n_elem), 1e-5f);
+        }
+        auto decode = [&](uint64_t k) -> float {
+            const float value = raw_decode(k);
+            return ternary ? std::clamp(std::nearbyint(value * inverse), -1.0f, 1.0f) / inverse : value;
         };
         auto scale_of_row = [&](uint64_t r) -> float {
             return p.scale == nullptr ? 1.0f : read_f32(p.scale, p.scale_n == 1 ? 0 : r);
@@ -3113,7 +3144,7 @@ Result convert(const Options& opts) {
             continue;
         }
 
-        if (p.in_dtype == p.out_dtype && p.scale == nullptr) {
+        if (!ternary && p.in_dtype == p.out_dtype && p.scale == nullptr) {
             w.raw(src, src_bytes);
         } else {
             std::vector<char> out(static_cast<size_t>(n_elem) * out_elem);

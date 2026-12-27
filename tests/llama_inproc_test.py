@@ -451,11 +451,48 @@ def main(argv):
                   f"status {status} tokens_predicted {body.get('tokens_predicted')!r}")
             check(body.get("tokens_predicted", 0) > 0 and body.get("tokens_evaluated", 0) > 0,
                   "/completion reports its counters", f"{body!r}")
-            # A gap must be LOUD: a client that asks to stream gets a message, not a body shaped like a stream.
-            status, body = post("/v1/completions", {"prompt": "x", "stream": True})
-            msg = (body.get("error") or {}).get("message", "")
-            check(status == 400 and "stream" in msg,
-                  "a streamed /v1/completions is refused with a message rather than answered", f"{status} {msg!r}")
+            def raw_stream(**options):
+                payload = dict(prompt="2 + 2 =", max_tokens=12, temperature=0, stream=True)
+                payload.update(options)
+                code, headers, raw = small2.request("/v1/completions", payload)
+                check(code == 200 and headers.get("content-type", "").startswith("text/event-stream"),
+                      "raw completions use SSE", f"{code} {raw[:100]!r}")
+                if code != 200:
+                    return []
+                parts = raw.decode("utf-8").split("\n\n")
+                check(parts[-2:] == ["data: [DONE]", ""] and raw.count(b"data: [DONE]") == 1,
+                      "exactly one final DONE event", f"{raw[-80:]!r}")
+                chunks = [json.loads(line[6:]) for line in parts[:-2] if line.startswith("data: ")]
+                check(len({c["id"] for c in chunks}) == 1 and all(
+                    c["object"] == "text_completion" and c["model"] == "tiny-inproc" and c["created"] > 0
+                    for c in chunks), "stable OpenAI completion envelope", f"{chunks[:1]!r}")
+                return chunks
+
+            _, reference = post("/v1/completions", {"prompt": "2 + 2 =", "max_tokens": 12, "temperature": 0})
+            chunks = raw_stream()
+            if chunks:
+                choices = [c["choices"][0] for c in chunks]
+                check(len(choices) > 2 and all(c.get("usage") is None for c in chunks),
+                      "multiple text chunks without unsolicited usage", f"{len(chunks)} chunks")
+                check(all(c["finish_reason"] is None and c["index"] == 0 and c["logprobs"] is None
+                          for c in choices[:-1]) and choices[-1]["finish_reason"] == "length",
+                      "only the terminal chunk reports the length limit", f"{choices!r}")
+                check("".join(c["text"] for c in choices) == reference["choices"][0]["text"],
+                      "streamed text matches greedy JSON", f"{choices!r}")
+            counted = raw_stream(stream_options={"include_usage": True})
+            if counted:
+                check(counted[-1]["choices"] == [] and counted[-1]["usage"] == reference["usage"]
+                      and counted[-2]["choices"][0]["finish_reason"] == "length"
+                      and all(c["usage"] is None for c in counted[:-1]),
+                      "one final usage chunk after finish and before DONE", f"{counted[-2:]!r}")
+            for options in ({"stream_options": []}, {"stream_options": {"include_usage": 1}},
+                            {"max_tokens": 0}, {"stop": [""]}, {"prompt": "x" * 3000}):
+                code, error = post("/v1/completions", dict({"prompt": "x", "stream": True}, **options))
+                check(code == 400 and bool(error.get("error", {}).get("message")),
+                      "invalid streaming input returns JSON before SSE starts", f"{code} {str(error)[:100]}")
+            code, error = post("/completion", {"prompt": "x", "stream": True})
+            check(code == 400 and "stream" in error["error"]["message"],
+                  "legacy completion still rejects streaming", f"{code} {error!r}")
             status, body = post("/v1/completions", {"prompt": ["a", "b"]})
             msg = (body.get("error") or {}).get("message", "")
             check(status == 400 and "one prompt per request" in msg,
@@ -470,6 +507,11 @@ def main(argv):
                   "a greedy run produces text for the stop arm to key on", f"status {status} text {ref_text!r}")
             if ref_text:
                 first = ref_text[0]
+                stopped = raw_stream(stop=[ref_text[:2]])
+                if stopped:
+                    check(all(not c["choices"][0]["text"] for c in stopped)
+                          and stopped[-1]["choices"][0]["finish_reason"] == "stop",
+                          "a stop spanning pieces never reaches the client", f"{stopped!r}")
                 status, body = post("/completion", {"prompt": "2 + 2 =", "n_predict": 12,
                                                     "temperature": 0, "stop": [first]})
                 check(status == 200 and body.get("content") == "" and body.get("stop") is True,
@@ -481,7 +523,7 @@ def main(argv):
                 check(status == 200 and choice.get("finish_reason") == "stop",
                       "a stop string is finish_reason stop on the OpenAI shape", f"{choice!r}")
             # Fields that would CHANGE the answer are refused with a message, not silently dropped -- the same rule as
-            # stream and the prompt array. cache_prompt is the exception: it can only cost speed here (the memory is
+            # the prompt array. cache_prompt is the exception: it can only cost speed here (the memory is
             # cleared per request), so it is accepted, and that asymmetry is deliberate.
             for payload, needle, label in (
                 ({"prompt": "x", "grammar": 'root ::= "a"'}, "grammar", "grammar"),

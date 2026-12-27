@@ -2364,6 +2364,27 @@
     }
    }
   },
+  "kingjones777/Gemma-4-26B-A4B-it-ROCmFP4-GGUF": {
+   "commit": "48f2f3b290d121a1014f87879d02681fc944a0cf",
+   "pinned": "2026-12-27",
+   "used_for": [
+    "Lemonade Gemma-4-26B-A4B-it-ROCmFP4, native vision and packed HRX expert measurements (#3849)"
+   ],
+   "files": {
+    "gemma-4-26B-A4B-it-Q4_0_ROCMFP4_FAST_COHERENT.gguf": {
+     "oid": "df4ae1be22c06e6c07e22b265f46958844d9c42e0305749b77e9faa86faa953c",
+     "size": 13674256864,
+     "lfs": true,
+     "template_sha256": "845f1ee48e39fc942fe190da9df6a1c5db229e17a96ea08966ad1c9274e73d1b"
+    },
+    "mmproj-BF16.gguf": {
+     "oid": "41926ed5f1403cf5add23b0684992805ea6f97253096132e769e65646b8cef9d",
+     "size": 1194828256,
+     "lfs": true,
+     "template_sha256": null
+    }
+   }
+  },
   "microsoft/phi-4-gguf": {
    "commit": "6edc2ef6664b739a8e11e62f2672ff6afe0c15ac",
    "pinned": "2026-11-05",
@@ -2783,6 +2804,34 @@
      "size": 25054688704,
      "lfs": true,
      "template_sha256": "7940f4ffa3275c36caa4a582f845aaad79da11018b3961e8fbcad6ae29733466"
+    }
+   }
+  },
+  "unsloth/gemma-4-26B-A4B-it-GGUF": {
+   "commit": "c099eb48e663fd284577b04978a94ffccb261841",
+   "pinned": "2026-12-27",
+   "used_for": [
+    "BF16 reference shards and UD-Q4_K_M candidate for Gemma 4 26B A4B IT quality measurements (#3847)",
+    "Lemonade Gemma-4-26B-A4B-it-GGUF and Gemma-4-26B-A4B-it-MTP-GGUF main weights"
+   ],
+   "files": {
+    "BF16/gemma-4-26B-A4B-it-BF16-00001-of-00002.gguf": {
+     "oid": "56fb42adfb78ab308cd81675bc0f6ce4d4f3d9cccfbff4e9b053713eed976374",
+     "size": 49923215552,
+     "lfs": true,
+     "template_sha256": "845f1ee48e39fc942fe190da9df6a1c5db229e17a96ea08966ad1c9274e73d1b"
+    },
+    "BF16/gemma-4-26B-A4B-it-BF16-00002-of-00002.gguf": {
+     "oid": "c79ca03db75b9a8644cf7dca80c248f4957324410547a88cfb5b0c07875516da",
+     "size": 581922272,
+     "lfs": true,
+     "template_sha256": null
+    },
+    "gemma-4-26B-A4B-it-UD-Q4_K_M.gguf": {
+     "oid": "f2c28b3dc4776931ac6f879e11f203dec637ea0f14267a86ec8f6165f63f293f",
+     "size": 16947541728,
+     "lfs": true,
+     "template_sha256": "845f1ee48e39fc942fe190da9df6a1c5db229e17a96ea08966ad1c9274e73d1b"
     }
    }
   },

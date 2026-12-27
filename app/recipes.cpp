@@ -47,6 +47,7 @@ struct FlagSpelling { const char* flag; const char* long_flag; const char* env; 
 constexpr FlagSpelling kFlagSpellings[] = {
     {"-ub", "--ubatch-size", "LLAMA_ARG_UBATCH"},
     {"-b", "--batch-size", "LLAMA_ARG_BATCH"},
+    {"-lm", "--load-mode", "LLAMA_ARG_LOAD_MODE"},
 };
 
 bool env_has(const std::vector<std::string>& env, const std::string& name) {

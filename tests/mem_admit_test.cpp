@@ -37,7 +37,7 @@ namespace {
 
 struct Gguf {
     std::string b;
-    uint64_t n_kv = 0;
+    uint64_t n_kv = 0, n_tensors = 0;
     template <class T> void raw(T v) { b.append(reinterpret_cast<const char*>(&v), sizeof v); }
     void str(const std::string& s) { raw<uint64_t>(s.size()); b += s; }
     Gguf& u32(const std::string& k, uint32_t v) { str(k); raw<uint32_t>(4); raw(v); ++n_kv; return *this; }
@@ -60,11 +60,15 @@ struct Gguf {
         ++n_kv;
         return *this;
     }
+    Gguf& tensor(const std::string& name, uint64_t elems, uint32_t type) {
+        str(name); raw<uint32_t>(1); raw(elems); raw(type); raw<uint64_t>(0);
+        ++n_tensors;
+        return *this;
+    }
     std::string write(const std::string& path, uint64_t size = 0) const {
         {
             std::ofstream f(path, std::ios::binary);
             const uint32_t magic = 0x46554747u, version = 3;
-            const uint64_t n_tensors = 0;
             f.write(reinterpret_cast<const char*>(&magic), 4);
             f.write(reinterpret_cast<const char*>(&version), 4);
             f.write(reinterpret_cast<const char*>(&n_tensors), 8);
@@ -203,6 +207,54 @@ int main() {
     Gguf().s("general.architecture", "qwen3").write(d + "/big-00001-of-00002.gguf", 3ull << 30);
     Gguf().write(d + "/big-00002-of-00002.gguf", 2ull << 30);
     expect("shards add up", admit::file_bytes(d + "/big-00001-of-00002.gguf") == (5ull << 30));
+
+    // Lemonade rocmfpx (engine#3849): 2^20 blocks of each type, across two shards.
+    // F16 uses 64 bytes per block instead of 18 (type 100) or 17 (type 101).
+    {
+        const auto fp4 = Gguf().s("general.architecture", "qwen3").u32("qwen3.context_length", 8192)
+            .tensor("a", 32 * admit::kMiB, 100)
+            .write(d + "/fp4-00001-of-00002.gguf", 19 * admit::kMiB);
+        Gguf().tensor("b", 32 * admit::kMiB, 101).write(d + "/fp4-00002-of-00002.gguf", 18 * admit::kMiB);
+        admit::Need packed, expanded;
+        admit::add_llama_server(packed, {"llama-server", "-m", fp4});
+        admit::add_llama_server(expanded, {"llama-server", "-m", fp4, "--dequant-rocmfp4", "f16"});
+        expect("F16 materialisation replaces packed bytes on every shard",
+               expanded.total == packed.total + 93 * admit::kMiB);
+        const std::vector<std::string> both{"llama-server", "-m", fp4, "-md", fp4, "--dequant-rocmfp4", "f16"};
+        admit::Need both_full, mixed_target, packed_target;
+        admit::add_llama_server(both_full, both);
+        admit::add_llama_server(mixed_target, both, false, 47 * admit::kMiB);
+        admit::add_llama_server(packed_target, both, false, 0);
+        expect("mixed target replaces its F16 price once and retains independent draft expansion",
+               mixed_target.total + 46 * admit::kMiB == both_full.total);
+        expect("zero target surcharge is distinct from a missing plan",
+               packed_target.total + 93 * admit::kMiB == both_full.total);
+        auto delta = [](std::vector<std::string> args) {
+            admit::Need before, after;
+            admit::add_llama_server(before, args);
+            args.insert(args.end(), {"--dequant-rocmfp4", "f16"});
+            admit::add_llama_server(after, args);
+            return after.total - before.total;
+        };
+        expect("target and separately loaded draft each expand",
+               delta({"llama-server", "-m", fp4, "-md", fp4}) == 186 * admit::kMiB);
+        expect("only the external draft expands when the target is plain",
+               delta({"llama-server", "-m", qwen3, "--model-draft", fp4}) == 93 * admit::kMiB);
+        expect("a plain draft adds no expansion",
+               delta({"llama-server", "-m", fp4, "-md", qwen3}) == 93 * admit::kMiB);
+        expect("own-head MTP shares expanded weights",
+               delta({"llama-server", "-m", fp4, "--spec-type", "draft-mtp"}) == 93 * admit::kMiB);
+        sysinfo::Memory box{};
+        box.has_meminfo = true;
+        box.mem_available = packed.total + 32 * admit::kMiB;
+        expect("a box that fits only the packed model refuses the F16 load",
+               admit::judge(packed, box, 0).fits && !admit::judge(expanded, box, 0).fits);
+        box.has_gtt = true;
+        box.mem_available = box.gtt_total = 32 * admit::kGiB;
+        const auto ctx = admit::default_ctx({"llama-server", "-m", fp4, "--device", "HRX0",
+                                             "--dequant-rocmfp4", "f16"}, box);
+        expect("default HRX context uses the same expanded weight budget", ctx.need_model == packed.total + 93 * admit::kMiB);
+    }
 
     // a llama-server command line: the device decides what an unset context means
     admit::Need hrx, cpu, drafted;
@@ -395,6 +447,25 @@ int main() {
         // the 32 GB machine keeps 262144: 5.88 GiB plus the 1 GiB reserve plus the program cache's 4 GiB fits there
         expect("32 GB machine (GTT 16 GiB, 26 GiB available): the model's own context stands",
                admit::default_ctx(serve_argv, machine(16, 26)).ctx == 0);
+        {
+            constexpr uint64_t extra = 6ull << 30;
+            const auto box = machine(16, 26);
+            const auto c = admit::default_ctx(serve_argv, box, admit::kDefaultCtxFloor, false, extra);
+            admit::Need base, adjusted;
+            admit::add_llama_server(base, serve_argv);
+            admit::add_llama_server(adjusted, serve_argv, false, extra);
+            expect("conversion and tie charged once", adjusted.total == base.total + extra);
+            expect("default context uses adjusted weight cost", c.need_model == adjusted.total && c.ctx > 0);
+            auto args = serve_argv;
+            args.insert(args.end(), {"-c", std::to_string(c.ctx + 256)});
+            admit::Need prior;
+            admit::add_llama_server(prior, args, false, extra);
+            const auto retry = admit::preflight_reprice(args, box, admit::kDefaultCtxFloor, true, true, extra);
+            admit::Need final_cost;
+            admit::add_llama_server(final_cost, args, false, extra);
+            expect("preflight retains surcharge through retry", retry.changed && retry.need_before == prior.total &&
+                   retry.need_after == final_cost.total);
+        }
         struct Case { const char* what; sysinfo::Memory mm; };
         const Case cases[] = {
             { "16 GB machine (GTT 8 GiB, 11 GiB available)", machine(8, 11) },

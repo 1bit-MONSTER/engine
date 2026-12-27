@@ -207,6 +207,12 @@
 extern char** environ;
 #endif
 
+#if defined(ONEBIT_LLAMA_EMBED) && defined(__ELF__)
+// Optional symbol supplied by the integrated loader. An older shared library
+// must never get the packed discount just because an environment flag was set.
+extern "C" bool llama_hrx_packed_experts_v1(void) __attribute__((weak));
+#endif
+
 namespace onebit {
 
 namespace {
@@ -1521,6 +1527,7 @@ inline void set_port_arg(std::vector<std::string>& argv, int port) {
 constexpr int kPortTakenRetries = 2;
 
 struct Launch {
+    std::optional<uint64_t> weight_extra; // same plan for default context, preflight retries and final admission
     std::string device;
     int port = 0;
     std::vector<std::string> argv, env;
@@ -2490,33 +2497,56 @@ Launch launch_for(const Options& o, const std::string& device, int child_port) {
         // engine#3590: an explicit --device cpu keeps the HRX runtime from starting (it opened /dev/kfd with nothing
         // offloaded). Only when asked for by name: auto's CPU fallback is unchanged. A value the caller set wins.
         if (device == "cpu" && o.device == "cpu") env.push_back("GGML_HRX_DISABLE=1");
-        // engine#3851: a checkpoint that ships ROCmFP4 tensors (ggml types 100/101) has a dequantiser and no
-        // vec_dot, so the pinned loader refuses it by name unless it is told to materialise those tensors while
-        // loading. Before this, `1bit serve` on one of Lemonade's three rocmfpx rows (or a ROCmFP4 repo of that
-        // family) died in the child's load pointing at a flag serve had no way to pass. The types are lossy well
-        // below the bar this engine refuses silently, so they load and say how far below it they are (fork #581
-        // measured both; docs/serve.md "ROCmFP4"). The hybrid route reaches here too, through its recursion.
+        // The target and an external drafter inherit the same loader options.
         const auto fp4 = gguf_rocmfp4_use(o.model);
-        if (fp4.ok && (fp4.tensors100 || fp4.tensors101)) {
+        const auto& draft_path = o.mtp.empty() ? o.dflash : o.mtp;
+        const auto draft_fp4 = draft_path.empty() ? RocmFp4Use{} : gguf_rocmfp4_use(draft_path);
+        // The pinned loader decides whether to disable mmap before opening shard two.
+        // Without a writable destination a later-only F16 conversion aborts (engine#3849).
+        const bool fp4_no_mmap = fp4.late_only || draft_fp4.late_only;
+        for (const auto* use : {&fp4, &draft_fp4}) {
+            if (!use->ok && (use->split || use->tensors100 || use->tensors101))
+                throw std::runtime_error("incomplete GGUF tensor directory, cannot estimate memory");
+        }
+        if (fp4.present() || draft_fp4.present()) {
             argv.insert(argv.end(), {"--dequant-rocmfp4", "f16"});
-            std::fprintf(stderr,
-                         "1bit serve: warning: %s carries ROCmFP4 tensors (ggml type 100 x%llu, 101 x%llu), which no "
-                         "backend can multiply: they are materialised as F16 while loading (--dequant-rocmfp4 f16), "
-                         "%.1f GiB more resident than the file, and the loader refuses a load that would not fit "
-                         "(engine#3851, docs/serve.md)\n",
-                         o.model.c_str(), static_cast<unsigned long long>(fp4.tensors100),
-                         static_cast<unsigned long long>(fp4.tensors101),
-                         static_cast<double>(fp4.extra_bytes()) / (1u << 30));
+            if (fp4_no_mmap) {
+                argv.insert(argv.end(), {"--load-mode", "none"});
+                std::fprintf(stderr, "1bit serve: ROCmFP4 begins in a later shard, using --load-mode none "
+                                     "for writable F16 tensors\n");
+            }
+            auto report_fp4 = [&](const std::string& path, const RocmFp4Use& use, bool target) {
+                if (!use.present()) return;
+                const auto header = admit::read_gguf_header(path);
+                bool mixed = false;
+#if defined(ONEBIT_LLAMA_EMBED) && defined(__ELF__)
+                const char* strict = std::getenv("GGML_HRX_STRICT");
+                const bool strict_hrx = strict ? std::strcmp(strict, "1") == 0 : strict_for(placement_strict(o), device);
+                const auto layers = header.get("block_count", 0);
+                // This HRX launch names HRX0 alone and sets -ngl 99 (including the output layer).
+                mixed = target && want_embed && device == "hrx" && strict_hrx && layers > 0 && layers < 99 &&
+                        admit::env_nonempty("LLAMA_HRX_PACKED_EXPERTS") == "1" &&
+                        llama_hrx_packed_experts_v1 && llama_hrx_packed_experts_v1();
+#endif
+                const auto budget = use.budget(mixed, device == "hrx" && header.arch == "gemma4");
+                if (target) l.weight_extra = budget.extra();
+                std::fprintf(stderr,
+                             "1bit serve: warning: %s carries ROCmFP4 tensors (ggml type 100 x%llu, 101 x%llu), "
+                             "budgeting %llu packed and %llu F16 (--dequant-rocmfp4 f16), "
+                             "+%.2f GiB conversion and +%.2f GiB tied weights (engine#3851, docs/serve.md)\n",
+                             path.c_str(), static_cast<unsigned long long>(use.tensors100),
+                             static_cast<unsigned long long>(use.tensors101),
+                             static_cast<unsigned long long>(budget.retained),
+                             static_cast<unsigned long long>(budget.converted),
+                             double(budget.expansion) / admit::kGiB, double(budget.tied) / admit::kGiB);
+            };
+            report_fp4(o.model, fp4, true);
+            report_fp4(draft_path, draft_fp4, false);
             std::fprintf(stderr,
                          "1bit serve: warning: those types are below this engine's 95 %% same-top-1 bar: 87.4 %% (type "
                          "100) and 72.3 %% (type 101) of the Q8_0 top-1 tokens survive on qwen2.5-0.5b over 32,768 "
                          "wikitext-2 positions, mean KLD 0.059 / 0.218, PPL 16.02 / 18.93 against 15.27 (fork #581); a "
                          "Q4_0 or Q4_K_M file of the same model is the better choice\n");
-            // shortcut: the "Will it fit?" line prices the file, not the F16 weights, because that estimate
-            // (app/mem_admit.h) reads only the metadata and the file size. For these files it is therefore optimistic,
-            // and the authoritative refusal is the loader's own (it counts every tensor, a KV estimate and the memory
-            // cgroup). Price the materialisation in mem_admit if a ROCmFP4 checkpoint ever becomes something the
-            // catalogue serves; today it is three files nobody ships.
         }
         if (o.ctx_size > 0) { argv.push_back("-c"); argv.push_back(std::to_string(o.ctx_size)); }
         if (!o.flash_attn.empty()) {
@@ -2571,7 +2601,7 @@ Launch launch_for(const Options& o, const std::string& device, int child_port) {
             // selected in a server at all. Default unchanged (mmap when the operator has not asked for something
             // else); setting LLAMA_ARG_LOAD_MODE=none in the environment now reaches the child, with the GTT cost
             // that implies documented beside the measurement.
-            if (std::getenv("LLAMA_ARG_LOAD_MODE") == nullptr) {
+            if (!fp4_no_mmap && std::getenv("LLAMA_ARG_LOAD_MODE") == nullptr) {
                 argv.insert(argv.end(), {"--load-mode", "mmap"});
             }
 #endif
@@ -2814,7 +2844,7 @@ static admit::CtxChoice hrx_apply_default_ctx(Launch& l, const Options& o, const
         // --ctx-size always wins: name it so default_ctx leaves the command line alone (it returns 0 on -c)
         if (o.ctx_size > 0) { priced.push_back("-c"); priced.push_back(std::to_string(o.ctx_size)); }
     }
-    const admit::CtxChoice c = admit::default_ctx(priced, box_memory, admit::kDefaultCtxFloor, /*device_is_hrx=*/true);
+    const admit::CtxChoice c = admit::default_ctx(priced, box_memory, admit::kDefaultCtxFloor, /*device_is_hrx=*/true, l.weight_extra);
     if (c.ctx > 0) {
         if (l.inproc) l.ctx = c.ctx;
         else { l.argv.push_back("-c"); l.argv.push_back(std::to_string(c.ctx)); }
@@ -4808,7 +4838,7 @@ int serve_child(const Options& given) {
             if (b.inproc || !b.through.empty() || b.device.rfind("hrx", 0) != 0) return;
             const admit::PreflightChoice pc = admit::preflight_reprice(b.argv, box_memory, admit::kDefaultCtxFloor,
                                                                       /*allow_ctx_demote=*/o.ctx_size == 0,
-                                                                      /*ubatch_from_recipe=*/b.recipe_ubatch);
+                                                                      /*ubatch_from_recipe=*/b.recipe_ubatch, b.weight_extra);
             if (!pc.changed) return;
             if (pc.action == admit::PreflightAction::drafter) b.mtp = false;
             if (!pc.line.empty()) std::fprintf(stderr, "1bit serve: memory: %s", pc.line.c_str());
@@ -4850,7 +4880,7 @@ int serve_child(const Options& given) {
                 // `--device HRX0`, so the estimate is not judged as an HRX load (review of #4695)
                 admit::add_llama_server(need, l->argv);
             } else if (l->device.rfind("hrx", 0) == 0 || l->device.rfind("cpu", 0) == 0) {
-                admit::add_llama_server(need, l->argv);
+                admit::add_llama_server(need, l->argv, false, l->weight_extra);
             }
         const admit::Verdict v = admit::judge(need, box_memory);
         if (!need.parts.empty() && v.checked) {
@@ -5988,6 +6018,12 @@ int serve_child(const Options& given) {
             // placement report and nothing for either flag to check.
             std::fprintf(stderr, "1bit serve: %s: no HRX backend in this run, nothing to check\n",
                          o.strict == StrictDevice::On ? "--strict-device" : "--placement-report");
+        else if (!report && std::all_of(backends.begin(), backends.end(), [&](const Launch& b) {
+                     return on_device(b) != "hrx" || b.embed || b.inproc;
+                 }))
+            // Only child stderr goes through backend_line(). Embedded HRX writes
+            // placement_observer directly to the process log, including after readiness.
+            std::fprintf(stderr, "1bit serve: HRX placement: see placement_observer in the in-process backend log\n");
         else if (!report)
             // both --placement-report and --strict-device pass GGML_HRX_REPORT=2 and -lv 4, so a missing
             // line means the backend never spoke, not that the verbosity was wrong

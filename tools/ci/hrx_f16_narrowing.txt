@@ -71,7 +71,11 @@
 loom-libs/motifs/attention/rmsnorm_neox_cache_f16.loom	3
 loom-libs/motifs/bf16_f16.loom	1
 loom-libs/motifs/copy/convert_f32_f16.loom	2
-loom-libs/motifs/dequant.loom	24
+# llama.cpp 16f800115 adds one bounded weight conversion in ggml_mmid_rocmfp4_read4.
+# The signed code magnitude is at most 10 and the half-scaled UE4M3 factor is at most 224.
+# Nonzero products span 2^-10 through 2240 with at most eight significant binary digits.
+# All 16 codes x 256 scale bytes round-trip exactly through f16, including reserved scales mapped to zero.
+loom-libs/motifs/dequant.loom	25
 loom-libs/motifs/dequant_1bit.loom	5
 loom-libs/motifs/dequant_prism.loom	2
 loom-libs/motifs/f32_f16.loom	1

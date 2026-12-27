@@ -19,6 +19,9 @@
 #include <fstream>
 #include <string>
 #include <vector>
+#include <map>
+#include <array>
+#include <stdexcept>
 
 namespace onebit {
 
@@ -267,15 +270,63 @@ inline bool gguf_has_tensors(const std::string& path, const std::vector<std::str
 }
 
 // Tensors of ggml types 100 and 101 in this GGUF: ROCmFP4 and its _FAST variant (32 weights in 16 bytes of 4-bit
-// codes plus a 2- or 1-byte E4M3 scale). They have a dequantiser and no vec_dot, so the pinned loader refuses such
-// a file by name unless it is asked to materialise the tensors while loading (--dequant-rocmfp4 f16, engine#3851).
+// codes plus a 2- or 1-byte E4M3 scale). The portable path materialises these tensors as F16 during loading
+// (--dequant-rocmfp4 f16, engine#3851).
 // Reads the header and the tensor directory only. `ok` is false when the directory could not be read to the end, so
 // a caller deciding whether a file HAS such tensors does not read a failed read as "it has none".
+struct RocmFp4Budget {
+    uint64_t retained = 0, converted = 0, expansion = 0, tied = 0;
+    uint64_t extra() const { return expansion + tied; }
+};
+
 struct RocmFp4Use {
+    struct Tensor {
+        uint32_t type = 0;
+        std::array<uint64_t, 4> ne{1, 1, 1, 1};
+        uint64_t elements = 1;
+    };
+    std::map<std::string, Tensor> relevant; // includes scales in later shards
+
+    RocmFp4Budget budget(bool mixed, bool duplicate_embedding) const {
+        RocmFp4Budget b;
+        if (!ok || !elements) return b;
+        for (const auto& [name, t] : relevant) {
+            if (t.type != 100 && t.type != 101) continue;
+            const auto& d = t.ne;
+            // Mirror llama_model_loader::prepare_rocmfp4_load and rocmfp4_expert_shape.
+            if (mixed && name.size() >= 12 && name.compare(name.size()-12, 12, "_exps.weight") == 0 &&
+                d[0] >= 32 && d[0] <= 32768 && d[0] % 32 == 0 && d[1] <= 262144 && d[2] <= 512 && d[3] == 1) {
+                const auto base = name.substr(0, name.size()-7);
+                const auto scale = relevant.find(base + ".scale");
+                if (!relevant.count(base + ".input_scale") &&
+                    (scale == relevant.end() || (scale->second.type == 0 &&
+                     scale->second.ne == std::array<uint64_t, 4>{d[2], 1, 1, 1}))) {
+                    ++b.retained;
+                    continue;
+                }
+            }
+            ++b.converted;
+            b.expansion += 2 * t.elements - t.elements / 32 * (t.type == 100 ? 18 : 17);
+        }
+        const auto token = relevant.find("token_embd.weight");
+        if (duplicate_embedding && !relevant.count("output.weight") && token != relevant.end()) {
+            const auto& t = token->second;
+            // Gemma 4 places the tied output on HRX and keeps input embeddings on host.
+            if (t.elements > UINT64_MAX/8) throw std::overflow_error("embedding size overflow");
+            if (t.type == 14) b.tied = t.elements / 256 * 210; // Q6_K
+            else if (t.type == 1 || t.type == 30 || t.type == 100 || t.type == 101) b.tied = t.elements * 2;
+            else b.tied = t.elements * 4; // F32 or a conservative bound for other quantizations
+        }
+        return b;
+    }
+
     uint64_t tensors100 = 0, tensors101 = 0;
     uint64_t elements = 0;      // weights in those tensors
     uint64_t packed_bytes = 0;  // what the file holds for them: 18 or 17 bytes per 32 weights
     bool ok = false;            // every shard read, and its tensor directory was read to the end
+    bool split = false;        // declared or inferred multi-shard model
+    bool late_only = false;    // the first shard contains no ROCmFP4, but a later shard does
+    bool present() const { return ok && (tensors100 || tensors101); }
     // What --dequant-rocmfp4 f16 makes them hold: 2 bytes per weight instead of the packed codes.
     uint64_t f16_bytes() const { return 2 * elements; }
     uint64_t extra_bytes() const { return f16_bytes() > packed_bytes ? f16_bytes() - packed_bytes : 0; }
@@ -292,16 +343,26 @@ inline bool gguf_rocmfp4_scan(const std::string& path, RocmFp4Use& use) {
         // tensor_info: name, n_dims, dims[n_dims], type, offset
         uint64_t len = 0, ne = 1;
         uint32_t n_dims = 0, type = 0;
-        bool bad = !rd(&len, 8) || len > (1u << 20) || !f.ignore(static_cast<std::streamsize>(len)) ||
-                   !rd(&n_dims, 4) || n_dims > 8;
-        for (uint32_t d = 0; !bad && d < n_dims; ++d) {
-            uint64_t dim = 0;
-            bad = !rd(&dim, 8);
-            ne *= bad ? 0 : dim;
+        if (!rd(&len, 8) || len > (1u << 20)) return false;
+        std::string name(len, '\0');
+        if (!rd(name.data(), len) || !rd(&n_dims, 4) || !n_dims || n_dims > 4) return false;
+        RocmFp4Use::Tensor tensor;
+        for (uint32_t d = 0; d < n_dims; ++d) {
+            auto& dim = tensor.ne[d];
+            if (!rd(&dim, 8) || !dim) return false;
+            if (ne > UINT64_MAX / dim) throw std::overflow_error("GGUF tensor size overflow");
+            ne *= dim;
         }
-        bad = bad || !rd(&type, 4) || !f.ignore(8);
-        if (bad) return false;
+        uint64_t offset;
+        if (!rd(&type, 4) || !rd(&offset, 8)) return false;
+        if (type == 100 || type == 101 || name == "token_embd.weight" || name == "output.weight" ||
+            name.find("_exps.") != std::string::npos) {
+            tensor.type = type;
+            tensor.elements = ne;
+            if (!use.relevant.emplace(name, tensor).second) return false;
+        }
         if (type == 100 || type == 101) {
+            if (ne > UINT64_MAX / 8 - use.elements) throw std::overflow_error("ROCmFP4 size overflow");
             ++(type == 100 ? use.tensors100 : use.tensors101);
             use.elements += ne;
             // 18 bytes per 32 weights for type 100, 17 for _FAST; ne is a multiple of 32 in practice
@@ -499,12 +560,17 @@ inline long long gguf_int(const std::string& path, const std::string& key) {
 inline RocmFp4Use gguf_rocmfp4_use(const std::string& path) {
     RocmFp4Use use;
     const auto shards = gguf_shards(path);
-    bool unknown = false;
-    for (const auto& shard : shards) {
-        if (!gguf_rocmfp4_scan(shard, use)) unknown = true;
+    bool unknown = false, first_has_fp4 = false;
+    use.split = shards.size() > 1;
+    for (size_t i = 0; i < shards.size(); ++i) {
+        if (!gguf_rocmfp4_scan(shards[i], use)) unknown = true;
+        const auto count = gguf_int(shards[i], "split.count");
+        if (count > 1) use.split = true;
+        if (count > 0 && uint64_t(count) != shards.size()) unknown = true;
+        if (i == 0) first_has_fp4 = use.tensors100 || use.tensors101;
     }
-    if (shards.size() == 1 && gguf_int(path, "split.count") > 1) unknown = true;
     use.ok = !unknown;
+    use.late_only = use.present() && !first_has_fp4;
     return use;
 }
 

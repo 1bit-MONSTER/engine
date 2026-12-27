@@ -2624,7 +2624,12 @@ with the usual partial RoPE to 0.822 (and its top token changes), and without th
 `batch_check_state_test` on the pack: batched equals sequential, rel-L1 0. The known-answer prompt, with thinking
 off (the template's `<think></think>`), gives `Paris</think>Paris<|im_end|>`. The reference makes the same three
 choices: `</think>` after the first `Paris`, then `Paris` again. Asked why the sky is blue, it explains Rayleigh
-scattering in correct sentences (80 tokens, greedy). No kernel set for its shapes was built or run (the NPU is off).
+scattering in correct sentences (80 tokens, greedy). That host check ran with the NPU off.
+
+On 2026-11-20 the NPU registry checker recorded a passing LFM3-1.7B-NPU2 text run (engine#2997, #3016).
+The dedicated `families/lfm3-17b-qkv6144` set supplied QKV widths 3072 and 6144. The 13 convolution layers
+ran on the host. This records family support. Check each payload for the required kernels separately.
+The stock release list in `config/npu-release-sets.config` does not require `2048x7680x16x4`.
 
 **Qwen2's attention biases are read from the container (engine#1786).** The forward adds the q, k and v projection
 biases only when `attention_bias` is on. A config that states the key decides it. Qwen2's `config.json` never states
@@ -2853,7 +2858,7 @@ not a mapping:
 | `FastFlowLM/MiniCPM-OCR-1.0-NPU2` | `MiniCPMOcrForConditionalGeneration` | none (the pin registers `MiniCPMForCausalLM`, `MiniCPM3` and `MiniCPMV4_6` only) | not served: an OCR/vision tower; the route claims text decoders only |
 | `FastFlowLM/MiniCPM-V-4.7-35B-A3B-NPU2`, `FastFlowLM/MiniCPM-V-4.7-1B-NPU2` | `MiniCPMV4_7ForConditionalGeneration` | none (V4_6's text tower maps through `qwen35`, a VLM wrapper the pin does not register) | not served: a vision-language pack; a converter registration for the text tower plus a vision scope decision come first |
 | `FastFlowLM/Qwen3.8-27B-DFlash2-NPU2` | `DFlash2DraftModel` | none on 2026-11-05 (reviewed not-an-alias, docs/arch-gaps.md, `dflash2`); since mapped -> `dflash`, hrx only | not served: a speculative drafter, not a standalone decoder; it needs the reviewed dflash2 support, not a mapping |
-| `FastFlowLM/LFM3-1.7B-NPU2` | `Lfm3ForCausalLM` | none on 2026-11-05 (LFM3 was not registered at the pin); since mapped -> `lfm3`, hrx only | not served: no LFM3 model type or kernels in the route |
+| `FastFlowLM/LFM3-1.7B-NPU2` | `Lfm3ForCausalLM` | none on 2026-11-05 (LFM3 was not registered at the pin); since mapped -> `lfm3`, hrx and npu | text verified with the dedicated kernel set (engine#2997, #3016) |
 | `FastFlowLM/Hy-Memory-30B-A3B-NPU2` | none on 2026-11-05 (no config); `HYV3ForCausalLM` / model_type `hy_v3` by 2026-11-06 | `HYV3ForCausalLM` -> `hy_v3`, hrx only | not served: an hrx-only family; the 2026-11-06 dev-box run prints it as `!! NPU FLM ... npu route: no` |
 | `FastFlowLM/MiniCPM5-15B-A2.5B-NPU2` (2026-12-04 body, engine#3816) | `MiniCPM5MoEForCausalLM` (model_type `minicpm5_moe`) | none: the pin does not register it; upstream llama.cpp does, and `registry/arch-drift-ack.json` records `minicpm5_moe` as needs-pin-bump (since 2026-11-30, upstream e18d1b215) | not served: the route has no `minicpm5_moe` model type or kernels (it serves dense `minicpm`); the pin bump that carries the arch maps the class for hrx first, and an NPU entry needs a measured `--device npu` run like every family above |
 | `FastFlowLM/smolvla-NPU2` | none (no config), no `*.q4nx` | none | not a pack: a config-less VLA repo. It prints as `!! NEW FLM` because its config carries no `library_name` for the custom-code rule, but there is no architecture to map and no Q4NX file to serve |
@@ -2898,8 +2903,7 @@ How a pack's line is marked, as `census_watch.flm_line()` decides it: a class th
 unless `registry/significant.json` reviews it as not-an-alias or `flm_answers.json` answers it (then `. FLM`); a class
 mapped for a backend other than `npu` is `!! NPU FLM` unless `flm_answers.json` answers it (then `. NPU FLM`), and
 `significant.json` does not quiet it; a family the route serves is `+ FLM`. So a reviewed class that the registry later
-maps for hrx only starts alerting again until it gets an answer here (engine#2528: `DFlash2DraftModel`,
-`Lfm3ForCausalLM`).
+maps for hrx only starts alerting again until it gets an answer here (engine#2528: `DFlash2DraftModel`).
 
 The answers are also machine-readable, in `registry/flm_answers.json`, because CI keeps no watcher state: every scheduled
 run sees the whole org as new, and before that file each family answered above printed `!! NPU FLM` again and re-filed
@@ -2927,7 +2931,6 @@ pack declares (a config with no `architectures` declares its `model_type`):
 | `WhisperForConditionalGeneration` | Whisper-V3-Turbo | not served: a speech encoder-decoder the registry does not map | engine#1783 |
 | `Qwen3ASRForConditionalGeneration` | Confucius4-R2T2 (2026-11-15) | not served: a speech-recognition pack (audio encoder + text decoder), `qwen3vl`, hrx only | engine#1783 |
 | `DFlash2DraftModel` | Qwen3.8-27B-DFlash2 | not served: a speculative drafter, `dflash`, hrx only (the first table above) | this section |
-| `Lfm3ForCausalLM` | LFM3-1.7B | not served: `lfm3`, hrx only (the first table above) | this section |
 | `MuseGlimmerForConditionalGeneration` | Muse-Glimmer-1.5-30B-NPU2 (2026-12-19 pack: `model.q4nx` + `vision_weight.q4nx`, 20.36 GiB, base meta-models/Muse-Glimmer-1.5-30B-GGUF) | not served: `muse-glimmer`, hrx only; the route has no muse-glimmer model type or kernels, so a Q4NX directory cannot load | engine#1786 |
 | `Inkling2LoopForConditionalGeneration` | Inkling-2-Mini (2026-11-24 pack) | not served: `inkling2_loop`, hrx only; the route has no model type or kernels for the family | engine#3335 |
 | `Qwen4MoeForConditionalGeneration` | Qwen4-35B-A3B (2026-12-07 pack) | not served: `qwen4exp`, hrx only; the route has no qwen4 MoE model type or kernels | engine#3863 |

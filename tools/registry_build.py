@@ -66,6 +66,7 @@ HRX = "third_party/llama.cpp"
 #    decoders only; vision-language variants of these arches are not claimed.
 # HF architecture -> model_type the forward's config.json names.
 NPU_ARCHS = {
+    "Lfm3ForCausalLM": "lfm3",  # Q4NX text, dedicated lfm3-17b-qkv6144 set (engine#2997, #3016)
     "Qwen3ForCausalLM": "qwen3",            # fast lane (Q4NX directory)
     # fast lane: Qwen3.8-27B-NPU2 (qwen3_5) — the text container of a VLM family; the vision
     # tower is a separate `vision_weight.q4nx` that this route does not load, so the two text

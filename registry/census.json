@@ -25,10 +25,10 @@
     "checked_pct": 64.86
    },
    "npu": {
-    "mapped": 196429,
-    "checked": 34826,
-    "mapped_pct": 55.02,
-    "checked_pct": 9.76
+    "mapped": 196763,
+    "checked": 35160,
+    "mapped_pct": 55.12,
+    "checked_pct": 9.85
    }
   },
   "routes": {

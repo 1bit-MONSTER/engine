@@ -1195,15 +1195,23 @@ ENTRY_QUALITY_NOTES = {
     # 295,215/295,215 wiki IDs equal official
     # for row and BF16. Same file served by Gemma-4-E4B-it-GGUF (llamacpp), Gemma-4-E4B-it-HRX (llamacpp-hrx)
     # and gemma-4-E4B-it-Loom (loom).
-    "Gemma-4-E4B-it-GGUF": "below the 95 % same-top-1 bar: 86.2 % (16 x 512 wikitext-2, mean KLD 0.0962) "
+    # Re-measured 2026-12-27 under the valid Gemma-4 protocol (template-aware rendered chat 4x512;
+    # raw WikiText invalid for the family, BACKLOG 369 / proofs 8076322646 + 8092429532; finding 8106586121):
+    # corpus re-rendered with the E4B row template (sha 241c50d8...), 2048 ids sha c3f5c0ba..., instrument
+    # pi-glmacc build-mb-parse (eaa35a3bc false,true), CPU -t 4; R PPL 22.4473 +- 3.19473; same top-1
+    # 91.373 % +- 0.880 (1,020 scored positions; 95 % Wilson 89.491-92.944; value+SE 92.253 < 95), mean KLD
+    # 0.045950 +- 0.002818, max 0.971879, RMS dp 6.285 +- 0.431 %, PPL(Q) 22.745675 vs base 22.447248
+    # (ratio 1.013295); BF16-default control 99.706 % +- 0.170 (KLD 0.000030) PASS. Proof 8108522216.
+    # Supersedes the raw-wikitext 86.2 % / 0.0962 / 99.5 % numbers.
+    "Gemma-4-E4B-it-GGUF": "below the 95 % same-top-1 bar: 91.4 % (4 x 512 rendered chat corpus, mean KLD 0.0460) "
                             "against the F32-activation reference built from the BF16 "
-                            "unsloth/gemma-4-E4B-it-GGUF; 99.5 % BF16-default control (engine#3847)",
-    "Gemma-4-E4B-it-HRX": "below the 95 % same-top-1 bar: 86.2 % (16 x 512 wikitext-2, mean KLD 0.0962) "
+                            "unsloth/gemma-4-E4B-it-GGUF; 99.7 % BF16-default control (engine#3847)",
+    "Gemma-4-E4B-it-HRX": "below the 95 % same-top-1 bar: 91.4 % (4 x 512 rendered chat corpus, mean KLD 0.0460) "
                            "against the F32-activation reference built from the BF16 "
-                           "unsloth/gemma-4-E4B-it-GGUF; 99.5 % BF16-default control (engine#3847)",
-    "gemma-4-E4B-it-Loom": "below the 95 % same-top-1 bar: 86.2 % (16 x 512 wikitext-2, mean KLD 0.0962) "
+                           "unsloth/gemma-4-E4B-it-GGUF; 99.7 % BF16-default control (engine#3847)",
+    "gemma-4-E4B-it-Loom": "below the 95 % same-top-1 bar: 91.4 % (4 x 512 rendered chat corpus, mean KLD 0.0460) "
                             "against the F32-activation reference built from the BF16 "
-                            "unsloth/gemma-4-E4B-it-GGUF; 99.5 % BF16-default control (engine#3847)",
+                            "unsloth/gemma-4-E4B-it-GGUF; 99.7 % BF16-default control (engine#3847)",
     # engine#3847 #3741 arm (b) slice M row #34 measured 2026-12-26 on
     # Qwen/Qwen3-Embedding-4B-GGUF@f4602530 : Qwen3-Embedding-4B-Q8_0.gguf (4,279,660,224 B, sha256 b60ae5ce...):
     # official Qwen/Qwen3-Embedding-4B@5cf2132abc99cad020ac570b19d031efec650f2b (ungated, apache-2.0) checked;
@@ -1329,15 +1337,24 @@ ENTRY_QUALITY_NOTES = {
     # gemma4 handling of this variant to be sanity-checked (proof 12-26). Same file served by
     # Gemma-4-12B-it-GGUF (llamacpp-hrx),
     # Gemma-4-12B-it-MTP-GGUF (llamacpp-hrx) and gemma-4-12B-it-Loom (loom).
-    "Gemma-4-12B-it-GGUF": "below the 95 % same-top-1 bar: 64.9 % (16 x 512 wikitext-2, mean KLD 0.9896) "
+    # Re-measured 2026-12-27 under the valid Gemma-4 protocol (template-aware rendered chat 4x512;
+    # raw WikiText invalid for the family, BACKLOG 369 / proofs 8076322646 + 8092429532; finding 8106586121;
+    # the ~731 raw-wiki PPL flag from 12-26 is explained by this family regime): 12B row template sha 845f1ee4
+    # == the 26B/31B corpus template -> corpus-template-4x512 reused verbatim (sha 86cc360b, 2048 ids sha
+    # 72ea8d2b), instrument pi-glmacc build-mb-parse (eaa35a3bc false,true), CPU -t 4; R PPL 18.2915 +- 2.45179;
+    # same top-1 91.863 % +- 0.856 (937/1,020; 95 % Wilson 90.024-93.388; value+SE 92.719 < 95), mean KLD
+    # 0.081593 +- 0.009265, max 5.802460, RMS dp 8.769 +- 0.834 %, PPL(Q) 18.086389 vs base 18.291492
+    # (ratio 0.988787); BF16-default control 99.804 % +- 0.139 (KLD 0.000081) PASS. Proof 8108522216.
+    # Supersedes the raw-wikitext 64.9 % / 0.9896 / 95.6 % numbers.
+    "Gemma-4-12B-it-GGUF": "below the 95 % same-top-1 bar: 91.9 % (4 x 512 rendered chat corpus, mean KLD 0.0816) "
                             "against the F32-activation reference built from the BF16 "
-                            "unsloth/gemma-4-12b-it-GGUF; 95.6 % BF16-default control (engine#3847)",
-    "Gemma-4-12B-it-MTP-GGUF": "below the 95 % same-top-1 bar: 64.9 % (16 x 512 wikitext-2, mean KLD 0.9896) "
+                            "unsloth/gemma-4-12b-it-GGUF; 99.8 % BF16-default control (engine#3847)",
+    "Gemma-4-12B-it-MTP-GGUF": "below the 95 % same-top-1 bar: 91.9 % (4 x 512 rendered chat corpus, mean KLD 0.0816) "
                                 "against the F32-activation reference built from the BF16 "
-                                "unsloth/gemma-4-12b-it-GGUF; 95.6 % BF16-default control (engine#3847)",
-    "gemma-4-12B-it-Loom": "below the 95 % same-top-1 bar: 64.9 % (16 x 512 wikitext-2, mean KLD 0.9896) "
+                                "unsloth/gemma-4-12b-it-GGUF; 99.8 % BF16-default control (engine#3847)",
+    "gemma-4-12B-it-Loom": "below the 95 % same-top-1 bar: 91.9 % (4 x 512 rendered chat corpus, mean KLD 0.0816) "
                             "against the F32-activation reference built from the BF16 "
-                            "unsloth/gemma-4-12b-it-GGUF; 95.6 % BF16-default control (engine#3847)",
+                            "unsloth/gemma-4-12b-it-GGUF; 99.8 % BF16-default control (engine#3847)",
     # engine#3847 #3741 arm (b) slice M row #42 measured 2026-12-25 on
     # unsloth/gemma-4-E2B-it-GGUF@0314792d : gemma-4-E2B-it-Q4_K_M.gguf (3,106,738,272 B, sha256 740185b2...):
     # official google/gemma-4-E2B-it@4adf15748de9e1a0097b6274cee9c15836c41c37 (ungated; Gemma 4 licence URL in
@@ -1353,15 +1370,23 @@ ENTRY_QUALITY_NOTES = {
     # Raw wikitext arm (no chat template);
     # tokenizer 295,215/295,215 wiki IDs equal official for row and BF16. Same file served by
     # Gemma-4-E2B-it-GGUF (llamacpp), Gemma-4-E2B-it-HRX (llamacpp-hrx) and gemma-4-E2B-it-Loom (loom).
-    "Gemma-4-E2B-it-GGUF": "below the 95 % same-top-1 bar: 82.5 % (16 x 512 wikitext-2, mean KLD 0.1828) "
+    # Re-measured 2026-12-27 under the valid Gemma-4 protocol (template-aware rendered chat 4x512;
+    # raw WikiText invalid for the family, BACKLOG 369 / proofs 8076322646 + 8092429532; finding 8106586121):
+    # corpus re-rendered with the E2B row template (sha 241c50d8...), 2048 ids sha c3f5c0ba..., instrument
+    # pi-glmacc build-mb-parse (eaa35a3bc false,true), CPU -t 4; R PPL 61.4630 +- 10.22730; same top-1
+    # 89.608 % +- 0.956 (914/1,020; 95 % Wilson 87.584-91.334; value+SE 90.564 < 95), mean KLD 0.107159
+    # +- 0.007326, max 2.032295, RMS dp 8.688 +- 0.620 %, PPL(Q) 64.267785 vs base 61.463008 (ratio 1.045634);
+    # BF16-default control 99.804 % +- 0.139 (KLD 0.000071) PASS. Proof 8108522216.
+    # Supersedes the raw-wikitext 82.5 % / 0.1828 / 99.6 % numbers.
+    "Gemma-4-E2B-it-GGUF": "below the 95 % same-top-1 bar: 89.6 % (4 x 512 rendered chat corpus, mean KLD 0.1072) "
                             "against the F32-activation reference built from the BF16 "
-                            "unsloth/gemma-4-E2B-it-GGUF; 99.6 % BF16-default control (engine#3847)",
-    "Gemma-4-E2B-it-HRX": "below the 95 % same-top-1 bar: 82.5 % (16 x 512 wikitext-2, mean KLD 0.1828) "
+                            "unsloth/gemma-4-E2B-it-GGUF; 99.8 % BF16-default control (engine#3847)",
+    "Gemma-4-E2B-it-HRX": "below the 95 % same-top-1 bar: 89.6 % (4 x 512 rendered chat corpus, mean KLD 0.1072) "
                            "against the F32-activation reference built from the BF16 "
-                           "unsloth/gemma-4-E2B-it-GGUF; 99.6 % BF16-default control (engine#3847)",
-    "gemma-4-E2B-it-Loom": "below the 95 % same-top-1 bar: 82.5 % (16 x 512 wikitext-2, mean KLD 0.1828) "
+                           "unsloth/gemma-4-E2B-it-GGUF; 99.8 % BF16-default control (engine#3847)",
+    "gemma-4-E2B-it-Loom": "below the 95 % same-top-1 bar: 89.6 % (4 x 512 rendered chat corpus, mean KLD 0.1072) "
                             "against the F32-activation reference built from the BF16 "
-                            "unsloth/gemma-4-E2B-it-GGUF; 99.6 % BF16-default control (engine#3847)",
+                            "unsloth/gemma-4-E2B-it-GGUF; 99.8 % BF16-default control (engine#3847)",
     # engine#3847 #3741 arm (b) slice L row #6 measured 2026-12-25 on
     # unsloth/LFM2.5-24B-A2B-GGUF@aacc77834f6aa568c93b4dbd6d295059736be98c : LFM2.5-24B-A2B-UD-Q4_K_XL.gguf
     # (14,876,901,632 B, sha256 a235d236...): official LiquidAI/LFM2.5-24B-A2B@4d5edc994e9146ba9c02985c126b1c5c10be758e
@@ -3201,11 +3226,11 @@ def self_test():
                                       "BF16-default control", "engine#3847"),
             "Qwen2.5-Omni-7B-HRX": ("below the 95 % same-top-1 bar", "92.7 %", "0.0221", "99.8 %",
                                      "BF16-default control", "engine#3847"),
-            "Gemma-4-E4B-it-GGUF": ("below the 95 % same-top-1 bar", "86.2 %", "0.0962", "99.5 %",
+            "Gemma-4-E4B-it-GGUF": ("below the 95 % same-top-1 bar", "91.4 %", "0.0460", "99.7 %",
                                      "BF16-default control", "engine#3847"),
-            "Gemma-4-E4B-it-HRX": ("below the 95 % same-top-1 bar", "86.2 %", "0.0962", "99.5 %",
+            "Gemma-4-E4B-it-HRX": ("below the 95 % same-top-1 bar", "91.4 %", "0.0460", "99.7 %",
                                     "BF16-default control", "engine#3847"),
-            "gemma-4-E4B-it-Loom": ("below the 95 % same-top-1 bar", "86.2 %", "0.0962", "99.5 %",
+            "gemma-4-E4B-it-Loom": ("below the 95 % same-top-1 bar", "91.4 %", "0.0460", "99.7 %",
                                      "BF16-default control", "engine#3847"),
             "Qwen3-Embedding-4B-GGUF": ("below the 95 % same-top-1 bar", "95.0 %", "0.0456",
                                         "value-SE 94.6 < 95", "BF16-default control", "99.4 %", "engine#3847"),
@@ -3223,17 +3248,17 @@ def self_test():
                                           "BF16-default control", "engine#3847"),
             "MiniCPM-o-4.5-HRX": ("below the 95 % same-top-1 bar", "83.2 %", "0.3949", "99.7 %",
                                    "BF16-default control", "engine#3847"),
-            "Gemma-4-12B-it-GGUF": ("below the 95 % same-top-1 bar", "64.9 %", "0.9896", "95.6 %",
+            "Gemma-4-12B-it-GGUF": ("below the 95 % same-top-1 bar", "91.9 %", "0.0816", "99.8 %",
                                      "BF16-default control", "engine#3847"),
-            "Gemma-4-12B-it-MTP-GGUF": ("below the 95 % same-top-1 bar", "64.9 %", "0.9896", "95.6 %",
+            "Gemma-4-12B-it-MTP-GGUF": ("below the 95 % same-top-1 bar", "91.9 %", "0.0816", "99.8 %",
                                          "BF16-default control", "engine#3847"),
-            "gemma-4-12B-it-Loom": ("below the 95 % same-top-1 bar", "64.9 %", "0.9896", "95.6 %",
+            "gemma-4-12B-it-Loom": ("below the 95 % same-top-1 bar", "91.9 %", "0.0816", "99.8 %",
                                      "BF16-default control", "engine#3847"),
-            "Gemma-4-E2B-it-GGUF": ("below the 95 % same-top-1 bar", "82.5 %", "0.1828", "99.6 %",
+            "Gemma-4-E2B-it-GGUF": ("below the 95 % same-top-1 bar", "89.6 %", "0.1072", "99.8 %",
                                      "BF16-default control", "engine#3847"),
-            "Gemma-4-E2B-it-HRX": ("below the 95 % same-top-1 bar", "82.5 %", "0.1828", "99.6 %",
+            "Gemma-4-E2B-it-HRX": ("below the 95 % same-top-1 bar", "89.6 %", "0.1072", "99.8 %",
                                     "BF16-default control", "engine#3847"),
-            "gemma-4-E2B-it-Loom": ("below the 95 % same-top-1 bar", "82.5 %", "0.1828", "99.6 %",
+            "gemma-4-E2B-it-Loom": ("below the 95 % same-top-1 bar", "89.6 %", "0.1072", "99.8 %",
                                      "BF16-default control", "engine#3847"),
             "LFM2.5-24B-A2B-GGUF": ("below the 95 % same-top-1 bar", "81.0 %", "0.1506", "90.1 %",
                                      "BF16-default control", "also below bar", "engine#3847"),

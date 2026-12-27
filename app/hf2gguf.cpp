@@ -2709,9 +2709,6 @@ Result convert(const Options& opts) {
                                          "pre-pack shape is [" + std::to_string(out_n) + ", " +
                                          std::to_string(in) + "] (out, in)");
         }
-        if (in % kQ4_1Block != 0 || group % kQ4_1Block != 0)
-            throw std::runtime_error(wname + ": group_size " + std::to_string(group) + " and " +
-                                     std::to_string(in) + " inputs must both be multiples of 32 for Q4_1");
         // engine#3858 slice 8: act-order. GPTQ with desc_act writes `g_idx`, which says which group each
         // INPUT belongs to; the columns themselves are already in model order, so the decode is exact when
         // it reads the scale per column's own group. What such a file cannot be is a Q4_1/Q8_0 weight: a
@@ -2740,6 +2737,12 @@ Result convert(const Options& opts) {
         if (out_dtype == "bf16") out_dtype = "BF16";
         if (out_dtype == "f16") out_dtype = "F16";
         if (out_dtype == "f32") out_dtype = "F32";
+        // A Q4_1 block is 32 wide and carries one (d, m); its alignment is required only when the
+        // TARGET is Q4_1. The exact F16/BF16/F32 decode reads one group per column and works with a
+        // group size that is not a multiple of 32 (e.g. group 16), so it must not be refused here.
+        if (out_dtype == "Q4_1" && (in % kQ4_1Block != 0 || group % kQ4_1Block != 0))
+            throw std::runtime_error(wname + ": group_size " + std::to_string(group) + " and " +
+                                     std::to_string(in) + " inputs must both be multiples of 32 for Q4_1");
         if (act_order && (out_dtype == "Q4_1" || out_dtype == "Q8_0"))
             throw std::runtime_error(wname + ": act-order (g_idx) reorders which group each input reads, not " +
                                      "the column order, so the decode is exact per column -- but a 32-wide " +
@@ -2992,6 +2995,37 @@ Result convert(const Options& opts) {
                         }
                         dst += kQ4_1BlockBytes;
                     }
+                }
+                w.raw(out.data(), out.size());
+                result.data_bytes += out.size();
+                w.pad_to_alignment();
+                ++result.tensors;
+                continue;
+            }
+            // engine#3858 hardening: a Q8_0 target re-quantises from the decoded row. Without this the
+            // packed-int4 weight fell into the element loop below with out_elem == 0 (Q8_0 carries
+            // blocks, not uniform elements) and wrote bf16 bytes into a zero-sized buffer -- SIGSEGV
+            // on every `--quant q8_0` over an AWQ/GPTQ/compressed-tensors/Quark int4 checkpoint.
+            if (p.out_dtype == "Q8_0") {
+                if (in % kQ8_0Block != 0)
+                    throw std::runtime_error(p.gguf_name + ": a packed-int4 weight re-quantised to Q8_0 needs a "
+                                             "row length that is a multiple of 32, this tensor has " +
+                                             std::to_string(in) + " inputs");
+                std::vector<char> out(static_cast<size_t>(tensor_bytes("Q8_0", in * out_n, in)));
+                std::vector<float> row(static_cast<size_t>(in));
+                const uint64_t block_bytes = in / kQ8_0Block * kQ8_0BlockBytes;
+                for (uint64_t j = 0; j < out_n; ++j) {
+                    for (uint64_t i = 0; i < in; ++i) {
+                        // slice 8: with act-order the group is per INPUT (g_idx[i]); the columns stay in model order.
+                        const uint64_t g = q.g_idx != nullptr
+                                               ? static_cast<uint64_t>(static_cast<int32_t>(i32_at(q.g_idx, i)))
+                                               : i / group;
+                        const uint32_t code = int4_weight(q.qweight, q.family, out_n, i, j);
+                        const uint32_t z = int4_zero(q.qzeros, q.family, out_n, j, g);
+                        row[static_cast<size_t>(i)] = (static_cast<float>(code) - static_cast<float>(z)) *
+                                                      read_f32(q.scales, int4_scale_at(q.family, groups, out_n, j, g));
+                    }
+                    quantize_row_q8_0(row.data(), static_cast<size_t>(in), out.data() + static_cast<size_t>(j) * block_bytes);
                 }
                 w.raw(out.data(), out.size());
                 result.data_bytes += out.size();

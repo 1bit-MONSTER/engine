@@ -3083,6 +3083,68 @@ def main():
         check(res.returncode == 1 and "multiples of 32" in res.stderr,
               "a group smaller than a Q4_1 block is refused", res.stderr.strip())
 
+        # engine#3858 hardening: the 32-alignment rule is a Q4_1-block rule. The exact decode reads one
+        # group per column and needs no 32-wide block, so the same group-16 checkpoint must decode with
+        # --dtype f32 (it was refused with the Q4_1 message instead) and be exact.
+        g16out = os.path.join(tmp, "int4-group16-f32.gguf")
+        res = run(binary, [narrow, "--out", g16out, "--dtype", "f32"])
+        check(res.returncode == 0,
+              "a group-16 packed int4 checkpoint decodes exactly with --dtype f32 (rc 0)", res.stderr.strip())
+        if res.returncode == 0:
+            _gf, gt = read(g16out)
+            for gname, in_n, out_n in (("blk.0.attn_q.weight", I4H, I4HEADS * I4HD),
+                                       ("blk.0.ffn_down.weight", I4FFN, I4H)):
+                raw = bytes(memoryview(gt[gname].data))
+                got = [struct.unpack("<f", raw[k * 4:k * 4 + 4])[0] for k in range(in_n * out_n)]
+                want = int4_reference("awq", in_n, out_n, 16)
+                check(got == want, f"group-16: {gname} is exactly (q - z) * s with g = i // 16",
+                      f"first diff {next((i for i, (a, b) in enumerate(zip(got, want)) if a != b), None)}")
+
+        # engine#3858 hardening: --quant q8_0 over a packed-int4 checkpoint re-quantises the decoded
+        # weight into Q8_0 blocks. Before the fix all four families took the element loop with
+        # out_elem == 0 (Q8_0 carries blocks) and died with SIGSEGV (rc -11), no file written.
+        def q8_0_packed(slug, dirpath, ref_fn):
+            out = os.path.join(tmp, f"int4q8-{slug}.gguf")
+            res = run(binary, [dirpath, "--out", out, "--quant", "q8_0"])
+            check(res.returncode == 0, f"{slug}: packed int4 converts with --quant q8_0 (rc 0)", res.stderr.strip())
+            if res.returncode != 0:
+                return
+            qf, qt = read(out)
+            same(qf.get("general.file_type"), 7, f"{slug}: general.file_type is Q8_0")
+            for n in ("blk.0.attn_q.weight", "blk.0.attn_k.weight", "blk.0.attn_v.weight",
+                      "blk.0.attn_output.weight", "blk.0.ffn_gate.weight", "blk.0.ffn_up.weight",
+                      "blk.0.ffn_down.weight"):
+                check(qt[n].tensor_type == gguf.GGMLQuantizationType.Q8_0,
+                      f"{slug}: {n} is Q8_0", str(qt[n].tensor_type))
+            for gname, in_n, out_n in (("blk.0.attn_q.weight", I4H, I4HEADS * I4HD),
+                                       ("blk.0.ffn_down.weight", I4FFN, I4H)):
+                raw = bytes(memoryview(qt[gname].data))
+                got = dequantise_q8_0(raw, in_n * out_n)
+                want = ref_fn(in_n, out_n)
+                amax = max(abs(w) for w in want)
+                bound = amax / 127.0 / 2.0 * 1.002 + amax * 2 ** -10 + 1e-6
+                err = max(abs(a - b) for a, b in zip(got, want))
+                check(err <= bound, f"{slug}: {gname} Q8_0 re-quantises the decoded (q - z) * s",
+                      f"max err {err:.6g} > bound {bound:.6g}")
+
+        for fam in ("awq", "gptq"):
+            q8dir = os.path.join(tmp, "int4q8-" + fam)
+            os.makedirs(q8dir)
+            int4_checkpoint(q8dir, family=fam, group=64)
+            q8_0_packed(fam, q8dir, lambda i, o, f=fam: int4_reference(f, i, o, 64))
+        q8ct = os.path.join(tmp, "int4q8-ct")
+        os.makedirs(q8ct)
+        ct_int4_checkpoint(q8ct, group=32)
+        q8_0_packed("ct", q8ct, lambda i, o: ct_reference(i, o, 32))
+        q8cta = os.path.join(tmp, "int4q8-ct-asym")
+        os.makedirs(q8cta)
+        ct_int4_checkpoint(q8cta, group=32, symmetric=False, zero_point=True)
+        q8_0_packed("ct-asym", q8cta, lambda i, o: ct_reference_asym(i, o, 32))
+        q8qk = os.path.join(tmp, "int4q8-quark")
+        os.makedirs(q8qk)
+        quark_int4_checkpoint(q8qk, group=32)
+        q8_0_packed("quark", q8qk, lambda i, o: quark_reference(i, o, 32))
+
         noscales = os.path.join(tmp, "int4-noscales")
         os.makedirs(noscales)
         int4_checkpoint(noscales, drop="scales")

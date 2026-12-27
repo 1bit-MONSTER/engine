@@ -479,24 +479,6 @@ bool json_bool_default(const json& j, const char* key, bool fallback) {
     return j[key].get<bool>();
 }
 
-// The arch's q/k tensors are the two the reference converter permutes; a `_norm` or
-// `attn_qkv` name never ends in `.attn_q`/`.attn_k`, so it is left alone.
-bool split_needs_permute(const std::string& gguf_name) {
-    std::string n = gguf_name;
-    for (const char* suffix : {".weight", ".bias"}) {
-        const size_t l = std::strlen(suffix);
-        if (n.size() > l && n.compare(n.size() - l, l, suffix) == 0) {
-            n.resize(n.size() - l);
-            break;
-        }
-    }
-    const auto ends = [&n](const char* tail) {
-        const size_t l = std::strlen(tail);
-        return n.size() >= l && n.compare(n.size() - l, l, tail) == 0;
-    };
-    return ends(".attn_q") || ends(".attn_k");
-}
-
 bool ends_with(const std::string& s, const char* tail) {
     const size_t l = std::strlen(tail);
     return s.size() >= l && s.compare(s.size() - l, l, tail) == 0;
@@ -644,7 +626,7 @@ ArchTraits traits_for(const std::string& arch) {
     // [E, hidden, 2*ff] -- so this is the first family where the map alone cannot name its tensors.
     // Its tokenizer is gpt2's byte-level BPE (`set_vocab` -> `_set_vocab_gpt2`), hence the gpt-2 pre, and its
     // norm is RMS. rope is yarn under `rope_parameters` (handled in read_ctx).
-    if (arch == "gpt_oss") {
+    if (arch == "gpt-oss") {
         ArchTraits t;
         t.kv_dims = true;
         t.rope = true;
@@ -770,6 +752,12 @@ std::string expand(const std::string& tmpl, int64_t bid) {
     return s;
 }
 
+// GPT-OSS stores per-head sinks as a bare parameter. openai-moe.cpp loads the weight.
+std::string mapped_name(const std::string& tmpl, const SplitName& split) {
+    const bool bare_sinks = tmpl == "blk.{bid}.attn_sinks" && split.suffix.empty();
+    return expand(tmpl, split.block) + (bare_sinks ? ".weight" : split.suffix);
+}
+
 const Hf2GgufArch* arch_for_hf(const std::string& hf_arch, const Hf2GgufArch* const* table, size_t count) {
     for (size_t i = 0; i < count; ++i) {
         for (const char* name : table[i]->hf_archs) {
@@ -780,26 +768,26 @@ const Hf2GgufArch* arch_for_hf(const std::string& hf_arch, const Hf2GgufArch* co
     return nullptr;
 }
 
-// q/k permutation into GGUF layout (conversion/llama.py:185-190). `rows` is the output
-// dimension, `cols` the input dimension (1 for a bias).
-void permute_heads(std::vector<char>& data, uint32_t elem, int64_t rows, int64_t cols, int64_t n_head) {
-    if (n_head <= 0) throw std::runtime_error("cannot permute q/k without a head count");
-    if (rows % n_head != 0) throw std::runtime_error("q/k rows are not a multiple of the head count");
-    const int64_t d = rows / n_head;
+// Only these HF suffixes are permuted by LlamaModel.modify_tensors. The GGUF name
+// alone cannot distinguish q_proj from q_proj_no_perm (likewise for keys).
+bool needs_qk_permutation(const std::string& name) {
+    return ends_with(name, "q_proj.weight") || ends_with(name, "q_proj.bias") ||
+           ends_with(name, "k_proj.weight") || ends_with(name, "k_proj.bias");
+}
+
+// conversion/llama.py:185-190 reshapes [heads, 2, d/2, ...] then swaps axes 1 and 2.
+// Each entry selects a source row for both the weight and any per-row scale.
+std::vector<uint64_t> qk_row_order(uint64_t rows, int64_t heads) {
+    if (heads <= 0) throw std::runtime_error("cannot permute q/k without a head count");
+    if (rows % heads != 0) throw std::runtime_error("q/k rows are not a multiple of the head count");
+    const uint64_t d = rows / heads;
     if (d % 2 != 0) throw std::runtime_error("q/k head dimension is odd, so it cannot be permuted");
-    const int64_t d2 = d / 2;
-    std::vector<char> tmp(data.size());
-    const size_t row_bytes = static_cast<size_t>(cols) * elem;
-    for (int64_t h = 0; h < n_head; ++h) {
-        for (int64_t s = 0; s < 2; ++s) {
-            for (int64_t j = 0; j < d2; ++j) {
-                const char* src = data.data() + ((h * d2 + j) * 2 + s) * static_cast<int64_t>(row_bytes);
-                char* dst = tmp.data() + ((h * 2 + s) * d2 + j) * static_cast<int64_t>(row_bytes);
-                std::memcpy(dst, src, row_bytes);
-            }
-        }
+    std::vector<uint64_t> order(rows);
+    for (uint64_t i = 0; i < rows; ++i) {
+        const uint64_t j = i % d;
+        order[i] = i - j + (j % 2) * (d / 2) + j / 2;
     }
-    data.swap(tmp);
+    return order;
 }
 
 // ---------------------------------------------------------------- tokenizer
@@ -1235,9 +1223,7 @@ std::string gguf_name_for(const std::string& arch, const std::string& hf_name) {
     const SplitName split = split_name(hf_name);
     for (size_t i = 0; i < a->map_len; ++i) {
         if (split.base == a->map[i].hf) {
-            std::string out = expand(a->map[i].gguf, split.block);
-            if (!split.suffix.empty()) out += split.suffix;
-            return out;
+            return mapped_name(a->map[i].gguf, split);
         }
     }
     return std::string();
@@ -1350,7 +1336,11 @@ Ctx read_ctx(const fs::path& dir, const json& cfg, const Hf2GgufArch* arch) {
     //     instead of 150000, which is a wrong model rather than a refusal.
     if (traits.stack_split) {
         if (c.moe_ffn <= 0 && c.ffn > 0) c.moe_ffn = c.ffn;
-        c.sliding_window = json_int(cfg, "sliding_window", 0);
+        // openai-moe.cpp requires ATTENTION_SLIDING_WINDOW, stored as GGUF uint32.
+        if (!cfg.contains("sliding_window") || !cfg["sliding_window"].is_number_integer() ||
+            cfg["sliding_window"] <= 0 || cfg["sliding_window"] > UINT32_MAX)
+            throw std::runtime_error("GPT-OSS requires sliding_window to be a positive uint32");
+        c.sliding_window = cfg["sliding_window"].get<uint32_t>();
     }
     // engine#3857 slice 15: Qwen3.5-MoE's linear-attention geometry and its MRoPE sections.
     if (traits.mrope) {
@@ -1890,6 +1880,7 @@ Result convert(const Options& opts) {
         // well as the codes, because both are interleaved on the same axis in the checkpoint. When empty,
         // `scale` is the source.
         std::vector<char> owned_scale;
+        bool permute_qk = false;
         bool transpose = false;   // gpt2's Conv1D: re-lay [in, out] as [out, in] (dims swapped at plan time)
     };
     std::vector<Planned> planned;
@@ -2307,10 +2298,7 @@ Result convert(const Options& opts) {
                                      std::to_string(arch->map_len) + " rows from llama.cpp " + kHf2GgufMapPin +
                                      "); refusing rather than dropping weights");
         }
-        std::string out_name = expand(gguf_tmpl, split.block);
-        // `*_exps` keeps the checkpoint's ".weight": the table's name is the loader's base name, and the loader
-        // appends the suffix itself (llama-model.cpp:4025 `create_tensor(tn(FFN_GATE_EXPS, "weight", bid), ...)`).
-        if (!split.suffix.empty()) out_name += split.suffix;
+        std::string out_name = mapped_name(gguf_tmpl, split);
         if (out_name.find("ffn_gate_inp") != std::string::npos) router_blocks.insert(split.block);
         // a pre-stacked checkpoint (`mlp.experts.gate_proj`) reaches the map, not expert_tensor();
         // one bit per projection, so a partial export is still caught below
@@ -2377,6 +2365,7 @@ Result convert(const Options& opts) {
             if (canon == "f16") canon = "F16";
             if (canon == "f32") canon = "F32";
             planned.push_back(Planned{out_name, dims_mx, ref.t, "U8", canon, sc, 0, nullptr});
+            planned.back().permute_qk = arch->permute_qk && needs_qk_permutation(name_);
             continue;
         }
         const auto it = scale_of.find(name_);
@@ -2415,6 +2404,7 @@ Result convert(const Options& opts) {
             throw std::runtime_error("Q8_0 blocks are 32 wide and " + name_ + " has " +
                                      std::to_string(in_features) + " input features; refusing rather than padding the weight");
         planned.push_back(Planned{out_name, dims_rev, ref.t, ref.dtype, out_dtype, scale, scale_n, nullptr});
+        planned.back().permute_qk = arch->permute_qk && needs_qk_permutation(name_);
         // engine#3857 slice 15: Qwen3.5-MoE's linear-attention V heads. HF stores them GROUPED by K head and
         // ggml broadcasts them TILED, so the linear_attn tensors are permuted here -- same shape, same dtype,
         // different order -- exactly where the reference does it (conversion/qwen.py:618-674). The guard is
@@ -2561,9 +2551,14 @@ Result convert(const Options& opts) {
         }
         planned.back().transpose = conv1d;
     }
-    if (quant == "mxfp4" && mxfp4_of.empty())
-        throw std::runtime_error("--quant mxfp4 keeps a Quark MXFP4 checkpoint's own codes, and this checkpoint has "
-                                 "no U8 weight beside a U8 weight_scale: it is not MXFP4 (engine#3858)");
+    // GPT-OSS *_blocks + *_scales bypass Quark's mxfp4_of table. Check the
+    // actual plan so a floating-point checkpoint cannot claim packed output.
+    const bool writes_mxfp4 = std::any_of(planned.begin(), planned.end(), [](const Planned& p) {
+        return p.out_dtype == "MXFP4";
+    });
+    if (quant == "mxfp4" && !writes_mxfp4)
+        throw std::runtime_error("--quant mxfp4 requires packed Quark weights or GPT-OSS expert blocks "
+                                 "and scales: this checkpoint is not MXFP4 (engine#3858)");
     if (quant == "q4_1" && quant_of.empty())
         throw std::runtime_error("--quant q4_1 keeps a packed int4 checkpoint's own codes, and this "
                                  "checkpoint has no qweight/scales/weight_packed: it is not AWQ, GPTQ or compressed-tensors "
@@ -2729,8 +2724,7 @@ Result convert(const Options& opts) {
                 if (static_cast<uint64_t>(gv) != i / group) act_order = true;
             }
         }
-        std::string out_name = expand(gguf_tmpl, split.block);
-        if (!split.suffix.empty()) out_name += split.suffix;
+        std::string out_name = mapped_name(gguf_tmpl, split);
         std::string out_dtype = dtype == "same" ? std::string("BF16") : dtype;
         if (quant == "q4_1") out_dtype = "Q4_1";
         else if (quant == "q8_0") out_dtype = "Q8_0";
@@ -2752,6 +2746,7 @@ Result convert(const Options& opts) {
                                      "one-pass route for act-order (engine#3858 slice 8)");
         std::vector<uint64_t> dims_rev{in, out_n};
         planned.push_back(Planned{out_name, dims_rev, q.qweight, "I32", out_dtype, nullptr, 0, &q});
+        planned.back().permute_qk = arch->permute_qk && needs_qk_permutation(wname);
         planned.back().act_order = act_order;
     }
     // one 3-D tensor per projection, experts in index order: {hidden, ff, n_expert} in ggml's order
@@ -2817,7 +2812,8 @@ Result convert(const Options& opts) {
     uint32_t file_type = kFtypeF32;
     if (quant == "q8_0") file_type = kFtypeQ8_0;
     else if (quant == "q4_1") file_type = kFtypeQ4_1;
-    else if (quant == "mxfp4") file_type = kFtypeMxfp4;
+    // conversion/base.py promotes float file types when the experts stay packed.
+    else if (writes_mxfp4) file_type = kFtypeMxfp4;
     else if (dtype == "f16" || dtype == "F16") file_type = kFtypeF16;
     else if (dtype == "bf16" || dtype == "BF16") file_type = kFtypeBF16;
 
@@ -2884,26 +2880,35 @@ Result convert(const Options& opts) {
         uint64_t n_elem = 1;
         std::vector<uint64_t> dims = p.dims_rev;  // reversed already
         for (uint64_t d : dims) n_elem *= d;
-        const int64_t rows = dims.empty() ? 1 : static_cast<int64_t>(dims[0]);
-        const int64_t cols = dims.size() < 2 ? 1 : static_cast<int64_t>(dims[1]);
 
         std::vector<char> data;
         // q/k permutation first, in the checkpoint's own dtype, then the cast: both are
         // layout-only, so the order does not change the numbers.
         // A packed int4 q/k would need its CODES permuted, not its floats; refuse rather than
         // permute garbage. (The qwen families do not permute at all.)
-        if (p.qr != nullptr && arch->permute_qk && split_needs_permute(p.gguf_name))
+        if (p.qr != nullptr && p.permute_qk)
             throw std::runtime_error(p.gguf_name + " is a packed int4 attention projection whose q/k rows "
                                      "llama's converter permutes; this build does not permute packed codes");
         // a gpt2 Conv1D projection, from its plan: layout only, so this is done in the checkpoint's own type.
         if (p.transpose) {
             data = transpose_out_in(reinterpret_cast<const char*>(p.t->data), in_elem, dims[0], dims[1]);
         }
-        const bool permute = p.qr == nullptr && arch->permute_qk && split_needs_permute(p.gguf_name);
+        std::vector<uint64_t> order;
+        if (p.permute_qk) {
+            if (dims.size() != 1 && dims.size() != 2)
+                throw std::runtime_error(p.gguf_name + ": expected a q/k projection matrix or bias");
+            // GGML dimensions are reversed: the output rows are last, including for a bias.
+            const int64_t heads = ends_with(p.gguf_name, ".attn_k.weight") ||
+                                  ends_with(p.gguf_name, ".attn_k.bias") ? c.n_kv : c.n_head;
+            order = qk_row_order(dims.back(), heads);
+        }
+        // Packed MXFP4 has separate code and scale streams, handled row-wise below.
+        const bool permute = p.permute_qk && p.in_dtype != "U8";
         if (permute) {
-            data.assign(p.t->data, p.t->data + p.t->bytes);
-            const int64_t heads = (p.gguf_name.find(".attn_k") != std::string::npos) ? c.n_kv : c.n_head;
-            permute_heads(data, in_elem, rows, cols, heads);
+            const size_t stride = (dims.size() == 2 ? dims[0] : 1) * in_elem;
+            data.resize(p.t->bytes);
+            for (size_t r = 0; r < order.size(); ++r)
+                std::memcpy(data.data() + r * stride, p.t->data + order[r] * stride, stride);
         }
         // a stacked expert tensor has no source file, only its own bytes
         const void* src = (permute || p.transpose) ? static_cast<const void*>(data.data())
@@ -2955,7 +2960,9 @@ Result convert(const Options& opts) {
             return ternary ? std::clamp(std::nearbyint(value * inverse), -1.0f, 1.0f) / inverse : value;
         };
         auto scale_of_row = [&](uint64_t r) -> float {
-            return p.scale == nullptr ? 1.0f : read_f32(p.scale, p.scale_n == 1 ? 0 : r);
+            if (p.scale == nullptr) return 1.0f;
+            const uint64_t src_row = order.empty() ? r : order[r];
+            return read_f32(p.scale, p.scale_n == 1 ? 0 : src_row);
         };
 
         if (p.qr != nullptr) {
@@ -3089,8 +3096,9 @@ Result convert(const Options& opts) {
                 std::vector<char> out(static_cast<size_t>(tensor_bytes("MXFP4", in_n * out_n, in_n)));
                 char* dst = out.data();
                 for (uint64_t j = 0; j < out_n; ++j) {
-                    const uint8_t* qrow = w8 + j * half_in;
-                    const uint8_t* srow = s8 + j * blocks;
+                    const uint64_t src_row = order.empty() ? j : order[j];
+                    const uint8_t* qrow = w8 + src_row * half_in;
+                    const uint8_t* srow = s8 + src_row * blocks;
                     for (uint64_t b = 0; b < blocks; ++b) {
                         const uint8_t* q = qrow + b * (kMxfp4Block / 2);
                         dst[0] = static_cast<char>(srow[b]);
@@ -3129,8 +3137,9 @@ Result convert(const Options& opts) {
             };
             std::vector<char> out(static_cast<size_t>(in_n * out_n) * out_elem);
             for (uint64_t j = 0; j < out_n; ++j) {
-                const uint8_t* qrow = w8 + j * half_in;
-                const uint8_t* srow = s8 + j * blocks;
+                const uint64_t src_row = order.empty() ? j : order[j];
+                const uint8_t* qrow = w8 + src_row * half_in;
+                const uint8_t* srow = s8 + src_row * blocks;
                 for (uint64_t b = 0; b < blocks; ++b) {
                     const float d = e8m0_half(srow[b]);
                     for (uint64_t t = 0; t < kMxfp4Block; ++t) {

@@ -30,6 +30,7 @@ import json
 import re
 import math
 import os
+import shutil
 import struct
 import subprocess
 import sys
@@ -1475,7 +1476,7 @@ def gptoss_mxfp4_checkpoint(dirpath, hidden=64, ff=32, ne=2):
     f32(p + "input_layernorm.weight", [hidden])
     f32(p + "post_attention_layernorm.weight", [hidden])
     for proj, width in (("q_proj", 2 * 8), ("k_proj", 8), ("v_proj", 8), ("o_proj", hidden)):
-        f32(p + f"self_attn.{proj}.weight", [width, hidden])
+        f32(p + f"self_attn.{proj}.weight", [width, 2 * 8 if proj == "o_proj" else hidden])
         f32(p + f"self_attn.{proj}.bias", [width])
     f32(p + "self_attn.sinks", [2])
     f32(p + "mlp.router.weight", [ne, hidden])
@@ -1483,8 +1484,8 @@ def gptoss_mxfp4_checkpoint(dirpath, hidden=64, ff=32, ne=2):
     u8(p + "mlp.experts.gate_up_proj_blocks", [ne, 2 * ff, groups, 16])
     u8(p + "mlp.experts.gate_up_proj_scales", [ne, 2 * ff, groups])
     f32(p + "mlp.experts.gate_up_proj_bias", [ne, 2 * ff])
-    u8(p + "mlp.experts.down_proj_blocks", [ne, ff, groups, 16])
-    u8(p + "mlp.experts.down_proj_scales", [ne, ff, groups])
+    u8(p + "mlp.experts.down_proj_blocks", [ne, hidden, ff // 32, 16])
+    u8(p + "mlp.experts.down_proj_scales", [ne, hidden, ff // 32])
     f32(p + "mlp.experts.down_proj_bias", [ne, hidden])
     f32("model.embed_tokens.weight", [6, hidden])
     f32("model.norm.weight", [hidden])
@@ -1646,6 +1647,30 @@ def run(binary, args):
     return subprocess.run([binary, "convert-hf", *args], capture_output=True, text=True)
 
 
+def check_alias(binary, checkpoint_dir, reference, alias, gguf_arch, *, model_type=None, args=()):
+    """An alias of the same tiny checkpoint must preserve GGUF metadata and every tensor byte."""
+    with tempfile.TemporaryDirectory() as tmp:
+        # Preserve the basename because it becomes general.name. The source fixture stays unchanged.
+        clone = os.path.join(tmp, os.path.basename(checkpoint_dir))
+        shutil.copytree(checkpoint_dir, clone)
+        config = os.path.join(clone, "config.json")
+        with open(config) as f:
+            cfg = json.load(f)
+        cfg["architectures"] = [alias]
+        if model_type is not None:
+            cfg["model_type"] = model_type
+        with open(config, "w") as f:
+            json.dump(cfg, f)
+        out = os.path.join(tmp, "alias.gguf")
+        result = run(binary, [clone, "--out", out, *args])
+        check(result.returncode == 0, f"{alias} converts", result.stderr.strip())
+        if result.returncode == 0:
+            fields = read(out)[0]
+            same(fields.get("general.architecture"), gguf_arch, f"{alias} selects {gguf_arch}")
+            with open(reference, "rb") as expected, open(out, "rb") as actual:
+                check(actual.read() == expected.read(), f"{alias} preserves the complete GGUF")
+
+
 def read(path):
     r = gguf.GGUFReader(path)
     fields = {}
@@ -1767,6 +1792,65 @@ def oracle_rows(binary, tmp):
                   f"oracle: {family} {gname} tracks its fp16 parent (cosine >= {ORACLE_FLOOR})", f"cosine {c:.3f}")
 
 
+def check_llama_qk(binary):
+    # conversion/llama.py LlamaModel.permute reshapes [heads, 2, d/2, ...] then swaps axes 1 and 2.
+    # d=2 is identity and d=4 is self-inverse. Use d=8 with a rectangular GQA key and distinct rows.
+    order = [0, 4, 1, 5, 2, 6, 3, 7]
+    tensors, expected = [], {}
+    for block, suffix in [(0, ""), (1, "_no_perm")]:
+        for proj, heads in [("q", 4), ("k", 2), ("v", 2)]:
+            if suffix and proj == "v":
+                continue
+            src = f"model.layers.{block}.self_attn.{proj}_proj{suffix}"
+            dst = f"blk.{block}.attn_{proj}"
+            rows = heads * 8
+            perm = list(range(rows)) if suffix or proj == "v" else [8 * h + j for h in range(heads) for j in order]
+            for kind, shape, width in [("weight", [rows, 32], 32), ("bias", [rows], 1)]:
+                data = [b"".join(f16(r * width + c) for c in range(width)) for r in range(rows)]
+                tensors.append((src + "." + kind, shape, "F16", b"".join(data)))
+                expected[dst + "." + kind] = b"".join(data[r] for r in perm)
+
+    # Unit FP8 codes make the row scale directly observable in the decoded key.
+    k = "model.layers.2.self_attn.k_proj"
+    tensors.append((k + ".weight", [16, 32], "F8_E4M3", bytes([0x38]) * 512))
+    tensors.append((k + ".weight_scale", [16], "F32", struct.pack("<16f", *range(1, 17))))
+    expected["blk.2.attn_k.weight"] = b"".join(bf16(8 * h + j + 1) * 32 for h in range(2) for j in order)
+
+    # One MXFP4 block per row. Both its scale and repeated nibble change with the source row.
+    q = "model.layers.2.self_attn.q_proj"
+    codes = [bytes([0x11 * (1 + r % 6)]) * 16 for r in range(32)]
+    scales = [123 + r % 8 for r in range(32)]
+    tensors.append((q + ".weight", [32, 16], "U8", b"".join(codes)))
+    tensors.append((q + ".weight_scale", [32, 1], "U8", bytes(scales)))
+    indices = [8 * h + j for h in range(4) for j in order]
+    packed = b"".join(bytes([scales[r]]) + codes[r] for r in indices)
+    expected["blk.2.attn_q.weight"] = b"".join(
+        bf16(E2M1[1 + r % 6] * 2.0 ** (scales[r] - 127)) * 32 for r in indices)
+
+    for arch in ("LlamaForCausalLM", "MistralForCausalLM"):
+        with tempfile.TemporaryDirectory() as ck:
+            _write_min_checkpoint(ck, tensors, 32, 8, layers=3)
+            config_path = os.path.join(ck, "config.json")
+            with open(config_path) as f:
+                cfg = json.load(f)
+            cfg.update(architectures=[arch], num_attention_heads=4, num_key_value_heads=2, head_dim=8)
+            with open(config_path, "w") as f:
+                json.dump(cfg, f)
+            out = os.path.join(ck, "qk.gguf")
+            result = run(binary, [ck, "--out", out, "--dtype", "same"])
+            check(result.returncode == 0, f"{arch} Q/K conversion", result.stderr)
+            if result.returncode == 0:
+                _, written = read(out)
+                for name, want in expected.items():
+                    check(name in written and written[name].data.tobytes() == want, f"{arch} row order {name}")
+            packed_out = os.path.join(ck, "packed.gguf")
+            result = run(binary, [ck, "--out", packed_out, "--quant", "mxfp4"])
+            check(result.returncode == 0, f"{arch} packed Q/K conversion", result.stderr)
+            if result.returncode == 0:
+                _, written = read(packed_out)
+                check(written["blk.2.attn_q.weight"].data.tobytes() == packed, f"{arch} packed Q codes and scales")
+
+
 def main():
     if len(sys.argv) == 2 and sys.argv[1] in ("-h", "--help"):
         # tools/ci/tool_help_check.py asks every CLI for --help; a flag that lands in argv[1] must not
@@ -1778,6 +1862,7 @@ def main():
         print(f"usage: {sys.argv[0]} <path to 1bit>", file=sys.stderr)
         return 2
     binary = sys.argv[1]
+    check_llama_qk(binary)
     with tempfile.TemporaryDirectory() as tmp:
         ckpt = os.path.join(tmp, "tiny-qwen3")
         os.makedirs(ckpt)
@@ -2166,6 +2251,7 @@ def main():
         check(dr2.returncode == 0, "a deepseek2 checkpoint with the V2 pre-tokenizer converts (rc 0)",
               dr2.stderr.strip())
         if dr2.returncode == 0:
+            check_alias(binary, dv2, dv2out, "DeepseekV2ForCausalLM", "deepseek2", model_type="deepseek_v2")
             f2, _t2 = read(dv2out)
             same(f2.get("tokenizer.ggml.pre"), "deepseek-llm",
                  "the V2 recipe is named deepseek-llm (a Coder-V2 base is structurally identical and needs "
@@ -2322,9 +2408,7 @@ def main():
         same(bytes(memoryview(tensors["blk.0.attn_q.weight"].data)), want_bf16,
              "the q_proj bytes are the checkpoint's values, re-encoded as bf16")
 
-        # a llama-mapped checkpoint gets its q/k permuted; the same bytes here would not be
-        # qwen3's, so only the name map is asserted for llama (the permute is covered by the
-        # top-1 check against convert_hf_to_gguf.py in engine#3857's evidence).
+        # Check the name map here. check_llama_qk covers the projection bytes separately.
         with tempfile.TemporaryDirectory() as tmp2:
             ck = os.path.join(tmp2, "tiny-llama")
             os.makedirs(ck)
@@ -2332,6 +2416,8 @@ def main():
             res = run(binary, [ck, "--out", os.path.join(tmp2, "l.gguf")])
             check(res.returncode == 0, "a llama checkpoint converts (rc 0)", res.stderr.strip())
             if res.returncode == 0:
+                check_alias(binary, ck, os.path.join(tmp2, "l.gguf"), "MistralForCausalLM", "llama",
+                            model_type="mistral")
                 f2, t2 = read(os.path.join(tmp2, "l.gguf"))
                 same(f2.get("general.architecture"), "llama", "the llama checkpoint is arch llama")
                 check("blk.1.attn_q.weight" in t2, "llama q_proj is attn_q")
@@ -3280,41 +3366,67 @@ def main():
         osdir = os.path.join(tmp, "gptoss")
         os.makedirs(osdir)
         gptoss_checkpoint(osdir)
+        badwin = os.path.join(tmp, "gptoss-window")
+        os.makedirs(badwin)
+        gptoss_checkpoint(badwin)
+        config_path = os.path.join(badwin, "config.json")
+        with open(config_path) as fh:
+            cfg_window = json.load(fh)
+        for window in (None, 0, -1, 1.5, True, 2**32):
+            if window is None:
+                del cfg_window["sliding_window"]
+            else:
+                cfg_window["sliding_window"] = window
+            with open(config_path, "w") as fh:
+                json.dump(cfg_window, fh)
+            out_window = os.path.join(tmp, f"window-{window}.gguf")
+            wr = run(binary, [badwin, "--out", out_window])
+            check(wr.returncode == 1 and "sliding_window" in wr.stderr and not os.path.exists(out_window),
+                  f"GPT-OSS rejects invalid sliding_window {window!r} before export", wr.stderr.strip())
+        fp_only = os.path.join(tmp, "float-as-mx.gguf")
+        fr = run(binary, [osdir, "--out", fp_only, "--quant", "mxfp4"])
+        check(fr.returncode == 1 and "not MXFP4" in fr.stderr and not os.path.exists(fp_only),
+              "GPT-OSS float weights cannot claim MXFP4", fr.stderr.strip())
         osout = os.path.join(tmp, "gptoss.gguf")
         osr = run(binary, [osdir, "--out", osout, "--dtype", "f32"])
         check(osr.returncode == 0, "a gpt-oss checkpoint converts (rc 0)", osr.stderr.strip())
         if osr.returncode == 0:
             of, ot = read(osout)
-            same(of.get("general.architecture"), "gpt_oss", "general.architecture is gpt_oss")
+            same(of.get("general.file_type"), 0, "float GPT-OSS remains F32")
+            same(of.get("general.architecture"), gguf.MODEL_ARCH_NAMES[gguf.MODEL_ARCH.GPT_OSS],
+                 "GPT-OSS architecture matches the pinned GGUF schema")
+            check(not any(key.startswith("gpt_oss.") for key in of), "no HF-only metadata prefix")
+            check("blk.0.attn_sinks.weight" in ot and "blk.0.attn_sinks" not in ot,
+                  "GPT-OSS sinks match the loader's weight name")
             # the keys the reference writes (conversion/gpt_oss.py:128-131 + TextModel.set_gguf_parameters)
-            same(of.get("gpt_oss.block_count"), 1, "block_count")
-            same(of.get("gpt_oss.embedding_length"), OSH, "embedding_length is hidden_size")
-            same(of.get("gpt_oss.feed_forward_length"), OSFF, "feed_forward_length is intermediate_size")
-            same(of.get("gpt_oss.expert_count"), OSE, "expert_count is num_local_experts")
-            same(of.get("gpt_oss.expert_used_count"), 1, "expert_used_count is num_experts_per_tok")
-            same(of.get("gpt_oss.expert_feed_forward_length"), OSFF,
+            same(of.get("gpt-oss.block_count"), 1, "block_count")
+            same(of.get("gpt-oss.embedding_length"), OSH, "embedding_length is hidden_size")
+            same(of.get("gpt-oss.feed_forward_length"), OSFF, "feed_forward_length is intermediate_size")
+            same(of.get("gpt-oss.expert_count"), OSE, "expert_count is num_local_experts")
+            same(of.get("gpt-oss.expert_used_count"), 1, "expert_used_count is num_experts_per_tok")
+            same(of.get("gpt-oss.expert_feed_forward_length"), OSFF,
                  "expert_feed_forward_length comes from intermediate_size: gpt-oss has no dense MLP and "
                  "states no moe_intermediate_size, so the generic MoE block would otherwise refuse")
-            same(of.get("gpt_oss.attention.head_count"), OSHEADS, "head_count")
-            same(of.get("gpt_oss.attention.head_count_kv"), OSKV, "head_count_kv")
-            same(of.get("gpt_oss.attention.key_length"), OSHD, "key_length is the config's head_dim")
-            same(of.get("gpt_oss.attention.value_length"), OSHD, "value_length is head_dim")
-            same(of.get("gpt_oss.attention.sliding_window"), 4, "attention.sliding_window travels")
+            same(of.get("gpt-oss.attention.head_count"), OSHEADS, "head_count")
+            same(of.get("gpt-oss.attention.head_count_kv"), OSKV, "head_count_kv")
+            same(of.get("gpt-oss.attention.key_length"), OSHD, "key_length is the config's head_dim")
+            same(of.get("gpt-oss.attention.value_length"), OSHD, "value_length is head_dim")
+            same(of.get("gpt-oss.attention.sliding_window"), 4, "attention.sliding_window travels")
             # f32 cannot hold 1e-5 exactly (9.9999997e-06), so this one compares with a tolerance
-            check(abs(of.get("gpt_oss.attention.layer_norm_rms_epsilon", 0.0) - 1e-5) < 1e-12,
-                  "rms eps", repr(of.get("gpt_oss.attention.layer_norm_rms_epsilon")))
+            check(abs(of.get("gpt-oss.attention.layer_norm_rms_epsilon", 0.0) - 1e-5) < 1e-12,
+                  "rms eps", repr(of.get("gpt-oss.attention.layer_norm_rms_epsilon")))
             # the nesting that would otherwise convert a wrong model: no top-level rope_theta exists, so a
             # reader that only knows `rope_scaling` would silently write 10000 instead of 150000
             # the published card's shape: top-level rope_theta plus a rope_scaling object
-            same(of.get("gpt_oss.rope.freq_base"), 150000.0, "rope.freq_base is the card's top-level rope_theta")
+            same(of.get("gpt-oss.rope.freq_base"), 150000.0, "rope.freq_base is the card's top-level rope_theta")
             # ... and the scaling itself, which the loader needs or it quietly uses factor 1.0
-            same(of.get("gpt_oss.rope.scaling.type"), "yarn", "rope.scaling.type is yarn")
-            same(of.get("gpt_oss.rope.scaling.factor"), 32.0, "rope.scaling.factor is the card's 32")
-            same(of.get("gpt_oss.rope.scaling.original_context_length"), 64,
+            same(of.get("gpt-oss.rope.scaling.type"), "yarn", "rope.scaling.type is yarn")
+            same(of.get("gpt-oss.rope.scaling.factor"), 32.0, "rope.scaling.factor is the card's 32")
+            same(of.get("gpt-oss.rope.scaling.original_context_length"), 64,
                  "rope.scaling.original_context_length is original_max_position_embeddings")
-            same(of.get("gpt_oss.rope.scaling.yarn_beta_fast"), 32.0, "yarn_beta_fast")
-            same(of.get("gpt_oss.rope.scaling.yarn_beta_slow"), 1.0, "yarn_beta_slow")
-            same(of.get("gpt_oss.rope.scaling.yarn_truncate"), False, "yarn_truncate")
+            same(of.get("gpt-oss.rope.scaling.yarn_beta_fast"), 32.0, "yarn_beta_fast")
+            same(of.get("gpt-oss.rope.scaling.yarn_beta_slow"), 1.0, "yarn_beta_slow")
+            same(of.get("gpt-oss.rope.scaling.yarn_truncate"), False, "yarn_truncate")
 
             # the transformers-5.x re-save nests the same fields under rope_parameters and drops the
             # top-level theta; it must reach the same header
@@ -3326,9 +3438,9 @@ def main():
             check(osr2.returncode == 0, "the re-saved (rope_parameters) config converts (rc 0)", osr2.stderr.strip())
             if osr2.returncode == 0:
                 rf2, _rt2 = read(osreout)
-                same(rf2.get("gpt_oss.rope.freq_base"), 150000.0,
+                same(rf2.get("gpt-oss.rope.freq_base"), 150000.0,
                      "the re-save's nested rope_theta is read too")
-                same(rf2.get("gpt_oss.rope.scaling.factor"), 32.0, "and its nested factor")
+                same(rf2.get("gpt-oss.rope.scaling.factor"), 32.0, "and its nested factor")
 
             # shapes, in ggml's order
             for name, shape in (("blk.0.ffn_gate_exps.weight", (OSH, OSFF, OSE)),
@@ -3337,7 +3449,7 @@ def main():
                                 ("blk.0.ffn_gate_exps.bias", (OSFF, OSE)),
                                 ("blk.0.ffn_up_exps.bias", (OSFF, OSE)),
                                 ("blk.0.ffn_down_exps.bias", (OSH, OSE)),
-                                ("blk.0.attn_sinks", (OSHEADS,))):
+                                ("blk.0.attn_sinks.weight", (OSHEADS,))):
                 check(name in ot, f"{name} is written")
                 if name in ot:
                     same(tuple(int(x) for x in ot[name].shape), shape, f"{name} dims")
@@ -3435,6 +3547,7 @@ def main():
         q5r = run(binary, [q5dir, "--out", q5out, "--dtype", "f32"])
         check(q5r.returncode == 0, "a qwen35moe checkpoint converts (rc 0)", q5r.stderr.strip())
         if q5r.returncode == 0:
+            check_alias(binary, q5dir, q5out, "Qwen3_5MoEForCausalLM", "qwen35moe", args=("--dtype", "f32"))
             q5f, q5t = read(q5out)
             same(q5f.get("general.architecture"), "qwen35moe", "general.architecture is qwen35moe")
             same(q5f.get("qwen35moe.rope.dimension_sections"), [2, 2, 2, 2],
@@ -3626,12 +3739,27 @@ def main():
               mxr.stderr.strip())
         if mxr.returncode == 0:
             mf, mt = read(mxout)
-            same(mf.get("general.architecture"), "gpt_oss", "the MXFP4 export is still arch gpt_oss")
+            same(mf.get("general.file_type"), 38, "GPT-OSS retained MXFP4 experts override F32 metadata")
+            for mix_dtype, extra in (("bf16", []), ("f16", []), ("f32", ["--quant", "mxfp4"])):
+                mixed = os.path.join(tmp, f"mixed-{mix_dtype}.gguf")
+                mr = run(binary, [mxdir, "--out", mixed, "--dtype", mix_dtype] + extra)
+                check(mr.returncode == 0, f"GPT-OSS MXFP4 converts with {mix_dtype} {extra}", mr.stderr.strip())
+                if mr.returncode == 0:
+                    same(read(mixed)[0].get("general.file_type"), 38, f"MXFP4 metadata with {mix_dtype} {extra}")
+                    if extra:
+                        with open(mxout, "rb") as auto_file, open(mixed, "rb") as explicit_file:
+                            same(auto_file.read() == explicit_file.read(), True, "explicit MXFP4 preserves every byte")
+            same(mf.get("general.architecture"), gguf.MODEL_ARCH_NAMES[gguf.MODEL_ARCH.GPT_OSS],
+                 "GPT-OSS architecture matches the pinned GGUF schema")
+            check(not any(key.startswith("gpt_oss.") for key in mf), "no HF-only metadata prefix")
+            check("blk.0.attn_sinks.weight" in mt and "blk.0.attn_sinks" not in mt,
+                  "GPT-OSS sinks match the loader's weight name")
             src_mx = os.path.join(mxdir, "model.safetensors")
             MXH, MXFF, MXNE, MXG = 64, 32, 2, 2
             for nm, shape in (("blk.0.ffn_gate_exps.weight", (MXH, MXFF, MXNE)),
                               ("blk.0.ffn_up_exps.weight", (MXH, MXFF, MXNE)),
-                              ("blk.0.ffn_down_exps.weight", (MXH, MXFF, MXNE))):
+                              ("blk.0.ffn_down_exps.weight", (MXFF, MXH, MXNE)),
+                              ("blk.0.attn_output.weight", (16, MXH))):
                 check(nm in mt, f"{nm} is written")
                 if nm in mt:
                     same(tuple(int(x) for x in mt[nm].shape), shape, f"{nm} dims")
@@ -3650,29 +3778,29 @@ def main():
             dn_b = raw_safetensors_bytes(src_mx, "model.layers.0.mlp.experts.down_proj_blocks")
             dn_s = raw_safetensors_bytes(src_mx, "model.layers.0.mlp.experts.down_proj_scales")
 
-            def stack_bytes(blocks, scales, n_rows, want_parity=None):
+            def stack_bytes(blocks, scales, n_rows, groups, want_parity=None):
                 """Per expert, the rows of the (E, n, G, 16) block tensor, contiguous, as file bytes."""
                 out = b""
                 for e in range(MXNE):
                     for r in range(n_rows):
                         row = r if want_parity is None else 2 * r + want_parity
-                        for g in range(MXG):
-                            b_off = ((e * (n_rows if want_parity is None else 2 * n_rows)) + row) * MXG * 16 + g * 16
-                            s_off = ((e * (n_rows if want_parity is None else 2 * n_rows)) + row) * MXG + g
+                        for g in range(groups):
+                            b_off = ((e * (n_rows if want_parity is None else 2 * n_rows)) + row) * groups * 16 + g * 16
+                            s_off = ((e * (n_rows if want_parity is None else 2 * n_rows)) + row) * groups + g
                             out += mx_block_file_bytes(blocks[b_off:b_off + 16], scales[s_off])
                 return out
 
             def got_bytes(nm):
                 return bytes(memoryview(mt[nm].data))
 
-            check(got_bytes("blk.0.ffn_gate_exps.weight") == stack_bytes(gu_b, gu_s, MXFF, 0),
+            check(got_bytes("blk.0.ffn_gate_exps.weight") == stack_bytes(gu_b, gu_s, MXFF, MXG, 0),
                   "gate is the even rows of the stacked blocks, block-exact")
-            check(got_bytes("blk.0.ffn_up_exps.weight") == stack_bytes(gu_b, gu_s, MXFF, 1),
+            check(got_bytes("blk.0.ffn_up_exps.weight") == stack_bytes(gu_b, gu_s, MXFF, MXG, 1),
                   "up is the odd rows, block-exact")
-            check(got_bytes("blk.0.ffn_down_exps.weight") == stack_bytes(dn_b, dn_s, MXFF),
+            check(got_bytes("blk.0.ffn_down_exps.weight") == stack_bytes(dn_b, dn_s, MXH, MXFF // 32),
                   "down passes through, block-exact")
             # and the whole tensor is 17 bytes per 32 values, which is what llama.cpp reads
-            same(len(got_bytes("blk.0.ffn_down_exps.weight")), MXNE * MXFF * MXG * 17,
+            same(len(got_bytes("blk.0.ffn_down_exps.weight")), MXNE * MXH * (MXFF // 32) * 17,
                  "the down tensor is exactly 17 bytes per 32-value block")
 
         # the scales cannot arrive before their blocks, and a mismatched pair is refused by shape
@@ -3689,9 +3817,9 @@ def main():
             off = meta["data_offsets"]
             blob = body[off[0]:off[1]]
             if nm.endswith("down_proj_scales"):
-                cnt = meta["shape"][0] * meta["shape"][1] * meta["shape"][2] - 1
-                blob = blob[:cnt]
-                meta = dict(meta, shape=[meta["shape"][0], meta["shape"][1], meta["shape"][2] - 1])
+                experts, rows, groups = meta["shape"]
+                blob = blob[:experts * (rows - 1) * groups]
+                meta = dict(meta, shape=[experts, rows - 1, groups])
             rebuilt.append((nm, meta["shape"], meta["dtype"], blob))
         write_safetensors(st_bad, rebuilt)
         mxbr = run(binary, [mxbad, "--out", os.path.join(tmp, "mxfp4-bad.gguf"), "--dtype", "f32"])

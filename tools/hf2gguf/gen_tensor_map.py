@@ -39,7 +39,7 @@ from pathlib import Path
 # (conversion/llama.py:43 `undo_permute = True`, applied at :269). qwen3 goes
 # through Qwen2Model (conversion/qwen.py:166 -> :110), which does not.
 ARCHES = {
-    # arch string (general.architecture) -> (HF architectures[0] it answers to, permute q/k)
+    # internal identifier -> (HF architectures[0] it answers to, permute q/k)
     "bitnet": (("BitnetForCausalLM", "BitNetForCausalLM"), False),
     "llama": (("LlamaForCausalLM", "MistralForCausalLM"), True),
     "qwen3": (("Qwen3ForCausalLM",), False),
@@ -93,10 +93,12 @@ ARCHES = {
 ENUM_NAME = {"glm4moe": "GLM4_MOE"}
 
 
+def model_arch(gguf, arch_name: str):
+    return getattr(gguf.MODEL_ARCH, ENUM_NAME.get(arch_name, arch_name).upper())
+
+
 def table_for(gguf, arch_name: str):
-    # The dict key is the GGUF `general.architecture` string -- what llama.cpp reads. A few of the fork's
-    # enum members spell the same arch with an underscore (GLM4_MOE), so the lookup name is separable.
-    arch = getattr(gguf.MODEL_ARCH, ENUM_NAME.get(arch_name, arch_name).upper())
+    arch = model_arch(gguf, arch_name)
     tensors = gguf.MODEL_TENSORS[arch]
     pairs = []
     for tensor, keys in gguf.TensorNameMap.mappings_cfg.items():
@@ -159,7 +161,8 @@ def render(gguf, pin: str = "unknown") -> str:
             out.append(f'    {{"{hf}", "{gguf_name}"}},')
         out.append("};")
         out.append(f"static const Hf2GgufArch kArch_{arch} = {{")
-        out.append(f'    "{arch}",')
+        # C++ identifiers use gpt_oss. The loader and all GGUF metadata keys use gpt-oss.
+        out.append(f'    "{gguf.MODEL_ARCH_NAMES[model_arch(gguf, arch)]}",')
         out.append("    {" + ", ".join(f'"{a}"' for a in hf_archs) + "},")
         out.append(f"    {len(pairs)}, kMap_{arch}, {'true' if permute else 'false'},")
         out.append("};")

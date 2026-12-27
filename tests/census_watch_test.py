@@ -1025,7 +1025,6 @@ flm_1105 = [
     ("FastFlowLM/MiniCPM-V-4.7-35B-A3B-NPU2", "MiniCPMV4_7ForConditionalGeneration"),
     ("FastFlowLM/MiniCPM-V-4.7-1B-NPU2", "MiniCPMV4_7ForConditionalGeneration"),
     ("FastFlowLM/Qwen3.8-27B-DFlash2-NPU2", "DFlash2DraftModel"),
-    ("FastFlowLM/LFM3-1.7B-NPU2", "Lfm3ForCausalLM"),
     ("FastFlowLM/Hy-Memory-30B-A3B-NPU2", "HYV3ForCausalLM"),
     ("FastFlowLM/smolvla-NPU2", ""),
 ]
@@ -1035,7 +1034,7 @@ for repo_id, cls in flm_1105:
         continue
     if cls in archs:
         # Hy-Memory's hy_v3 from the start; from pin 2c178f44 (engine#2138) also MiniCPM-V 4.7, MiniCPM-OCR,
-        # DFlash2 and LFM3, which the fork now converts. Mapped for hrx only, so the pack is an NPU gap.
+        # and DFlash2, which the fork now converts. Mapped for hrx only, so the pack is an NPU gap.
         check(f"{cls} is mapped for hrx only, so {repo_id} is an NPU gap",
               archs[cls]["backends"] == ["hrx"] and "npu" not in archs[cls]["backends"]
               and cls in npu_docs)
@@ -1072,6 +1071,16 @@ check("census.json shows LFM3 is a family, not a one-off",
       counts.get("Lfm3ForCausalLM", 0) > 1)
 check("census.json records the NeedleForToolCalling family",
       counts.get("NeedleForToolCalling", 0) > 1)
+
+# The dedicated LFM3 text family ran the registry checker (engine#2997, #3016).
+lfm3 = cw.flm_repo({"id": "FastFlowLM/LFM3-1.7B-NPU2", "config": {"architectures": ["Lfm3ForCausalLM"]},
+                    "siblings": [{"rfilename": "model.q4nx"}]}, archs)
+check("LFM3 text resolves to both backends without a stale NPU gap",
+      lfm3["hrx"] and lfm3["npu"] and lfm3["npu_model_type"] == "lfm3"
+      and not cw.npu_gap(lfm3) and not cw.unmapped(lfm3))
+check("LFM3 text evidence does not promote its decision or multimodal classes",
+      all("npu" not in archs[cls]["backends"] for cls in
+          ("Lfm3D1Model", "Lfm3OmniForConditionalGeneration", "Lfm3VlForConditionalGeneration")))
 
 # The 2026-11-06 body's `!! NPU FLM` rows: each family is mapped for hrx only, so its Q4NX pack is
 # an NPU gap and docs/npu.md has to carry the per-family answer.

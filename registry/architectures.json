@@ -5,7 +5,7 @@
  },
  "counts": {
   "hrx": 398,
-  "npu": 9,
+  "npu": 10,
   "architectures": 398,
   "mapped": 398
  },
@@ -1223,8 +1223,10 @@
   "Lfm3ForCausalLM": {
    "gguf": "lfm3",
    "backends": [
-    "hrx"
-   ]
+    "hrx",
+    "npu"
+   ],
+   "npu_model_type": "lfm3"
   },
   "Lfm3OmniForConditionalGeneration": {
    "gguf": "lfm3",

@@ -179,6 +179,10 @@ def row(name: str, pack_dir: str, families: dict, sets: set, known=()) -> dict:
     if r["shape"] not in sets:
         r.update(verdict="not served", why=f"no sealed set {r['shape']} in the payload")
         return r
+    if r["class"] == "Lfm3ForCausalLM":
+        # A shape name cannot attest to both projections used by the dedicated set.
+        r.update(verdict="unverified", why="LFM3 requires dedicated QKV kernels for widths 3072 and 6144")
+        return r
     r["verdict"] = "served"
     r["why"] = f"set {r['shape']} ({families[r['class']]})"
     return r
@@ -240,6 +244,9 @@ def self_test(argv) -> int:
                         "num_hidden_layers": 36}, ["served", ""]),
             "padded": ({"architectures": ["Qwen3ForCausalLM"], "hidden_size": 896, "intermediate_size": 4864,
                         "num_attention_heads": 14, "num_key_value_heads": 2}, ["not served", "1024x5120x14x2"]),
+            "lfm3-no-set": ({"architectures": ["Lfm3ForCausalLM"], "model_type": "lfm3", "hidden_size": 2048,
+                             "intermediate_size": 7680, "num_attention_heads": 16, "num_key_value_heads": 4},
+                            ["not served", "no sealed set 2048x7680x16x4"]),
             "no-set": ({"architectures": ["Qwen3ForCausalLM"], "hidden_size": 4096, "intermediate_size": 12288,
                         "num_attention_heads": 32, "num_key_value_heads": 8}, ["not served", "4096x12288x32x8"]),
             "model-type-only": ({"model_type": "qwen3_5_text", "hidden_size": 2048, "intermediate_size": 6144,
@@ -266,6 +273,7 @@ def self_test(argv) -> int:
         with open(os.path.join(packs, "draft", "dflash_weight.q4nx"), "w") as f:
             f.write("")
         fams, known = {"Qwen3ForCausalLM": "qwen3", "Qwen3_5ForConditionalGeneration": "qwen3_5"}, set()
+        fams["Lfm3ForCausalLM"] = "lfm3"
         known = set(fams) | {"Gemma3ForCausalLM", "DFlashDraftModel", "Qwen3_5MoeForConditionalGeneration"}
         sets = payload_sets(kernels)
         if sets != {"2560x9728x32x8"}:
@@ -273,6 +281,11 @@ def self_test(argv) -> int:
                   file=sys.stderr)
             return 1
         got = {r["pack"]: r for r in scan(packs, fams, sets, known)}
+        dedicated = row("lfm3-no-set", os.path.join(packs, "lfm3-no-set"), fams,
+                        sets | {"2048x7680x16x4"}, known)
+        if dedicated["verdict"] != "unverified" or "6144" not in dedicated["why"]:
+            print("q4nx_coverage: FAIL a shape alone cannot verify LFM3 QKV kernels", file=sys.stderr)
+            bad += 1
         for name, (_cfg, want) in cases.items():
             r = got[name]
             if r["verdict"] != want[0]:

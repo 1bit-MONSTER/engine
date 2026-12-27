@@ -103,11 +103,11 @@ untouched.
 
 ## Families
 
-Eleven architectures convert, each checked against the same checkpoint written by
-`third_party/llama.cpp`'s converter rather than against another file of ours:
+The generated conversion table covers the following GGUF architectures.
 
 | arch | family | what it cost beyond a name table |
 |---|---|---|
+| `bitnet` | BitNet | see the BitNet conversion notes below |
 | `llama`, `qwen3`, `qwen2` | dense transformers | q/k permutation for `llama` |
 | `qwen3moe` | Qwen MoE | experts stacked into `ffn_*_exps` |
 | `opt` | OPT | gpt2 tokenizer, no rope, padded positions dropped |
@@ -115,8 +115,16 @@ Eleven architectures convert, each checked against the same checkpoint written b
 | `glm4moe` | GLM-4.6 | MTP block dropped **and counted**, sigmoid gate, special tokens by name |
 | `deepseek2` | Deepseek V2/V3 | MLA: the fused `kv_b_proj` split, `head_count_kv` 1 |
 | `deepseek32` | Deepseek V3.2 | its own arch: four sparse-attention indexer tensors + keys |
-| `gpt_oss` | gpt-oss | stacked experts split (transpose **before** the split), and the published MXFP4 `*_blocks`/`*_scales` repack |
+| `gpt-oss` | GPT-OSS | stacked experts split (transpose **before** the split), and the published MXFP4 `*_blocks`/`*_scales` repack |
 | `qwen35moe` | Qwen3.5-MoE | hybrid attention: linear-attention V heads reordered grouped→tiled, required MRoPE sections |
+
+For Llama and Mistral, conversion reorders the rows of Q and K weights and biases
+within each head. Keys use the KV head count. Per-row scales follow their weights,
+and projections explicitly marked `_no_perm` keep their original order.
+
+Reconvert standalone Llama, Mistral and GPT-OSS GGUF files produced by older versions
+of this converter from their source checkpoints. The server automatically uses a new
+conversion cache key for these three primary classes.
 
 `known_architectures()` in `app/hf2gguf.cpp` prints the live list, and it is what the CLI names when a
 checkpoint's architecture has no table — so this section is a map of the work, not the source of truth.
@@ -157,7 +165,9 @@ experts are stored **stacked** (`mlp.experts.down_proj` is `[E, ff, hidden]`, `g
 `[E, hidden, 2*ff]`) and gate/up are fused with the two interleaved on the last axis. The converter
 splits them itself — transposing before the split, because `ffn_gate_exps`/`ffn_up_exps` read `dims[0]`
 as the *input* feature — and writes `attention.sliding_window`, which `src/models/openai-moe.cpp`
-requires (it reads the key with no default).
+requires. Supply a positive integer `sliding_window` in `config.json` within the uint32
+range. The converter writes each bare attention sink as `blk.N.attn_sinks.weight` and
+uses `gpt-oss` for the GGUF architecture and metadata prefix.
 
 The runtime does load it: the fork spells the architecture `LLM_ARCH_OPENAI_MOE` with the arch string
 `"gpt-oss"` (`src/llama-arch.cpp:147`), and `src/CMakeLists.txt` compiles `models/*.cpp`, so
@@ -169,7 +179,8 @@ E8M0 scale per 32) rather than as exact-dtype tensors, and both are handled: the
 their scales and repacked through the same writer path the Quark MXFP4 export uses, with gate and up
 split on the axis their interleave lives on. The experts stay MXFP4 in the output even under
 `--dtype f32`, which is what the reference converter does — it returns early for `_blocks`/`_scales`
-and writes them raw.
+and writes them raw. For packed experts, the default and explicit `--quant mxfp4`
+paths both report GGUF file type 38 (MXFP4 MoE).
 
 The repack needed no new nibble code because this converter's MXFP4 writer transform and the
 reference's `transform_nibble_layout` are **byte-identical** (`app/hf2gguf.cpp`, the `q[t/2]` /

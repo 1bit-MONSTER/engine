@@ -148,6 +148,32 @@ int main() {
         check(moved.hash != first.hash, "the key moved with the bytes");
     }
 
+    // Pre-fix GGUFs can have stale GPT-OSS metadata or silently incorrect Llama/Mistral Q/K rows.
+    // A secondary mention of any of those classes must leave the primary model's key alone.
+    for (const std::string arch : {"GptOssForCausalLM", "LlamaForCausalLM", "MistralForCausalLM", "Qwen3ForCausalLM"}) {
+        const bool refresh = arch != "Qwen3ForCausalLM";
+        const fs::path ck = root / arch;
+        const fs::path cache = root / "schema-cache";
+        write(ck / "config.json", "{\"architectures\":[\"" + arch +
+                                  R"(","GptOssForCausalLM","LlamaForCausalLM","MistralForCausalLM"]})");
+        write(ck / "model.safetensors", "st");
+        const auto old_hash = onebit::hf_pack::content_hash(ck.string());
+        const auto old_file = cache / "hf-checkpoints" / old_hash / "model.gguf";
+        write(old_file, "legacy");
+        int calls = 0;
+        const auto stub = [&](const std::string&, const std::string& out) {
+            ++calls;
+            write(out, "current");
+        };
+        const auto first = onebit::hf_pack::convert_once(ck.string(), cache.string(), stub);
+        const auto second = onebit::hf_pack::convert_once(ck.string(), cache.string(), stub);
+        check(first.converted == refresh && (first.hash != old_hash) == refresh,
+              arch + " selects the correct conversion revision");
+        check(!second.converted && second.hash == first.hash && calls == (refresh ? 1 : 0),
+              arch + " reuses the selected conversion");
+        check(fs::file_size(old_file) == 6, "the previous entry is untouched");
+    }
+
     // 2b. a stale entry -- the directory present with no model.gguf -- is what a run killed between the write and
     // the rename leaves behind, and it is the only reason `remove_all(entry)` exists before the rename.
     {

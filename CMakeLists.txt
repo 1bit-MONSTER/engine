@@ -2415,7 +2415,7 @@ add_test(NAME hf2gguf_map COMMAND hf2gguf_map_test)
 # so no checkpoint, device or runtime is needed.
 add_executable(hf_pack_test tests/hf_pack_test.cpp app/hf_pack.cpp)
 target_include_directories(hf_pack_test PRIVATE ${CMAKE_SOURCE_DIR}/app ${CMAKE_BINARY_DIR}/generated)
-target_link_libraries(hf_pack_test PRIVATE onebit_q4nx_cache)
+target_link_libraries(hf_pack_test PRIVATE onebit_q4nx_cache nlohmann_json::nlohmann_json)
 add_dependencies(onebit hf_pack_test)
 add_test(NAME hf_pack COMMAND hf_pack_test)
 target_include_directories(ple_shards_test PRIVATE ${CMAKE_SOURCE_DIR}/app)

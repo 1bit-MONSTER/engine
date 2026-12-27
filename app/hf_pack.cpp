@@ -18,6 +18,7 @@
 #include "hrx_runtime.h"        // sha256_hex (FIPS 180-4, no OpenSSL)
 #include "q4nx_cache_sweep.h"   // the cache bound this entry respects (engine#1956/#2263)
 
+#include <nlohmann/json.hpp>
 #include <unistd.h>  // getpid: the temporary directory's owner
 
 #include <algorithm>
@@ -106,6 +107,24 @@ std::string content_hash(const std::string& dir) {
 Cached convert_once(const std::string& checkpoint, const std::string& cache_root, const Converter& convert) {
     Cached c;
     c.hash = content_hash(checkpoint);
+    // Match convert()'s primary architecture. Older GPT-OSS entries have the wrong GGUF
+    // schema, and older Llama/Mistral entries can contain misordered Q/K projections.
+    // Keep unrelated checkpoints reusable and let the normal cache sweep retire old entries.
+    std::ifstream config(fs::path(checkpoint) / "config.json");
+    if (config) {
+        const auto cfg = nlohmann::json::parse(config, nullptr, false);
+        const auto archs = cfg.find("architectures");
+        if (archs != cfg.end() && archs->is_array() && !archs->empty()) {
+            const auto& primary = archs->front();
+            std::string revision;
+            if (primary == "GptOssForCausalLM") revision = "gpt-oss-v2:";
+            if (primary == "LlamaForCausalLM" || primary == "MistralForCausalLM") revision = "llama-qk-v2:";
+            if (!revision.empty()) {
+                const std::string key = revision + c.hash;
+                c.hash = sha256_hex(reinterpret_cast<const uint8_t*>(key.data()), key.size());
+            }
+        }
+    }
     const fs::path root = fs::path(cache_root) / kHfCheckpointsDir;
     std::error_code ec;
     fs::create_directories(root, ec);

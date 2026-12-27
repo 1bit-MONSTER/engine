@@ -48,6 +48,11 @@ int main() {
     using onebit::hf2gguf::gguf_name_for;
 
     // HF architecture name -> the arch this build converts
+    same(arch_for("GptOssForCausalLM"), "gpt-oss", "GPT-OSS GGUF architecture");
+    same(gguf_name_for("gpt-oss", "model.layers.3.self_attn.sinks"), "blk.3.attn_sinks.weight",
+         "bare GPT-OSS sinks acquire a weight suffix");
+    same(gguf_name_for("gpt-oss", "model.layers.3.self_attn.sinks.weight"), "blk.3.attn_sinks.weight",
+         "explicit sink suffix is preserved exactly once");
     same(arch_for("Qwen3ForCausalLM"), "qwen3", "Qwen3ForCausalLM is qwen3");
     same(arch_for("BitNetForCausalLM"), "bitnet", "Microsoft BitNet");
     same(arch_for("BitnetForCausalLM"), "bitnet", "legacy BitNet");

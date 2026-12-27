@@ -34,7 +34,7 @@ namespace onebit::hf_pack {
 // Loom card). One directory scan; no weight is opened.
 bool is_checkpoint(const std::string& dir);
 
-// The cache key: sha256 over every file's relative path, size and mtime, plus the bytes of anything up to 1 MiB
+// The source fingerprint: sha256 over every file's relative path, size and mtime, plus the bytes of anything up to 1 MiB
 // (config.json, the tokenizer). The weights are hundreds of megabytes and a published checkpoint is immutable, so
 // their bytes are identified by size+mtime -- `shortcut: a checkpoint rewritten in place with the same sizes and
 // mtimes keeps its old GGUF; re-copy it or clear the entry`.
@@ -42,7 +42,7 @@ std::string content_hash(const std::string& dir);
 
 struct Cached {
     std::string gguf;       // <cache root>/hf-checkpoints/<hash>/model.gguf: what serve runs
-    std::string hash;
+    std::string hash;  // source fingerprint plus any architecture-specific conversion revision
     bool converted = false;  // true when this call converted it, false when an earlier one did
 };
 

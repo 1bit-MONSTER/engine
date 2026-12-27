@@ -1074,6 +1074,9 @@ def flm_line(repo, reviewed=None, answers=None):
     answer = answer_for(repo, answers)
     if answer is not None:
         parts.append(answer_note(answer))
+        if repo["id"] in answer.get("measured_per_op", ()) and any(
+                item["name"] == "model.q4nx" for item in repo["q4nx"]):
+            parts.append("historical per-op run with custom b8 kernels (stock pack unverified)")
     if npu_gap(repo):
         marker = ". NPU FLM" if answer is not None else "!! NPU FLM"
     elif decl or (answer is not None and unmapped(repo)):

@@ -2433,7 +2433,7 @@
   },
   "Qwen3-Next-80B-A3B-Instruct-GGUF": {
    "arch": "qwen3next",
-   "detail": "qwen3next (Qwen3NextForCausalLM)",
+   "detail": "qwen3next (Qwen3NextForCausalLM); below the 95 % same-top-1 bar: 93.2 % (16 x 512 wikitext-2, mean KLD 0.0334) against the BF16 reference built from Qwen/Qwen3-Next-80B-A3B-Instruct via CPU streaming; 98.8 % BF16-default control (engine#3847)",
    "file": "unsloth/Qwen3-Next-80B-A3B-Instruct-GGUF@6688872b:Qwen3-Next-80B-A3B-Instruct-UD-Q4_K_XL.gguf",
    "file_type": null,
    "recipe": "llamacpp-hrx",

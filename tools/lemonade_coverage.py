@@ -1731,6 +1731,33 @@ ENTRY_QUALITY_NOTES = {
     "Qwen3-Coder-Next-GGUF": "below the 95 % same-top-1 bar: 86.7 % (16 x 512 wikitext-2, mean KLD 0.1523) "
                               "against the BF16 reference built from Qwen/Qwen3-Coder-Next via CPU streaming; "
                               "96.0 % BF16-default control (engine#3847)",
+    # engine#3847 #3741 arm (b) slice XL row #98 measured 2026-12-26 on
+    # unsloth/Qwen3-Next-80B-A3B-Instruct-GGUF@6688872b7a4e5eb8a121ceea08009530a024ba1d :
+    # Qwen3-Next-80B-A3B-Instruct-UD-Q4_K_XL.gguf (46,067,137,312 B, sha256 49e554f9...): official
+    # Qwen/Qwen3-Next-80B-A3B-Instruct@9c7f2fbe84465e40164a94cc16cd30b6999b0cc7 checked (apache-2.0;
+    # Qwen3NextForCausalLM/qwen3_next, 48L, hidden 2048, 16 Q / 2 KV, head_dim 256, GDN 16 QK / 32 V,
+    # 512 experts top-10 + shared1, moe/shared intermediate 512, ffn 5120, vocab 151936, ctx 262144,
+    # rope_theta 1e7, non-thinking, no nextn/MTP key, no custom modeling .py); BF16 reference 4 shards
+    # 159,458,215,232 B (22e94460.../ef9b9061.../f22722d3.../8ccd8d66...); official tokenizer raw
+    # wiki.test.raw = 299,078 ids (comma sha eed91a9e...) == BF16 and row llama-tokenize --ids --no-bos
+    # 299,078/299,078; raw wikitext arm; embedded chat_template 2630 B sha 64f85b19... exact match official.
+    # Reference = method-B BF16 + F32 activation on exact fork ecca4a7ff CPU MoE streamer, 16 x 512
+    # wikitext-2, CPU -t 4, add_bos false, -b 8 -ub 8 (streamer max batch 8) with local LD_PRELOAD
+    # no_prefetch shim disclosed (as-shipped --load-mode mmap MAP_POPULATE prefetches all 159 GB on this
+    # non-lazy arch; no numeric/fork change): R PPL 4.0539 +- 0.14399, KLD base 1,239,863,188 B sha256
+    # d6b3ed48..., 2451 s / 40.85 min, peak RSS 27.02 GiB; BF16-default control (GGML_CPU_BF16_ACT_F32
+    # unset) same top-1 98.750 % +- 0.174 PASS (mean KLD 0.001633 +- 0.000144, max 0.389892, RMS dp
+    # 1.529 +- 0.084 %, PPL ratio 0.998891 +- 0.000904, 3017 s / 50.28 min, peak RSS 26.87 GiB); row vs R
+    # streamed CPU b8 F32-activation same top-1 93.235 % +- 0.393 (4,096 positions; 95 % Wilson
+    # 92.4-94.0 %; value-SE 92.842 < 95; value+SE 93.628 < 95), mean KLD 0.033365 +- 0.001368, max
+    # 1.374894, RMS dp 7.397 +- 0.264 %, PPL(Q) 4.258594 +- 0.152584 vs base 4.053861 +- 0.143992
+    # (ratio 1.050503 +- 0.004891), 706 s / 11.77 min, peak RSS 8.31 GiB, slots 6620.0 MiB; proof
+    # engine#3847 comment 8108126376. Only catalogue row Qwen3-Next-80B-A3B-Instruct-GGUF
+    # (llamacpp-hrx, UD-Q4_K_XL row) resolves to this file.
+    "Qwen3-Next-80B-A3B-Instruct-GGUF": "below the 95 % same-top-1 bar: 93.2 % (16 x 512 wikitext-2, "
+                                        "mean KLD 0.0334) against the BF16 reference built from "
+                                        "Qwen/Qwen3-Next-80B-A3B-Instruct via CPU streaming; "
+                                        "98.8 % BF16-default control (engine#3847)",
     # engine#3847 #3741 arm (b) slice L row #23 measured 2026-12-26 on
     # Qwen/Qwen2.5-Coder-32B-Instruct-GGUF@9d3053fce650 : qwen2.5-coder-32b-instruct-q4_k_m-00001..00003-of-00003.gguf
     # (3 shards 7,990,120,512 + 7,943,826,304 + 3,917,389,312 = 19,851,336,128 B; sha256 0a9145d2... /
@@ -3256,6 +3283,8 @@ def self_test():
                                     "BF16-default control", "engine#3847"),
             "Qwen3-Coder-Next-GGUF": ("below the 95 % same-top-1 bar", "86.7 %", "0.1523", "BF16-default control",
                                       "96.0 %", "engine#3847"),
+            "Qwen3-Next-80B-A3B-Instruct-GGUF": ("below the 95 % same-top-1 bar", "93.2 %", "0.0334",
+                                                  "BF16-default control", "98.8 %", "engine#3847"),
             "Qwen2.5-Coder-32B-Instruct-GGUF": ("below the 95 % same-top-1 bar", "93.8 %", "0.0181", "99.8 %",
                                                 "BF16-default control", "engine#3847"),
         }

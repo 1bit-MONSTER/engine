@@ -73,6 +73,7 @@ jobs:
              ! python3 tools/ci/arch_drift_check.py --check --strict > census-arch-drift.txt 2>&1; then
             echo "::warning::architecture drift against upstream (see census-arch-drift.txt)"
           fi
+          cp registry/census.json "$RUNNER_TEMP/census-before.json"
           python3 tools/census.py | tee census.txt
           # Loom packages on HF (docs/loom-route.md "Community packages"): metadata only, no weights. A failure is a
           # warning so the day's census still publishes; the committed file keeps its last good state.
@@ -124,7 +125,7 @@ jobs:
           if [ -s census-counters.txt ]; then
             summary=$(printf '%s\n\n## Counters\n\n```\n%s\n```' "$summary" "$(cat census-counters.txt)")
           fi
-          python3 tools/census.py --pr-body > body.md
+          python3 tools/census.py --pr-body --previous "$RUNNER_TEMP/census-before.json" > body.md
           git config user.name "census"
           git config user.email "census@users.noreply.github.com"
           git switch -c "$branch"

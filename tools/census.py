@@ -48,8 +48,34 @@ ROUTES = os.path.join(ROOT, "config", "routes.json")
 _NEXT = re.compile(r'<([^>]+)>;\s*rel="next"')
 
 
+def record_config(raw, config):
+    """Only slot zero contributes to model coverage. Count other classes once per repo."""
+    cfg = config if isinstance(config, dict) else {}
+    names = cfg.get("architectures")
+    if not isinstance(names, list):
+        names = []
+    primary = names[0] if names and isinstance(names[0], str) and names[0].strip() else ""
+    mt = cfg.get("model_type")
+    if isinstance(mt, str) and mt.strip():
+        for name in sorted({x for x in names if isinstance(x, str) and x.strip()}):
+            types = raw.setdefault("model_types", {}).setdefault(name, {})
+            types[mt] = types.get(mt, 0) + 1
+    if primary:
+        counts = raw["counts"]
+        counts[primary] = counts.get(primary, 0) + 1
+    else:
+        raw["no_arch"] += 1
+        if isinstance(mt, str) and mt.strip():
+            missing = raw["model_type_only"]
+            missing[mt] = missing.get(mt, 0) + 1
+    for name in sorted({x for x in names[1:] if isinstance(x, str) and x.strip()} - {primary}):
+        other = raw["secondary"]
+        other[name] = other.get(name, 0) + 1
+
+
 def sweep(max_pages):
-    counts, total, no_arch, url, pages = {}, 0, 0, API, 0
+    raw = {"counts": {}, "secondary": {}, "model_type_only": {}, "no_arch": 0}
+    total, url, pages = 0, API, 0
     while url and (max_pages is None or pages < max_pages):
         for attempt in range(6):
             try:
@@ -65,19 +91,78 @@ def sweep(max_pages):
                 time.sleep(30 * (attempt + 1))
         for m in batch:
             total += 1
-            archs = (m.get("config") or {}).get("architectures") or []
-            a = archs[0] if archs and isinstance(archs[0], str) else ""
-            if not a:
-                no_arch += 1
-                continue
-            counts[a] = counts.get(a, 0) + 1
+            record_config(raw, m.get("config"))
         pages += 1
         m = _NEXT.search(link)
         url = m.group(1) if m else None
         if pages % 50 == 0:
             print(f"{pages} pages, {total} models", file=sys.stderr)
-    return {"total": total, "no_arch": no_arch, "pages": pages, "complete": url is None,
-            "counts": dict(sorted(counts.items(), key=lambda kv: (-kv[1], kv[0])))}
+    for key in ("counts", "secondary", "model_type_only"):
+        raw[key] = dict(sorted(raw[key].items(), key=lambda kv: (-kv[1], kv[0])))
+    raw["model_types"] = {key: dict(sorted(types.items()))
+                          for key, types in sorted(raw.get("model_types", {}).items())}
+    return dict(raw, total=total, pages=pages, complete=url is None)
+
+
+# Historical research leads only. Never used for routing or suppressing watcher alerts.
+# docs/arch-gaps.md, 2026-12-05 sections (c) and (d).
+RESEARCH = {
+    name: reason for reason, names in {
+        "custom modeling code": "Step1MoEForCausalLM",
+        "speech synthesis": "ParlerTTSForConditionalGeneration",
+        "board game head": "ChessForCausalLM",
+        "multimodal wrapper": "LlavaLlamaForCausalLM LlavaQwen2ForCausalLM LISAForCausalLM NMMaskMoELLaVAQwen3ForCausalLM",
+        "custom attention mask": "DynamicAlibiForCausalLM DynamicForgettingForCausalLM DynamicSlidingWindowForCausalLM",
+        "training framework export": "OpenLMForCausalLM MobileLLMForCausalLM NanochatGPTForCausalLM NanoChatForCausalLM MixFormerSequentialForCausalLM TransformerForCausalLM",
+        "version ambiguous": "RwkvForCausalLM",
+    }.items() for name in names.split()
+}
+
+
+def observed(raw):
+    return set(raw["counts"]).union(raw.get("secondary", {}))
+
+
+def architecture_index(raw, previous=None):
+    with open(os.path.join(REG, "architectures.json")) as f:
+        registry = json.load(f)["architectures"]
+    with open(os.path.join(REG, "significant.json")) as f:
+        reviews = json.load(f)["classes"]
+    rows = []
+    for name in sorted(observed(raw)):
+        entry = registry.get(name, {})
+        review = reviews.get(name, {})
+        status = "unresolved"
+        if entry.get("backends"):
+            status = "mapped"
+        elif review.get("watch") == "report":
+            status = "declined"
+        elif name in RESEARCH:
+            status = "documented"
+        row = dict(architecture=name, primary=raw["counts"].get(name, 0),
+                   secondary=raw.get("secondary", {}).get(name, 0), status=status)
+        row["model_types"] = raw.get("model_types", {}).get(name, {})
+        if entry:
+            row["registry"] = entry
+        if review:
+            row["review"] = review
+        if name in RESEARCH:
+            row["research"] = RESEARCH[name] + " (docs/arch-gaps.md 2026-12-05)"
+        rows.append(row)
+    rows.sort(key=lambda r: (-r["primary"], -r["secondary"], r["architecture"]))
+    result = dict(complete=raw["complete"], secondary_collected="secondary" in raw,
+                  missing_primary=raw["no_arch"], model_type_only=raw.get("model_type_only", {}),
+                  classes=rows)
+    if previous is not None:
+        # The first upgraded run cannot distinguish historical secondary strings from new ones.
+        if not previous["complete"] or not raw["complete"]:
+            raise ValueError("architecture diff requires two complete sweeps")
+        both = "secondary" in previous and "secondary" in raw
+        names = observed if both else lambda data: set(data["counts"])
+        result["comparison"] = "all" if both else "primary"
+        result["added"] = sorted(names(raw) - names(previous))
+        result["removed"] = sorted(names(previous) - names(raw))
+    return result
 
 
 def coverage(raw):
@@ -202,6 +287,25 @@ def self_test():
 
     with open(os.path.join(REG, "census.json")) as f:
         raw = json.load(f)["raw"]
+    fixture = dict(counts={}, secondary={}, model_type_only={}, no_arch=0, complete=True)
+    for cfg in [None, {"architectures": "Bad"}, {"architectures": ["A", "A", "B", "B", None]},
+                {"architectures": [None, "B"], "model_type": "hint"}]:
+        record_config(fixture, cfg)
+    arm("deduplicate secondary without promoting it", fixture["counts"] == {"A": 1}
+        and fixture["secondary"] == {"B": 2} and fixture["no_arch"] == 3
+        and fixture["model_type_only"] == {"hint": 1}
+        and fixture["model_types"] == {"B": {"hint": 1}})
+    prior = {"counts": {"A": 1}, "complete": True}
+    arm("legacy comparison", architecture_index(fixture, prior)["added"] == [])
+    try:
+        architecture_index(fixture, dict(prior, complete=False))
+    except ValueError:
+        arm("reject partial comparison", True)
+    else:
+        arm("reject partial comparison", False)
+    prior["secondary"] = {"C": 1}
+    delta = architecture_index(fixture, prior)
+    arm("secondary changes", delta["added"] == ["B"] and delta["removed"] == ["C"])
     answered = len(raw["counts"])     # architectures seen: the shape the sweep saves
     with tempfile.TemporaryDirectory() as d:
         out = os.path.join(d, "census.json")
@@ -248,6 +352,8 @@ def self_test():
 
 def main():
     ap = argparse.ArgumentParser()
+    ap.add_argument("--arch-index", action="store_true", help="print all saved HF classes and research as JSON")
+    ap.add_argument("--previous", help="prior complete census for --arch-index changes")
     ap.add_argument("--max-pages", type=int)
     ap.add_argument("--report", action="store_true")
     # BACKLOG 12-13 (pi-tfold): --report used to rewrite registry/census.json because it fell into the same tail
@@ -261,8 +367,21 @@ def main():
     a = ap.parse_args()
     if a.self_test:
         return self_test()
+    if a.arch_index:
+        with open(a.out) as f:
+            data = json.load(f)
+        previous = None
+        if a.previous:
+            with open(a.previous) as f:
+                previous = json.load(f)["raw"]
+        print(json.dumps(dict(date=data["date"], **architecture_index(data["raw"], previous)), indent=1))
+        return 0
+    if a.previous and not a.pr_body:
+        ap.error("--previous requires --arch-index or --pr-body")
     if a.pr_body:
-        c = json.load(open(a.out))["coverage"]
+        with open(a.out) as f:
+            snapshot = json.load(f)
+        c = snapshot["coverage"]
         print(f"{c['models']} text-generation models on HF, {c['with_architecture']} with an architecture "
               f"({c['architectures_seen']} architectures).\n")
         print("| | models | share |\n|---|---|---|")
@@ -275,9 +394,22 @@ def main():
             print("\n| route | device | state |\n|---|---|---|")
             for rid, v in c["routes"].items():
                 print(f"| `{rid}` | {v['device']} | {v['state']} |")
+        if a.previous:
+            with open(a.previous) as f:
+                index = architecture_index(snapshot["raw"], json.load(f)["raw"])
+            print(f"\n### Architecture changes ({index['comparison']})")
+            for key in ("added", "removed"):
+                names = index[key]
+                # HF metadata is untrusted. Keep unusual names in the JSON output only.
+                shown = [n for n in names if re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", n)][:20]
+                print(f"- {key}: {len(names)} (up to 20 shown) " + ", ".join(f"`{n}`" for n in shown))
+            unresolved = [r for r in index["classes"] if r["status"] == "unresolved"]
+            print(f"- {len(unresolved)} unresolved strings across {sum(r['primary'] for r in unresolved)} primary listings")
         print("\nUnmapped architectures with the most models:\n")
         for u in c["top_unmapped"][:10]:
-            print(f"- `{u['architecture']}`: {u['models']}")
+            name = u["architecture"]
+            if re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", name):
+                print(f"- `{name}`: {u['models']}")
         return 0
     if a.report:
         data = json.load(open(a.out))

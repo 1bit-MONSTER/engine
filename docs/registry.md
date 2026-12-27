@@ -153,6 +153,27 @@ of those models was run. The unmapped architectures with the most models are
 `GPTNeoForCausalLM`, which led this list in September, are mapped now.
 `tools/census.py --pr-body` lists the top ten.
 
+### Architecture strings
+
+Run `python3 tools/census.py --arch-index` for an offline JSON index of every
+observed text-generation class. Supply `--previous path/to/older-census.json`
+to list arrivals and disappearances between complete sweeps. The daily PR
+summarizes those changes. Comparisons with older primary-only snapshots use
+slot zero on both sides. A disappearance can reflect a change of listing tag.
+
+Only slot zero affects coverage. Each distinct additional class counts once
+per listing in `raw.secondary`, excluding repeats of the primary. For listings
+missing a usable primary, `raw.model_type_only` records available model type
+hints separately. The index also shows observed model type counts per class
+when HF supplies them. These hints never authorize a backend. Older snapshots lack
+these fields and report `secondary_collected: false`.
+
+Exact backend mappings take priority over recorded declines. The index labels
+selected historical findings from [the December review](arch-gaps.md) as
+`documented` and leaves other unmatched classes `unresolved`, ordered by primary
+listing count. Check the current converter and tensor layout before adding a
+mapping. Historical notes never suppress watcher alerts.
+
 ## The watch
 
 The sweep is a snapshot, so a class that appears *tomorrow* moves the mapped share

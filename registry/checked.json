@@ -255,6 +255,19 @@
    ],
    "date": "2026-12-28",
    "engine": "ad9963698638"
+  },
+  {
+   "backend": "hrx",
+   "model": "Uni-Merge-Qwen4-35B-A3B-General-10in1-Q4_K_M-00001-of-00002.gguf",
+   "arch": "qwen4exp",
+   "passed": false,
+   "said": "",
+   "failed": [
+    "hrx: strict-device refuses 10/5680 off-HRX nodes (CPY x4, CONT x4, GET_ROWS x2; blk.1.ple_conv1d.weight view/copy)"
+   ],
+   "date": "2026-12-28",
+   "engine": "2f4b37a27924",
+   "note": "Default strict-device path (GGML_HRX_STRICT=1) refuses 10/5680 nodes off HRX (CPY x4, CONT x4, GET_ROWS x2; PLE conv1d views). With --no-strict-device, serve_e2e and known-answer probe PASS (Paris/4/Berlin; 34 SSE chunks); Q4_K_M method-B same-top-1 90.025 ± 0.469 % vs BF16 reference (engine#4959 comment 8150894865). Official Q4_K_M/Q8_0 get no catalogue row."
   }
  ]
 }

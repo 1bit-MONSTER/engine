@@ -762,15 +762,20 @@ void onebit_llama_inproc_chat(const httplib::Request & req, httplib::Response & 
         [state](bool) { /* resource releaser: the context lock unlocks with the state */ });
 }
 
+static size_t complete_utf8(const std::string & s) {
+    size_t lead = s.size();
+    while (lead > 0 && s.size() - lead < 4 && (static_cast<unsigned char>(s[lead - 1]) & 0xC0) == 0x80) --lead;
+    if (lead == 0) return s.size();
+    const unsigned char c = static_cast<unsigned char>(s[lead - 1]);
+    const size_t need = (c >> 5) == 0x6 ? 2 : (c >> 4) == 0xE ? 3 : (c >> 3) == 0x1E ? 4 : 1;
+    return s.size() - (lead - 1) >= need ? s.size() : lead - 1;
+}
+
 // /completion (llama.cpp) and /v1/completions (OpenAI). The prompt is used AS GIVEN: llama.cpp's handlers
 // tokenize it with `tokenize_mixed` and no chat template (tools/server/server-common.cpp:992), which is exactly
 // what `gen_start()` already does, so these two routes differ from /v1/chat/completions in their request and
 // response shapes only -- not in how the model is driven. That is also why retiring the child path (serve_child,
 // app/serve.cpp:3514) needs them: the in-process surface is a strict subset without them (engine#3847).
-//
-// `stream: true` is REFUSED with a message rather than ignored. llama.cpp streams both routes; this server does
-// not yet, and answering a streaming request with one JSON body is the difference a client only discovers after
-// it has been switched over.
 static void completion_common(const httplib::Request & req, httplib::Response & res, bool openai) {
     auto fail = [&](int code, const std::string & msg) {
         res.status = code;
@@ -792,6 +797,7 @@ static void completion_common(const httplib::Request & req, httplib::Response & 
     int   top_k       = 40;
     float top_p       = 0.95f;
     std::vector<std::string> stops;
+    bool stream = false, include_usage = false;
     uint32_t seed = LLAMA_DEFAULT_SEED;
     try {
         body = json::parse(req.body);
@@ -834,7 +840,7 @@ static void completion_common(const httplib::Request & req, httplib::Response & 
         }
         if (body.contains("seed")) seed = body["seed"].get<uint32_t>();
         // Fields the child honours that would CHANGE what comes back if they were silently dropped. Refusing is the
-        // same rule this route already applies to `stream` and to a prompt array: answering a different request without
+        // same rule this route already applies to a prompt array: answering a different request without
         // saying so is the difference a client only finds after it has been switched over (review, 12-13).
         if (body.contains("grammar") && !body["grammar"].is_null())
             return fail(400, "grammar is not supported on this route yet (it would constrain sampling; send it to the "
@@ -862,9 +868,12 @@ static void completion_common(const httplib::Request & req, httplib::Response & 
         }
         // Accepted and inert, and named rather than dropped: `cache_prompt` asks for prefix reuse, and this server clears
         // the memory before every request, so honouring it is impossible and ignoring it cannot change the ANSWER.
-        if (body.contains("stream") && body["stream"].get<bool>()) {
-            return fail(400, "stream is not supported on this route yet (one JSON body, no SSE); "
-                             "use /v1/chat/completions for a streamed answer");
+        stream = body.value("stream", false);
+        if (stream && !openai) return fail(400, "stream is not supported on /completion");
+        if (openai && body.contains("stream_options") && !body["stream_options"].is_null()) {
+            if (!stream || !body["stream_options"].is_object())
+                return fail(400, "stream_options requires stream=true and a JSON object");
+            include_usage = body["stream_options"].value("include_usage", false);
         }
     } catch (const std::exception & e) {
         return fail(400, e.what());
@@ -877,6 +886,89 @@ static void completion_common(const httplib::Request & req, httplib::Response & 
 
     const long long created = static_cast<long long>(std::time(nullptr));
     const std::string id    = entry_id(openai ? "cmpl-inproc-" : "cmpl-legacy-inproc-");
+    if (stream) {
+        // Validate and decode the prompt before committing the SSE headers. Like chat, keep
+        // the context locked until httplib releases the provider, including on disconnect.
+        struct stream_state {
+            std::unique_lock<std::mutex> lock{g.mu};
+            gen st;
+        };
+        auto state = std::make_shared<stream_state>();
+        std::string error;
+        if (!gen_start(g, prompt, n_predict, temperature, top_k, top_p, state->st, error, seed))
+            return fail(400, error);
+
+        res.set_chunked_content_provider("text/event-stream",
+            [state, id, created, stops, include_usage](size_t, httplib::DataSink & sink) {
+                auto send = [&](const json & event) {
+                    const std::string wire = "data: " + dumps(event) + "\n\n";
+                    return sink.write(wire.data(), wire.size());
+                };
+                json event{{"id", id}, {"object", "text_completion"}, {"created", created}, {"model", g.name}};
+                if (include_usage) event["usage"] = nullptr;
+                auto chunk = [&](const std::string & text, const json & finish) {
+                    event["choices"] = json::array({{{"index", 0}, {"text", text}, {"logprobs", nullptr},
+                                                     {"finish_reason", finish}}});
+                    return send(event);
+                };
+
+                auto & st = state->st;
+                onebit::npu::AnswerStream answer(onebit::npu::answer_family_of_template(g.chat_template), false);
+                std::string pending, piece, err;
+                // Match stops on raw bytes before splitting reasoning, just like the JSON route.
+                for (;;) {
+                    const bool more = gen_step(g, st, piece, err);
+                    if (!err.empty()) {
+                        if (!send(json{{"error", {{"message", err}, {"type", "server_error"}}}})) return false;
+                        break;
+                    }
+                    if (more) pending += piece;
+                    size_t cut = std::string::npos;
+                    for (const auto & stop : stops) cut = std::min(cut, pending.find(stop));
+                    const bool stopped = cut != std::string::npos;
+                    if (stopped) pending.resize(cut);
+                    const bool final = stopped || !more;
+                    size_t safe = pending.size();
+                    if (!final) {
+                        // Only hold a suffix that could still become a stop, or an incomplete UTF-8 code point.
+                        for (const auto & stop : stops) {
+                            const size_t n = std::min(pending.size(), stop.size() - 1);
+                            for (size_t at = pending.size() - n; at < safe; ++at) {
+                                if (pending.compare(at, std::string::npos, stop, 0, pending.size() - at) == 0) {
+                                    safe = at;
+                                    break;
+                                }
+                            }
+                        }
+                        safe = complete_utf8(pending.substr(0, safe));
+                    }
+                    std::vector<std::pair<bool, std::string>> parts;
+                    answer.feed(pending.substr(0, safe), parts);
+                    pending.erase(0, safe);
+                    if (final) answer.finish(parts);
+                    for (const auto & [reasoning, text] : parts) {
+                        if (!reasoning && !text.empty() && !chunk(text, nullptr)) return false;
+                    }
+                    if (!final) continue;
+                    if (!chunk("", stopped || st.hit_eog ? "stop" : "length")) return false;
+                    if (include_usage) {
+                        event["choices"] = json::array();
+                        event["usage"] = {{"prompt_tokens", st.prompt_tokens},
+                                          {"completion_tokens", st.completion_tokens},
+                                          {"total_tokens", st.prompt_tokens + st.completion_tokens},
+                                          {"prompt_tokens_details", {{"cached_tokens", 0}}}};
+                        if (!send(event)) return false;
+                    }
+                    break;
+                }
+                constexpr char done[] = "data: [DONE]\n\n";
+                if (!sink.write(done, sizeof(done) - 1)) return false;
+                sink.done();
+                return true;
+            });
+        return;
+    }
+
     std::string text, piece, err;
     gen st;
     {

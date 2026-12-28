@@ -16,7 +16,9 @@
 # What tools/registry_check.py runs: backend <TAB> model path (under --models, or
 # --npu-models for npu: a Q4NX directory with its lane kernels in npu/, docs/npu.md)
 # [<TAB> extra `1bit serve` args]. One model per architecture a
-# backend maps, where a model file is at hand on Strix Halo.
+# backend maps, where a model file is at hand on Strix Halo. Extra args also
+# accept `--reference-parity FILE` (consumed by tests/serve_e2e.sh; see
+# docs/registry.md) for task/locale fine-tunes.
 hrx	Qwen3-0.6B-Q4_K_M.gguf
 hrx	qwen2.5-7b-instruct-q4_k_m-merged.gguf
 hrx	Qwen3-Coder-30B-A3B-Instruct-Q4_K_M.gguf

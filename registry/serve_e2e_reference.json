@@ -1,0 +1,16 @@
+{
+ "about": "Per-model expected answers recorded from the official transformers run for task/locale fine-tunes; used by tests/serve_e2e.sh --reference-parity (docs/registry.md).",
+ "models": {
+  "DT-OCR-1.0-BF16.gguf": {
+   "reference": "inclusionAI/DT-OCR-1.0@5013ff115d34528a2b99fe664cc7c03041f9bb15 (transformers 5.27.1, bf16, CPU, greedy, enable_thinking=false)",
+   "answers": {
+    "What is the capital of France? One word.": "巴黎。",
+    "What is the capital of France? Answer in English, one word.": "Paris.",
+    "What is 2 + 2? Answer with one number.": "4",
+    "What is the capital of Germany? One word.": "柏林。"
+   },
+   "stream_prompt": "Count to five.",
+   "stream_min_chunks": 3
+  }
+ }
+}

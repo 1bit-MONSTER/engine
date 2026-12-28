@@ -247,14 +247,11 @@
    "backend": "hrx",
    "model": "DT-OCR-1.0-BF16.gguf",
    "arch": "qwen35",
-   "passed": false,
+   "passed": true,
    "said": "巴黎。",
-   "failed": [
-    "hrx: answers Paris",
-    "hrx: streams (3 chunks)"
-   ],
+   "failed": [],
    "date": "2026-12-28",
-   "engine": "ad9963698638"
+   "engine": "92588a1e49a0"
   },
   {
    "backend": "hrx",

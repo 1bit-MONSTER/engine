@@ -598,7 +598,7 @@ def _pack_i4(values, rows, cols, slot=None):
     return b"".join(out)
 
 
-def int4_checkpoint(dirpath, family="awq", group=64, g_idx=None, drop=None, extra=None):
+def int4_checkpoint(dirpath, family="awq", group=64, g_idx=None, drop=None, extra=None, zeros_fn=None):
     """A qwen3 shape whose 2-D weights are packed int4, AWQ or GPTQ (and the matching config)."""
     tensors = []
 
@@ -615,7 +615,8 @@ def int4_checkpoint(dirpath, family="awq", group=64, g_idx=None, drop=None, extr
         in_n, out_n = rows, cols            # HF order is [out, in]; this fixture takes [in, out]
         codes = [_codes(i, j) for i in range(in_n) for j in range(out_n)]
         groups = in_n // group
-        zeros = [_zeros(g, j) for g in range(groups) for j in range(out_n)]
+        zfn = zeros_fn if zeros_fn is not None else _zeros
+        zeros = [zfn(g, j) for g in range(groups) for j in range(out_n)]
         if family == "awq":
             qw = _pack_i4(codes, in_n, out_n, slot=_awq_slot)       # [in, out/8], even/odd nibbles
             qw_shape = [in_n, out_n // 8]
@@ -3230,6 +3231,16 @@ def main():
         os.makedirs(q8qk)
         quark_int4_checkpoint(q8qk, group=32)
         q8_0_packed("quark", q8qk, lambda i, o: quark_reference(i, o, 32))
+
+        # engine#3858 hardening: auto-gptq packs (z - 1) for z in 1..15, so a GPTQ zero-point nibble of 15
+        # (z = 16) is not a value the packer writes. A corrupt/foreign file carrying it used to decode
+        # (code - 16) * s with no refusal; the converter now says so by name.
+        znib = os.path.join(tmp, "int4-gptq-zn15")
+        os.makedirs(znib)
+        int4_checkpoint(znib, family="gptq", group=64, zeros_fn=lambda g, j: 16)
+        res = run(binary, [znib, "--out", os.path.join(tmp, "zn15.gguf"), "--dtype", "f32"])
+        check(res.returncode == 1 and "zero-point nibble 15" in res.stderr and "z = 16" in res.stderr,
+              "a GPTQ zero-point nibble of 15 (z = 16) is refused, naming the value", res.stderr.strip())
 
         noscales = os.path.join(tmp, "int4-noscales")
         os.makedirs(noscales)

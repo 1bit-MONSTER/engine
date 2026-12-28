@@ -378,7 +378,7 @@ uint32_t int4_weight(const laya::Tensor* qw, const std::string& family, uint64_t
         // count of wrong nibbles and produces an uncorrelated tensor, not a slightly lossy one.
         const uint64_t slot = (j & 7);
         const uint32_t nibble = static_cast<uint32_t>((slot >> 1) + 4 * (slot & 1));
-        return (i32_at(qw, i * (out / 8) + (j >> 3)) >> (4 * nibble)) & 0x0fu;
+        return (i32_at(qw, i * static_cast<uint64_t>(qw->shape[1]) + (j >> 3)) >> (4 * nibble)) & 0x0fu;
     }
     if (family == "ct") {
         // engine#3858 slice 3: compressed-tensors `pack-quantized`. `weight_packed` is [out, in/8] --
@@ -412,7 +412,14 @@ uint32_t int4_zero(const laya::Tensor* qz, const std::string& family, uint64_t o
     const uint64_t slot = j & 7;
     const uint32_t nibble = family == "awq" ? static_cast<uint32_t>((slot >> 1) + 4 * (slot & 1))
                                             : static_cast<uint32_t>(slot);
-    const uint32_t raw = (i32_at(qz, group_row * (out / 8) + (j >> 3)) >> (4 * nibble)) & 0x0fu;
+    // engine#3858 hardening: the word stride is the qzeros tensor's own row length, not out/8;
+    // the caller refuses an output width that is not a multiple of 8, so the two agree on valid files.
+    const uint32_t raw = (i32_at(qz, group_row * static_cast<uint64_t>(qz->shape[1]) + (j >> 3)) >> (4 * nibble)) & 0x0fu;
+    // AutoGPTQ packs (z - 1) for z in 1..15, so nibble 15 (z = 16) is not a value the packer writes; a
+    // foreign or corrupt file carrying it would decode (code - 16) * s on every code with no refusal.
+    if (family == "gptq" && raw == 15)
+        throw std::runtime_error("gptq qzeros group " + std::to_string(group_row) + " output " + std::to_string(j) +
+                                 ": zero-point nibble 15 decodes to z = 16; auto-gptq packs z - 1 for z in 1..15");
     return family == "gptq" ? raw + 1 : raw;
 }
 
@@ -2677,10 +2684,12 @@ Result convert(const Options& opts) {
                                              std::to_string(q.qzeros->shape[1]) + " but the packed weight and "
                                              "its scales imply " + std::to_string((out_n + 7) / 8) + " x " +
                                              std::to_string(groups) + " (ceil(out/8) x groups)");
-            } else if (static_cast<uint64_t>(q.qzeros->shape[0]) != groups ||
+            } else if (out_n % 8 != 0 ||
+                       static_cast<uint64_t>(q.qzeros->shape[0]) != groups ||
                        static_cast<uint64_t>(q.qzeros->shape[1]) != out_n / 8) {
                 throw std::runtime_error(wname + ": qzeros is not " + std::to_string(groups) + " x " +
-                                         std::to_string(out_n / 8));
+                                         std::to_string(out_n / 8) + " (the packed-zero layout is 8 outputs "
+                                         "per word, so the output width must be a multiple of 8)");
             }
         } else if (!ct_symmetric) {
             throw std::runtime_error(wname + ": config_groups declares asymmetric weights but the checkpoint has "

@@ -166,6 +166,11 @@ so it also works on its own with any OpenAI client.
 > exact (881 of 881 tensors against the container's own decode), so the shortfall is the ~4.1-bpw pack's own
 > quantization: the 6-bpw file scored 89.85 % against the same reference (engine#3852).
 >
+> **Said at load** (owner 12-24: accepted with warning, engine#3847). A file this tool writes for llama.cpp carries
+> the container's tag as `halogen.source.tag`, and `1bit serve` prints one warning line when it loads such a file,
+> naming the measured range: 88.0 % here, and 89.9 % for `Qwen3.8-Flash-Next-Halogen` (89.926 ± 0.471 against
+> unsloth's UD-IQ4_XS). A file converted before the tag was written carries no tag and prints nothing.
+>
 > **Head order.** llama.cpp's converter lays the 48 linear-attention value heads out as `16v + k` where the
 > container uses `3k + v`, so a file written in the container's own order is permuted relative to one built by
 > that converter; `linear_attn_head_order()` in `tools/hgn_to_gguf.py` returns the map and its inverse, and

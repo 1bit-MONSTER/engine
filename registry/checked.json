@@ -242,6 +242,19 @@
    "failed": [],
    "date": "2026-12-24",
    "engine": "418490a38076"
+  },
+  {
+   "backend": "hrx",
+   "model": "DT-OCR-1.0-BF16.gguf",
+   "arch": "qwen35",
+   "passed": false,
+   "said": "巴黎。",
+   "failed": [
+    "hrx: answers Paris",
+    "hrx: streams (3 chunks)"
+   ],
+   "date": "2026-12-28",
+   "engine": "ad9963698638"
   }
  ]
 }

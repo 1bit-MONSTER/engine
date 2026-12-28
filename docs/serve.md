@@ -1815,7 +1815,8 @@ for larger corpora, where cutting 50 candidates to 8 matters more.
 
 `tests/serve_e2e.sh` with Qwen3-0.6B: the Q4_K_M GGUF for the GPU devices and the Q4NX model directory for the NPU. The test checks `/health` 200,
 `/v1/models`, a chat that answers "Paris." under the served name, and
-streaming:
+streaming. Task/locale fine-tunes can opt into per-model reference answers and a
+stream bar with `--reference-parity FILE` (`docs/registry.md`):
 
 | Device | Result |
 |---|---|

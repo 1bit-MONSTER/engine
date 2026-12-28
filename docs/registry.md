@@ -92,6 +92,36 @@ included. The architecture recorded is the one the backend loads: the GGUF
 `registry/checked.json` with the Vulkan build, as were the Zyphra Zamba rows, which ran on Vulkan
 only. The zinc rows went with ZINC in the core strip.)
 
+**Task and locale fine-tunes: opt-in reference parity.** The default `serve_e2e` probe asks an English
+capital question and expects `Paris`, then a streamed reply longer than three chunks. A task or locale
+fine-tune can run correctly while answering that question in its own language or with a short reply.
+`tests/serve_e2e.sh` therefore accepts an opt-in `--reference-parity FILE` flag (consumed by the test,
+not by `serve`; the remaining extra args still go to `1bit serve`). A relative `FILE` resolves from the
+repository root, so `registry/serve_e2e_reference.json` works from any directory. The JSON maps the
+model's basename to the expected answers recorded from the official transformers run and its stream bar:
+
+```json
+{
+  "models": {
+    "MODEL.gguf": {
+      "reference": "repo@revision (transformers X, dtype, device)",
+      "answers": { "prompt": "expected answer", "another prompt": ["accepted", "alternates"] },
+      "stream_prompt": "Count to five.",
+      "stream_min_chunks": 4,
+      "max_tokens": 48,
+      "stream_max_tokens": 32
+    }
+  }
+}
+```
+
+In that mode each reply must equal one of the expected strings after trimming surrounding whitespace,
+the reply must name `e2e-model`, and the streamed reply must reach `stream_min_chunks` (default 4;
+`stream_prompt`, `max_tokens` and `stream_max_tokens` have the old defaults). A missing entry,
+malformed file, mismatched answer or short stream fails closed; without `--reference-parity` the
+default probe is unchanged. `tests/serve_e2e_reference_test.sh` (ctest `serve_e2e_reference`) pins
+those arms with a device-free fake server.
+
 **What a pass does and does not clear.** A `passed` row records that `tests/serve_e2e.sh` answered
 one fixed question under temperature 0 and streamed; a route can answer it while its decode is wrong
 (engine#3340: hrx's MiniCPM4-8B said "Paris" on an engine whose `common.get_rows_scale.f32` compiled

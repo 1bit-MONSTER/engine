@@ -2492,6 +2492,9 @@ set_tests_properties(serve_e2e_npu PROPERTIES SKIP_RETURN_CODE 77)
 # Its skip contract, asserted without a pack, a device or a built binary: with no pack the row must skip and say why,
 # and with one it must NOT skip (a row that always skips is named in tools/ci/ctest_skips.txt and would be silent).
 add_test(NAME serve_e2e_npu_skip COMMAND ${CMAKE_SOURCE_DIR}/tests/serve_e2e_npu_skip_test.sh)
+# The opt-in per-model known-answer / reference-parity mode of serve_e2e.sh (task and locale fine-tunes),
+# asserted device-free with a fake server: default mode unchanged, reference pass, and fail-closed arms.
+add_test(NAME serve_e2e_reference COMMAND ${CMAKE_SOURCE_DIR}/tests/serve_e2e_reference_test.sh)
 
 # ── ONNX Runtime in-process (docs/onnx.md) ───────────────────────────────
 # Off by default: it needs the libonnxruntime 1.23.2 dev package (pkg-config libonnxruntime) and

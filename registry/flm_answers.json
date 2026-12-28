@@ -41,7 +41,8 @@
    "issue": 1786
   },
   "HunYuanDenseV1ForCausalLM": {
-   "answer": "not served: hunyuan-dense is mapped for hrx only",
+   "answer": "hunyuan-dense is mapped for hrx only. See docs/npu.md for recorded custom per-op runs.",
+   "measured_per_op": ["FastFlowLM/Hy-MT2-1.8B-NPU2"],
    "doc": "docs/npu.md#fastflowlms-npu2-drops-the-families-the-route-does-not-serve",
    "issue": 1786
   },
@@ -56,7 +57,8 @@
    "issue": 1786
   },
   "Lfm2ForCausalLM": {
-   "answer": "not served by the registry yet: lfm2 is mapped for hrx only; LFM2.5-1.2B on the per-op route is engine#2170, which adds no NPU_ARCHS entry",
+   "answer": "lfm2 is mapped for hrx only. See docs/npu.md for recorded custom per-op runs.",
+   "measured_per_op": ["FastFlowLM/LFM2-1.2B-NPU2", "FastFlowLM/LFM2.5-1.2B-NPU2", "FastFlowLM/LFM2.5-1.2B-Thinking-NPU2"],
    "doc": "docs/npu.md#fastflowlms-npu2-drops-the-families-the-route-does-not-serve",
    "issue": 1786
   },
@@ -81,7 +83,8 @@
    "issue": 1786
   },
   "Phi3ForCausalLM": {
-   "answer": "not served: phi3 is mapped for hrx only",
+   "answer": "phi3 is mapped for hrx only. See docs/npu.md for recorded custom per-op runs.",
+   "measured_per_op": ["FastFlowLM/Phi4-mini-Instruct-NPU2"],
    "doc": "docs/npu.md#fastflowlms-npu2-drops-the-families-the-route-does-not-serve",
    "issue": 1786
   },

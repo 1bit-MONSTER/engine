@@ -1272,6 +1272,27 @@ def run_row(rid, arch, q4nx=True):
 
 
 _rows2171 = [run_row(rid, arch, q4nx=(arch is not None)) for rid, arch in RUN_2171]
+# Historical custom-kernel runs do not qualify the family for release routing.
+_measured = {"FastFlowLM/" + name for name in (
+    "Hy-MT2-1.8B-NPU2", "LFM2-1.2B-NPU2", "LFM2.5-1.2B-NPU2",
+    "LFM2.5-1.2B-Thinking-NPU2", "Phi4-mini-Instruct-NPU2")}
+check("only the five recorded packs carry historical per-op evidence",
+      {r["id"] for r in _rows2171 if "historical per-op" in cw.flm_line(r)} == _measured)
+check("custom runs leave release gaps visible",
+      all(not r["npu"] and cw.flm_line(r).startswith(". NPU FLM ")
+          for r in _rows2171 if r["id"] in _measured))
+for _name, _cls, _file in (
+        ("D1-3B-NPU2", "Lfm2ForCausalLM", "model.q4nx"),
+        ("Hy-MT3-1.8B-NPU2", "HunYuanDenseV1ForCausalLM", "model.q4nx"),
+        ("Hy-MT2-1.8B-NPU3", "HunYuanDenseV1ForCausalLM", "model.q4nx"),
+        ("Phi4-mini-Instruct-NPU2", "Lfm2ForCausalLM", "model.q4nx"),
+        ("LFM2-1.2B-NPU2", "Lfm2ForCausalLM", "q4_k/model.q4nx"),
+        ("LFM2-1.2B-NPU2", "Lfm2ForCausalLM", "vision_weight.q4nx")):
+    _row = run_row("FastFlowLM/" + _name, _cls)
+    _row["q4nx"][0]["name"] = _file
+    check(f"no historical per-op match for {_name} {_cls} {_file}",
+          "historical per-op" not in cw.flm_line(_row))
+
 for _answers, _tag in ((NO_ANSWERS, "before"), (None, "after")):
     _buf = io.StringIO()
     with contextlib.redirect_stdout(_buf):

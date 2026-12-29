@@ -190,6 +190,13 @@ if [ -e "$(dirname "$bin")/libggml-vulkan.so" ]; then
     bin_real=$(realpath "$bin")
     check "--device vulkan launches this binary's own llama-serve" '[[ "$pb" == *"llama-serve"* && "$pb" == *"$bin_real"* ]]'
     check "  ... with the device ngl and no llama-server-only flag" '[[ "$pb" == *"\"--ngl\",\"999\""* ]] && [[ "$pb" != *"--cache-reuse"* ]]'
+    # engine#4980 follow-up: the Vulkan arm goes through admit::default_ctx like every other route, not literal 4096.
+    # plain.gguf's header resolves to 4096 (no context_length), so default_ctx leaves `--ctx 0` ("the model's own",
+    # app/llama_inproc.cpp) for llama-serve rather than a literal --ctx 4096.
+    check "--device vulkan: no --ctx-size passes default_ctx's model-own value (0), not 4096" \
+          '[[ "$pb" == *"\"--ctx\",\"0\""* ]]'
+    pb_ctx=$(timeout 20 "$bin" serve -m "$scratch/plain.gguf" --device vulkan --ctx-size 8192 --print-backend --port 0 2>&1)
+    check "--device vulkan: an explicit --ctx-size 8192 still wins" '[[ "$pb_ctx" == *"\"--ctx\",\"8192\""* ]]'
     # #4375 review, measured on the head before it: a half-copied module (an interrupted cp or package step) made
     # `serve` die on SIGBUS (rc 135) inside route selection, before any message could print. The file is now checked
     # before it is opened, so the arm that matters is "refused, not mapped".
@@ -218,6 +225,17 @@ for dev in cuda nvidia; do
     check "--device $dev says where the module is missing" 'refused "no ggml-cuda module beside this binary" plain --device $dev'
     check "  and names the module build flag" 'refused "ONEBIT_LLAMA_CUDA_DL=ON" plain --device $dev'
 done
+# engine#4980 follow-up: same argv contract for the CUDA arm when a module beside the binary really registered
+# a CUDA device (compile-only CI has the module but no card, so there the refusal rows above are the whole test).
+if [ -e "$(dirname "$bin")/libggml-cuda.so" ] && "$bin" llama-probe 2>/dev/null | grep -qi 'CUDA'; then
+    cpb=$(timeout 20 "$bin" serve -m "$scratch/plain.gguf" --device cuda --print-backend --port 0 2>&1)
+    bin_real=$(realpath "$bin")
+    check "--device cuda launches this binary's own llama-serve" '[[ "$cpb" == *"llama-serve"* && "$cpb" == *"$bin_real"* ]]'
+    check "--device cuda: no --ctx-size passes default_ctx's model-own value (0), not 4096" \
+          '[[ "$cpb" == *"\"--ctx\",\"0\""* ]]'
+    cpb_ctx=$(timeout 20 "$bin" serve -m "$scratch/plain.gguf" --device cuda --ctx-size 8192 --print-backend --port 0 2>&1)
+    check "--device cuda: an explicit --ctx-size 8192 still wins" '[[ "$cpb_ctx" == *"\"--ctx\",\"8192\""* ]]'
+fi
 # engine#3883 ledger 5.1: an unearned/unavailable cuda route in an explicit order is SKIPPED with the reason and the
 # line still ends on the CPU plan -- the decision and the launched device have to agree (route_device() maps cuda to
 # "cuda" when the route wins; with no module here it cannot win).

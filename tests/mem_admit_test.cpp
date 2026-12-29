@@ -595,6 +595,23 @@ int main() {
             const admit::CtxChoice ipd = admit::default_ctx(ip_nodev, sh, admit::kDefaultCtxFloor, /*device_is_hrx=*/true);
             expect("explicit device_is_hrx alone caps the 1M-ctx no-FA model at <= 65536 (no --device token)",
                    ipd.capped && ipd.ctx <= admit::kDefaultCtxCeiling && ipd.ctx >= admit::kDefaultCtxFloor);
+            // engine#4980 follow-up: the Vulkan and CUDA arms are `1bit llama-serve` children and use the same
+            // default_ctx rule as HRX -- no literal 4096, no raw model context when the machine needs a cap.
+            const std::string fa8k = Gguf{}.s("general.architecture", "llama").u32("llama.block_count", 1)
+                .u32("llama.context_length", 8192).u32("llama.embedding_length", 128)
+                .u32("llama.attention.head_count", 1).u32("llama.attention.head_count_kv", 1)
+                .write(d + "/fa8k.gguf", 1ull << 20);
+            for (const char* arm : {"vulkan", "cuda"}) {
+                const admit::GpuArmCtx capped = admit::llama_serve_gpu_arm_ctx(0, ink, arm, sh);
+                expect(std::string(arm) + " arm, no --ctx-size, 1M-ctx no-FA model: default_ctx caps at 65536 (not 4096, not raw 1048576)",
+                       capped.choice.capped && capped.ctx == admit::kDefaultCtxCeiling && capped.ctx != 4096 && capped.ctx != 1048576);
+                const admit::GpuArmCtx explicit_ctx = admit::llama_serve_gpu_arm_ctx(8192, ink, arm, sh);
+                expect(std::string(arm) + " arm, explicit --ctx-size 8192: wins over default_ctx",
+                       explicit_ctx.ctx == 8192 && explicit_ctx.choice.ctx == 0 && !explicit_ctx.choice.capped);
+                const admit::GpuArmCtx own = admit::llama_serve_gpu_arm_ctx(0, fa8k, arm, sh);
+                expect(std::string(arm) + " arm, roomy model, no --ctx-size: leaves llama-serve its model's own ctx (0, not 4096)",
+                       own.choice.ctx == 0 && own.ctx == 0);
+            }
             const std::string note = admit::default_ctx_notice(ip);
             expect("the cap notice is the serving-ctx-by-default line (--ctx-size to choose)",
                    note.find("the model's own ctx 1048576") != std::string::npos && note.find("is above 262144") != std::string::npos &&

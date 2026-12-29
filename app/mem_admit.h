@@ -660,6 +660,27 @@ inline CtxChoice default_ctx(const std::vector<std::string>& argv, const sysinfo
     return c;
 }
 
+// engine#4980 follow-up: the Vulkan and CUDA arms are `1bit llama-serve` children whose `--ctx 0` means
+// "the model's own context" (app/llama_inproc.cpp). They use the same default-context rule as the HRX
+// routes: explicit --ctx-size wins; otherwise price the equivalent llama-server launch with the device
+// forced GPU and use default_ctx's cap (0 = the model's own context, which llama-serve resolves). Never a
+// literal 4096.
+struct GpuArmCtx {
+    long long ctx = 0;        // value for `llama-serve --ctx`
+    CtxChoice choice;         // default_ctx choice (ctx 0 when explicit --ctx-size won or no cap is needed)
+};
+inline GpuArmCtx llama_serve_gpu_arm_ctx(int explicit_ctx, const std::string& model, const std::string& device,
+                                         const sysinfo::Memory& mem, std::optional<uint64_t> weight_extra = {}) {
+    GpuArmCtx out;
+    if (explicit_ctx > 0) { out.ctx = explicit_ctx; return out; }
+    std::vector<std::string> priced = {"llama-server", "-m", model, "-ngl", "999"};
+    const std::string fa = default_flash_attn(gguf_architecture(model), device);
+    if (!fa.empty()) { priced.push_back("-fa"); priced.push_back(fa); }
+    out.choice = default_ctx(priced, mem, kDefaultCtxFloor, /*device_is_hrx=*/true, weight_extra);
+    out.ctx = out.choice.ctx;
+    return out;
+}
+
 // engine#4644: the one line serve prints when default_ctx chose a context on its own (the child route and
 // the in-process route print the same text; `1bit serve: memory: ` is the caller's prefix).
 inline std::string default_ctx_notice(const CtxChoice& c) {

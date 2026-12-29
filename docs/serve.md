@@ -413,7 +413,10 @@ model's own context when its plan fits *with room* - the need plus the 1 GiB res
 the graph-program cache. When it does not (LFM3-1.7B's 262,144 tokens on a 16 GB machine), serve
 passes the largest context, in 256-token steps, that does; if none does, the 4096 floor, and the
 usual refusal speaks if even that does not fit. It says so in one line, and an explicit
-`--ctx-size` is never changed (it is judged, and refused, as given):
+`--ctx-size` is never changed (it is judged, and refused, as given). The Vulkan and CUDA arms
+launch `1bit llama-serve` with the same `admit::default_ctx` rule (engine#4980 follow-up): no
+`--ctx-size` means the model's own context or the same cap, never a literal 4096, and an explicit
+`--ctx-size` still wins:
 
 ```
 1bit serve: memory: no --ctx-size: the model's own ctx 262144 needs 5.88 GiB, more than this machine has

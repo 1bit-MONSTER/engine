@@ -2431,15 +2431,16 @@ Launch launch_for(const Options& o, const std::string& device, int child_port) {
 #endif
         // The flags this surface actually takes, and the same ngl the measurement used.
         //
-        // --ctx here is a CONSERVATIVE DEFAULT, and the comment immediately above it used to claim more than that
-        // (review on #4373, and the reviewer was right): the CPU and HRX children get the context serve resolves for
-        // them -- the model's own ctx, capped by app/mem_admit.h's default_ctx against this machine -- while this arm
-        // passed a literal 4096, so with no --ctx-size the same command line means different contexts per route. 4096
-        // stays because it cannot OOM a graph-program cache on a box whose model may advertise a huge context; the
-        // follow-up is to run this arm's argv through admit::default_ctx like the others, so "no --ctx-size" means
-        // the same thing on every route instead of "small on Vulkan".
+        // engine#4980 follow-up: --ctx is the same default-context rule as every other route (admit::default_ctx),
+        // not a literal 4096. An explicit --ctx-size wins; otherwise the cap chosen against this machine's GPU pool
+        // is passed, or 0 when default_ctx leaves the model's own context alone (`llama-serve --ctx 0` resolves it in
+        // app/llama_inproc.cpp). This keeps the OOM guard from #4373 -- a huge advertised context is capped by the
+        // admit rule, never passed raw.
+        const admit::GpuArmCtx arm_ctx = admit::llama_serve_gpu_arm_ctx(o.ctx_size, o.model, device, sysinfo::memory());
+        if (arm_ctx.choice.ctx > 0)
+            std::fprintf(stderr, "1bit serve: memory: %s", admit::default_ctx_notice(arm_ctx.choice).c_str());
         argv = {self, "llama-serve", "--model", o.model, "--host", "127.0.0.1", "--port", std::to_string(child_port),
-                "--ngl", "999", "--ctx", std::to_string(o.ctx_size > 0 ? o.ctx_size : 4096)};
+                "--ngl", "999", "--ctx", std::to_string(arm_ctx.ctx)};
         if (!o.alias.empty()) argv.insert(argv.end(), {"--alias", o.alias});
         if (o.reasoning_budget >= 0)
             argv.insert(argv.end(), {"--reasoning-budget", std::to_string(o.reasoning_budget)});
@@ -2459,8 +2460,13 @@ Launch launch_for(const Options& o, const std::string& device, int child_port) {
 #else
         throw std::runtime_error("--device cuda: the in-process CUDA route is a Linux route (it starts this binary)");
 #endif
+        // Same default-context rule as the Vulkan arm above (engine#4980 follow-up): explicit --ctx-size wins;
+        // otherwise admit::default_ctx's cap, or 0 for the model's own context in llama-serve -- never a literal 4096.
+        const admit::GpuArmCtx arm_ctx = admit::llama_serve_gpu_arm_ctx(o.ctx_size, o.model, device, sysinfo::memory());
+        if (arm_ctx.choice.ctx > 0)
+            std::fprintf(stderr, "1bit serve: memory: %s", admit::default_ctx_notice(arm_ctx.choice).c_str());
         argv = {self, "llama-serve", "--model", o.model, "--host", "127.0.0.1", "--port", std::to_string(child_port),
-                "--ngl", "999", "--ctx", std::to_string(o.ctx_size > 0 ? o.ctx_size : 4096)};
+                "--ngl", "999", "--ctx", std::to_string(arm_ctx.ctx)};
         if (!o.alias.empty()) argv.insert(argv.end(), {"--alias", o.alias});
         if (o.reasoning_budget >= 0)
             argv.insert(argv.end(), {"--reasoning-budget", std::to_string(o.reasoning_budget)});

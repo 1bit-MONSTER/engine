@@ -1544,6 +1544,16 @@ inline bool metal_earned_for_device(const std::string& description) {
     return description.find("Apple M") != std::string::npos;
 }
 
+// engine#3883 P4 (12-29): the measured row that earns the CUDA route for DEFAULT traffic. The same Qwen3-8B Q4_K_M file
+// and docs text as the Intel Arc and Apple M rows, on an NVIDIA RTX PRO 6000 Blackwell (sm_120, CUDA 13.2, ggml-cuda
+// from fork 16f800115), llama-perplexity 16 x 512 vs the CPU reference: same top-1 95.96 +/- 0.31 % (KLD 0.0045, PPL
+// ratio 0.9952), Qwen3-1.7B Q8_0 97.43 %; llama-bench tg128 232.3 tok/s vs 50.9 on the CPU (#3883 comment 8190805598).
+// ggml-cuda names its device by the CUDA device name ("NVIDIA RTX PRO 6000 Blackwell Server Edition"), so the match
+// is NVIDIA's family; only the Blackwell card was on the measuring box.
+inline bool cuda_earned_for_device(const std::string& description) {
+    return description.find("NVIDIA") != std::string::npos;
+}
+
 inline bool route_available(RouteKind k, const RouteFacts& f) {
     switch (k) {
         case RouteKind::Loom:   return f.loom;
@@ -1580,8 +1590,9 @@ inline std::string route_unavailable_why(RouteKind k, const RouteFacts& f) {
                 return "the ggml-cuda module is beside the binary but registered no device (no NVIDIA driver, or a "
                        "truncated copy)";
             return f.cuda_earned ? ""
-                                 : "the CUDA route is not earned for default traffic yet (no measured tok/s row; "
-                                   "name it explicitly with --device cuda to select it)";
+                                 : "the CUDA route is not earned for default traffic on this device (the measured "
+                                   "row covers NVIDIA only, engine#3883; name it explicitly with --device cuda to "
+                                   "select it)";
         case RouteKind::Metal:
             // #4497 review: the module-vs-device split the other two routes have -- with facts.metal now a
             // real measurement, "there but registered no device" is a different problem from "no module".

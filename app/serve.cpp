@@ -524,7 +524,7 @@ std::string default_llama_server() {
 static bool ggml_vulkan_module_present(std::string * where = nullptr);  // defined beside launch_for; names the file
 static bool ggml_vulkan_backend_available(std::string * description = nullptr); // the module is there AND registered a device (P3, #4375)
 static bool ggml_cuda_module_present(std::string * where = nullptr);    // the same two questions for route 4 (P4)
-static bool ggml_cuda_backend_available();
+static bool ggml_cuda_backend_available(std::string * description = nullptr);
 static bool ggml_metal_module_present(std::string * where = nullptr);   // and for route 5 (P5, engine#3883)
 static bool ggml_metal_backend_available(std::string * description = nullptr);
 
@@ -2074,10 +2074,10 @@ static bool ggml_vulkan_module_present(std::string * where) {
 // P4 (engine#3883 route 4): the same two questions for ggml-cuda. ggml resolves backend modules from the
 // executable's directory, and the module registers through its own `ggml_backend_cuda_reg()`, so asking its
 // registry ("did it register a CUDA device") is the fact the route needs -- a file beside the binary is only half.
-static bool ggml_cuda_backend_available() {
+static bool ggml_cuda_backend_available(std::string * description) {
     std::string where;
     if (!ggml_cuda_module_present(&where)) return false;
-    return !onebit::onebit_llama_module_device(where, "CUDA").empty();
+    return !onebit::onebit_llama_module_device(where, "CUDA", description).empty();
 }
 
 static bool ggml_cuda_module_present(std::string * where) {
@@ -4807,9 +4807,11 @@ int serve_child(const Options& given) {
         // engine#4980: an Intel Arc device is the one family with a measured row, so the route is earned for it
         // without the operator naming it; every other Vulkan device keeps the 12-15 rule (named, or not ranked).
         facts.vulkan_earned = facts.vulkan && loom::vulkan_earned_for_device(vulkan_description);
+        std::string cuda_description;
         facts.cuda_module   = ggml_cuda_module_present();
-        facts.cuda          = ggml_cuda_backend_available();
-        facts.cuda_earned   = false;
+        facts.cuda          = ggml_cuda_backend_available(&cuda_description);
+        // engine#3883 P4: NVIDIA is the family with a measured >= 95 % row (loom::cuda_earned_for_device).
+        facts.cuda_earned   = facts.cuda && loom::cuda_earned_for_device(cuda_description);
         // P5 (engine#3883 route 5): the Metal fact is measured the same way as P3/P4 -- the module beside the
         // binary, then whether it registered a device. `available.metal` in /v1/route reads this, and #4472's
         // arm 5a stops refusing once it can.
@@ -4828,7 +4830,8 @@ int serve_child(const Options& given) {
             // #4993: `--route-order " "` parsed as auto and used to earn every route in it.
             facts.vulkan_earned = facts.vulkan_earned ||
                                   loom::route_order_names(o.route_order, loom::RouteKind::Vulkan);
-            facts.cuda_earned   = loom::route_order_names(o.route_order, loom::RouteKind::Cuda);
+            facts.cuda_earned   = facts.cuda_earned ||
+                                  loom::route_order_names(o.route_order, loom::RouteKind::Cuda);
             facts.metal_earned  = facts.metal_earned ||
                                   loom::route_order_names(o.route_order, loom::RouteKind::Metal);
             const loom::RouteDecision d = loom::pick_route(order, facts);
@@ -4854,22 +4857,31 @@ int serve_child(const Options& given) {
             // starts this binary as its child on Linux and throws elsewhere. A Windows build (none ships; #4953 is a
             // CPU-only preview) needs ggml-vulkan.dll discovery and that launch ported before auto may pick it.
 #if defined(__linux__)
+            // engine#3883 P4: CUDA takes the same switch for an NVIDIA device, ranked after Vulkan as in the default
+            // order (Loom > HIP > Vulkan > CUDA > CPU): an earned Intel Arc wins over an earned NVIDIA card in the
+            // rare box with both, and HRX keeps the GPU whenever it registered a device.
             const std::string inproc_bad = inproc_arm_unsupported(o);
-            if (!route_chosen && o.device == "auto" && facts.vulkan_earned && !inproc_bad.empty())
-                std::fprintf(stderr, "1bit serve: device auto stays %s: %s is not served by the vulkan arm yet\n",
-                             dev.c_str(), inproc_bad.c_str());
-            if (!route_chosen && o.device == "auto" && facts.vulkan_earned && inproc_bad.empty()) {
+            const char* earned_arm = facts.vulkan_earned ? "vulkan" : facts.cuda_earned ? "cuda" : nullptr;
+            if (!route_chosen && o.device == "auto" && earned_arm != nullptr && !inproc_bad.empty())
+                std::fprintf(stderr, "1bit serve: device auto stays %s: %s is not served by the %s arm yet\n",
+                             dev.c_str(), inproc_bad.c_str(), earned_arm);
+            if (!route_chosen && o.device == "auto" && earned_arm != nullptr && inproc_bad.empty()) {
                 bool hrx_device = false;
                 if (dev == "hrx") {
                     onebit::onebit_llama_backends_ready();
                     hrx_device = onebit::onebit_llama_has_device("HRX");
                 }
-                if (!hrx_device) {
+                const char* hrx_note = dev == "hrx" ? "no HRX device registered" : "this build has no HRX server";
+                if (!hrx_device && facts.vulkan_earned) {
                     std::fprintf(stderr, "1bit serve: device auto -> vulkan (%s: the Vulkan route is earned for "
                                          "Intel Arc, engine#4980; %s)\n",
-                                 vulkan_description.c_str(),
-                                 dev == "hrx" ? "no HRX device registered" : "this build has no HRX server");
+                                 vulkan_description.c_str(), hrx_note);
                     dev = "vulkan";
+                } else if (!hrx_device) {
+                    std::fprintf(stderr, "1bit serve: device auto -> cuda (%s: the CUDA route is earned for "
+                                         "NVIDIA, engine#3883; %s)\n",
+                                 cuda_description.c_str(), hrx_note);
+                    dev = "cuda";
                 }
             }
 #endif

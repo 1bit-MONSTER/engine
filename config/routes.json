@@ -53,9 +53,9 @@
   {
    "id": "cuda-nvidia",
    "device": "gpu",
-   "state": "blocked",
-   "selection": "Not shipped: a ggml-cuda module beside the binary (P4, -DONEBIT_LLAMA_CUDA_DL=ON); allowed only when it registered an NVIDIA device, and ranked after Vulkan.",
-   "evidence": "engine#3883 P4: no NVIDIA machine on the fleet to measure a tok/s + same-top-1 row; the slot exists so the route is ranked rather than unranked"
+   "state": "default",
+   "selection": "A GGUF under --device auto on a box whose libggml-cuda.so (beside the binary, -DONEBIT_LLAMA_CUDA_DL=ON; not in the release drop) registers an NVIDIA device and HRX registers none; ranked after Vulkan.",
+   "evidence": "engine#3883 comment 8190805598: RTX PRO 6000 Blackwell, Qwen3-8B Q4_K_M same top-1 vs CPU 95.96 % (KLD 0.0045), tg128 232.3 tok/s (CPU 50.9), pp512 12565; Qwen3-1.7B Q8_0 97.43 %; serve e2e 5/5 identical to CPU"
   }
  ],
  "router": {

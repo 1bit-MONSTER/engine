@@ -1,0 +1,74 @@
+# Copyright 2026 bong-water-water-bong
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# Copy the CI build image into this organisation's own registry (ghcr.io), so a ci.yml run does not depend on a
+# public mirror's anonymous quota. Docker Hub refused the hosted runner's pulls on 2026-12-16, and the AWS public
+# mirror did the same on 2026-12-29 (`toomanyrequests: Data limit exceeded`), both before any step of ours ran.
+#
+# The copy keeps the OCI index digest, so it is the same image byte for byte, and the last step proves that by
+# hashing what ghcr.io serves. ci.yml still names the digest.
+#
+# To move to a new image: change DIGEST here and push the branch. When this run is green, change ci.yml's `image:`
+# to the same digest in the same PR (docs/model-pins.md, "Build inputs").
+name: mirror-ci-image
+on:
+  push:
+    paths:
+      - .github/workflows/mirror-ci-image.yml
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: mirror-ci-image
+  cancel-in-progress: false
+jobs:
+  mirror:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      packages: write    # the only write: push the image to ghcr.io
+    env:
+      DIGEST: sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db
+      TARGET: ghcr.io/1bit-monster/ci-ubuntu
+    steps:
+      - name: Copy the image unless it is already there
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_ACTOR: ${{ github.actor }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GH_TOKEN" | skopeo login ghcr.io --username "$GH_ACTOR" --password-stdin
+          if skopeo inspect --raw "docker://$TARGET@$DIGEST" > /dev/null 2>&1; then
+            echo "$TARGET@$DIGEST is already there"
+            exit 0
+          fi
+          hex=${DIGEST#sha256:}
+          for attempt in 1 2 3; do
+            for source in public.ecr.aws/docker/library/ubuntu docker.io/library/ubuntu; do
+              echo "attempt $attempt: $source"
+              if skopeo copy --all --preserve-digests "docker://$source@$DIGEST" "docker://$TARGET:26.04-${hex:0:12}"; then
+                exit 0
+              fi
+            done
+            sleep $((attempt * 20))
+          done
+          echo "::error::no source served $DIGEST"
+          exit 1
+      - name: The copy hashes to the pinned digest
+        run: |
+          set -euo pipefail
+          got=sha256:$(skopeo inspect --raw "docker://$TARGET@$DIGEST" | sha256sum | cut -d' ' -f1)
+          echo "pinned $DIGEST"
+          echo "served $got"
+          [ "$got" = "$DIGEST" ]

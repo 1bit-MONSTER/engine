@@ -4248,12 +4248,10 @@ cmake -B build -G Ninja -DONEBIT_NPU=ON -DONEBIT_NPU_RT_LIB=<path>/libnpu_rt_api
 ### Process-owned memory as an NPU buffer (npu-kernels#142)
 
 `ext::bo(device, void* host, size_t size)` hands the NPU memory the process already owns, without a
-copy. `host` must be page-aligned and `size` a multiple of 4096; the runtime creates an
-`AMDXDNA_BO_SHMEM` BO whose `vaddr` is an `amdxdna_drm_va_tbl` (`dmabuf_fd = -1`, one entry
-`{host, size}`), the driver pins those pages, and the NPU uses the process's own virtual address.
-The BO is never mmap'd or exported, and `bo::map()` is `host`. Pinned pages count against
-`RLIMIT_MEMLOCK` unless the process has `CAP_IPC_LOCK`; a request past the limit is refused before
-`CREATE_BO` with the limit in the error.
+copy. `host` must be page-aligned and `size` a multiple of 4096; the pages are pinned in place and the
+NPU addresses them directly. The buffer is never mapped or exported, and `bo::map()` is `host`. Pinned
+pages count against `RLIMIT_MEMLOCK` unless the process has `CAP_IPC_LOCK`; a request past the limit
+is refused before any pages are pinned, with the limit in the error.
 
 These pages are ordinary write-back host memory, not cache-coherent with the NPU. After CPU
 writes, `bo.sync(XCL_BO_SYNC_BO_TO_DEVICE, size, offset)` every written range before the NPU reads

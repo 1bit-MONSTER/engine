@@ -21,8 +21,8 @@
 // Skips (77) without arguments, the same rule as npu_dmabuf_import_test. The ELF must be a full
 // int8 GEMM design with the family b8 B layout and three arguments A[M,K] int8 row-major,
 // B[K,N] int8 blocked, C[M,N] int32 row-major (e.g. full_i8_O_K2048_N2048_b8_m16.elf with
-// M=16 K=2048 N=2048). Both the pointer and every buffer size are 4096-byte aligned, as the
-// amdxdna va_tbl requires.
+// M=16 K=2048 N=2048). Both the pointer and every buffer size are 4096-byte aligned, as
+// the driver requires.
 //
 // The executing arms:
 //   1. anonymous mmap(MAP_SHARED|MAP_POPULATE) -> ext::bo(dev, host, size) -> kernel argument ->
@@ -33,7 +33,7 @@
 //      the NPU wrote (in-place XOR) and writes bytes the next NPU GEMM reads (the reverse), with
 //      the CPU comparing both results;
 //   4. misaligned pointer/size and zero-size refusals, RLIMIT_MEMLOCK printed, and a forked child
-//      without CAP_IPC_LOCK refused past a 4 MiB RLIMIT_MEMLOCK before CREATE_BO;
+//      without CAP_IPC_LOCK refused past a 4 MiB RLIMIT_MEMLOCK before any pages are pinned;
 //   5. the amdxdna module check for the user-space-buffer/size-overflow code is recorded on the
 //      issue (the OOT module on strixhalo carries the fix); this test prints the loaded module's
 //      srcversion for the report.
@@ -176,7 +176,7 @@ void reference_gemm(const std::vector<int8_t>& a, const std::vector<int8_t>& b, 
 }
 
 // Child arms for RLIMIT_MEMLOCK: drop CAP_IPC_LOCK, lower the limit, and require the runtime to
-// refuse an 8 MiB request before CREATE_BO. Exit 0 = refused cleanly; 77 = could not drop the cap.
+// refuse an 8 MiB request before any pages are pinned. Exit 0 = refused cleanly; 77 = could not drop the cap.
 int child_memlock_refusal(xrt::device& dev) {
     struct rlimit lim {
         4ull << 20, 4ull << 20
@@ -331,7 +331,7 @@ int main(int argc, char** argv) {
             std::perror("waitpid");
             check(false, "wait for the RLIMIT_MEMLOCK child");
         } else if (WIFEXITED(status) && WEXITSTATUS(status) == 0) {
-            check(true, "a load over RLIMIT_MEMLOCK without CAP_IPC_LOCK is refused before CREATE_BO (code 217)");
+            check(true, "a load over RLIMIT_MEMLOCK without CAP_IPC_LOCK is refused before any pages are pinned (code 217)");
         } else if (WIFEXITED(status) && WEXITSTATUS(status) == 77) {
             std::printf("skip: RLIMIT_MEMLOCK child could not drop CAP_IPC_LOCK\n");
         } else {
@@ -496,7 +496,7 @@ int main(int argc, char** argv) {
             std::string ver;
             std::getline(modinfo, ver);
             std::printf("     amdxdna module version=%s (srcversion is printed by modinfo; the OOT module on this box "
-                        "carries the va_tbl/ubuf path and the size-overflow fix)\n",
+                        "carries user-pointer buffers and the size-overflow fix)\n",
                         ver.empty() ? "?" : ver.c_str());
         }
     } catch (const std::exception& e) {

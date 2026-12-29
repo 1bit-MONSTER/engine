@@ -4245,6 +4245,27 @@ cmake -B build -G Ninja -DONEBIT_NPU=ON -DONEBIT_NPU_RT_LIB=<path>/libnpu_rt_api
 - The release builds the runtime from a pinned commit named in `config/npu-runtime.config`
   ([releases.md](releases.md#private-components)).
 
+### Process-owned memory as an NPU buffer (npu-kernels#142)
+
+`ext::bo(device, void* host, size_t size)` hands the NPU memory the process already owns, without a
+copy. `host` must be page-aligned and `size` a multiple of 4096; the runtime creates an
+`AMDXDNA_BO_SHMEM` BO whose `vaddr` is an `amdxdna_drm_va_tbl` (`dmabuf_fd = -1`, one entry
+`{host, size}`), the driver pins those pages, and the NPU uses the process's own virtual address.
+The BO is never mmap'd or exported, and `bo::map()` is `host`. Pinned pages count against
+`RLIMIT_MEMLOCK` unless the process has `CAP_IPC_LOCK`; a request past the limit is refused before
+`CREATE_BO` with the limit in the error.
+
+These pages are ordinary write-back host memory, not cache-coherent with the NPU. After CPU
+writes, `bo.sync(XCL_BO_SYNC_BO_TO_DEVICE, size, offset)` every written range before the NPU reads
+or writes it; after NPU writes, `bo.sync(XCL_BO_SYNC_BO_FROM_DEVICE, size, offset)` every written
+range after the run completes and before CPU reads or before a `hipHostRegister(..., hipHostRegisterMapped)`
+GPU kernel reads the same pages. Partial syncs cover exactly the cache lines (64 B) of the range;
+every byte touched must be covered, including a whole-buffer `memset` before a partial fill
+(engine#1004). `npu_userptr_bo_test` (ctest `npu_userptr_bo`, SKIP 77 without an ELF) runs the
+device arm beside `npu_dmabuf_import_test`: anonymous `mmap(MAP_SHARED|MAP_POPULATE)` -> `ext::bo`
+-> an int8 GEMM ELF -> exact CPU reference, then `hipHostRegister` on the same pages in both
+directions.
+
 **A full build links every executable; public CI links one.** `.github/workflows/ci.yml` builds `--target onebit` only, because
 that is the target that needs no runtime. The gap that leaves is narrow but real: a member declared in
 `npu/forward/include/q4nx_forward.h` and never defined in a `.cpp` compiles, passes `-fsyntax-only` (a missing definition is a

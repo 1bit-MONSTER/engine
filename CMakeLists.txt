@@ -4724,6 +4724,29 @@ int main(void) { struct amdxdna_drm_hwctx_entry e; struct amdxdna_drm_query_aie_
     add_test(NAME npu_dmabuf_import COMMAND npu_dmabuf_import_test)
     set_tests_properties(npu_dmabuf_import PROPERTIES SKIP_RETURN_CODE 77)
 
+    # npu-kernels#142: process-owned memory as an NPU buffer (`ext::bo(device, void* host, size_t)`),
+    # shared with the GPU via hipHostRegister on the same pages. Like npu_dmabuf_import_test it takes
+    # an ELF (plus M K N) and SKIPS (77) without one; the executing test is under an npu-hold ticket.
+    # The small HIP kernel is a dlopen'd helper built by hipcc when the ROCm toolchain is present;
+    # without hipcc the test still builds and the device arm says the helper is missing.
+    add_executable(npu_userptr_bo_test tests/npu_userptr_bo_test.cpp)
+    target_link_libraries(npu_userptr_bo_test PRIVATE onebit_npu_lane ${CMAKE_DL_LIBS})
+    find_program(ONEBIT_USERPTR_HIPCC NAMES hipcc
+                 HINTS ${ONEBIT_HRX_TOOLCHAIN}/bin /opt/rocm-therock/bin /opt/rocm/bin)
+    if(ONEBIT_USERPTR_HIPCC)
+        set(ONEBIT_USERPTR_HIP_ARCH "gfx1151" CACHE STRING "offload arch for tests/npu_userptr_hip_kernel.hip")
+        set(_npu_userptr_hip_helper "${CMAKE_CURRENT_BINARY_DIR}/npu_userptr_hip_helper.so")
+        add_custom_command(OUTPUT "${_npu_userptr_hip_helper}"
+            COMMAND "${ONEBIT_USERPTR_HIPCC}" -O2 -fPIC -shared --offload-arch=${ONEBIT_USERPTR_HIP_ARCH}
+                    "${CMAKE_SOURCE_DIR}/tests/npu_userptr_hip_kernel.hip" -o "${_npu_userptr_hip_helper}"
+            DEPENDS "${CMAKE_SOURCE_DIR}/tests/npu_userptr_hip_kernel.hip"
+            COMMENT "Building the HIP helper for npu_userptr_bo_test")
+        add_custom_target(npu_userptr_hip_helper ALL DEPENDS "${_npu_userptr_hip_helper}")
+        add_dependencies(npu_userptr_bo_test npu_userptr_hip_helper)
+    endif()
+    add_test(NAME npu_userptr_bo COMMAND npu_userptr_bo_test)
+    set_tests_properties(npu_userptr_bo PROPERTIES SKIP_RETURN_CODE 77)
+
     # The w4g32 prefill kernel (q4nx_w4g32.h, NPU_W4_PREFILL), bit-exact on the device against the CPU reference over a
     # seed set and the edge set (|P| at the int16 bound, |C| at the int32 bound MAGMAX picks).  W4G32_GATE="<elf> M K N"
     # names the ELF; unset it SKIPS (77).  It submits to the NPU: run it inside an npu-hold ticket.

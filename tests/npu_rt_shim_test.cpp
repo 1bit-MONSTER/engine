@@ -40,6 +40,10 @@ static void uses(const std::vector<char>& image) {
     // executing arm is npu_dmabuf_import_test.
     xrt::ext::bo imported(dev, /*dma_buf_fd=*/-1, size_t(4096), /*host=*/nullptr);
     std::printf("%zu\n", imported.size());
+    // npu-kernels#142: the process-owned user-pointer constructor, declared here and defined by the
+    // runtime's npu_rt_api.cpp; the executing arm is npu_userptr_bo_test.
+    xrt::ext::bo userptr(dev, static_cast<void*>(nullptr), size_t(4096));
+    std::printf("%zu\n", userptr.size());
     auto plain = std::make_unique<xrt::bo>(e);
     static_cast<char*>(act->map())[0] = 0;
     act->sync(XCL_BO_SYNC_BO_TO_DEVICE);

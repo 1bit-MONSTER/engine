@@ -45,6 +45,9 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: read    # the build image on ghcr.io
     # Ubuntu 26.04's own GCC 16 (16-20260322 and later) ships <simd> (C++26 std::simd); the
     # toolchain PPA's GCC 16 for 24.04 is an older snapshot without it.
     container:
@@ -53,11 +56,14 @@ jobs:
       # `last_updated`), so two runs of one commit built on two images. This is the OCI index digest, so
       # the runner still picks its own architecture. A new image is a reviewed bump of this line
       # (tools/ci/moving_ref_check.py, docs/model-pins.md "Build inputs").
-      # Pulled from the AWS public mirror of the Docker official images, not from Docker Hub: on 2026-12-16 Hub refused
-      # the hosted runner's pull three runs in a row (`toomanyrequests: too many failed login attempts`, then
-      # `unauthorized`), before any step of ours ran. Same OCI index digest, so it is the same image, byte for byte
-      # (checked 2026-12-16: the mirror's manifest for this digest hashes to this digest).
-      image: public.ecr.aws/docker/library/ubuntu:26.04@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db
+      # Pulled from our own copy on ghcr.io, not from a public mirror: Docker Hub refused the hosted runner's pulls on
+      # 2026-12-16 and the AWS public mirror did on 2026-12-29 (`toomanyrequests: Data limit exceeded`), both before any
+      # step of ours ran. mirror-ci-image.yml makes the copy and checks that it hashes to this digest, so it is the same
+      # image, byte for byte. For a new image, run that workflow with the new digest first, then change this line.
+      image: ghcr.io/1bit-monster/ci-ubuntu@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ github.token }}
       # A real init as PID 1 reaps orphans, as systemd does on a host: smoke_serve SIGKILLs
       # serve and checks that its backend is gone, and without a reaper the exited backend
       # stays a zombie that kill -0 still finds.

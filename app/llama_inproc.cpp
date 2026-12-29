@@ -48,6 +48,7 @@
 #include <unistd.h>
 #include <cstdlib>
 #include <cerrno>
+#include <cmath>
 #include <cstring>
 #include <string_view>
 #include <ctime>
@@ -213,6 +214,13 @@ struct gen {
     int             n_predict         = 0;       // resolved against the prompt; -1 becomes "as many as fit"
     int             prompt_tokens     = 0;
     int             completion_tokens = 0;
+    // OpenAI `logprobs`: -1 off, else how many alternatives per token (top_logprobs). Read from the raw logits of
+    // the step (the model's distribution, not the sampler's), as llama-server reports them, so a CPU and a GPU run
+    // of this route can be compared token by token (tools/kat.py drift; engine#3883 found the route had none).
+    int             n_logprobs        = -1;
+    struct alt { llama_token tok; float lp; };
+    struct step_lp { llama_token tok; float lp; std::vector<alt> top; };
+    std::vector<step_lp> logprobs;
 };
 
 void gen_free(gen & s) { s.smpl.reset(); }
@@ -316,6 +324,27 @@ bool gen_step_impl(inproc & s, gen & st, std::string & piece, std::string & err)
     }
 
     llama_token tok = llama_sampler_sample(st.smpl.get(), s.ctx, -1);
+    if (st.n_logprobs >= 0) {
+        const float * logits = llama_get_logits_ith(s.ctx, -1);
+        const int     nv     = llama_vocab_n_tokens(s.vocab);
+        if (logits != nullptr && nv > 0) {
+            float mx = logits[0];
+            for (int i = 1; i < nv; ++i) mx = std::max(mx, logits[i]);
+            double sum = 0.0;
+            for (int i = 0; i < nv; ++i) sum += std::exp(static_cast<double>(logits[i] - mx));
+            const float lse = mx + static_cast<float>(std::log(sum));
+            gen::step_lp e{tok, logits[tok] - lse, {}};
+            const int k = std::min(st.n_logprobs, nv);
+            if (k > 0) {
+                std::vector<llama_token> idx(static_cast<size_t>(nv));
+                for (int i = 0; i < nv; ++i) idx[static_cast<size_t>(i)] = i;
+                std::partial_sort(idx.begin(), idx.begin() + k, idx.end(),
+                                  [&](llama_token a, llama_token b) { return logits[a] > logits[b]; });
+                for (int i = 0; i < k; ++i) e.top.push_back({idx[static_cast<size_t>(i)], logits[idx[static_cast<size_t>(i)]] - lse});
+            }
+            st.logprobs.push_back(std::move(e));
+        }
+    }
     if (llama_vocab_is_eog(s.vocab, tok)) {
         st.finished = true;
         st.hit_eog  = true;
@@ -640,6 +669,19 @@ void onebit_llama_inproc_chat(const httplib::Request & req, httplib::Response & 
         if (!et.is_boolean()) return fail(400, "chat_template_kwargs.enable_thinking must be a boolean");
         thinking_off = !et.get<bool>();
     }
+    int n_logprobs = -1;  // OpenAI: logprobs (bool) + top_logprobs (0..20)
+    if (body.contains("logprobs") && !body["logprobs"].is_null()) {
+        if (!body["logprobs"].is_boolean()) return fail(400, "logprobs must be a boolean");
+        if (body["logprobs"].get<bool>()) {
+            n_logprobs = 0;
+            if (body.contains("top_logprobs") && !body["top_logprobs"].is_null()) {
+                if (!body["top_logprobs"].is_number_integer()) return fail(400, "top_logprobs must be an integer");
+                n_logprobs = body["top_logprobs"].get<int>();
+                if (n_logprobs < 0 || n_logprobs > 20) return fail(400, "top_logprobs must be between 0 and 20");
+            }
+            if (stream) return fail(400, "logprobs is not supported with stream on the in-process llama route");
+        }
+    }
     const long long created  = static_cast<long long>(std::time(nullptr));  // OpenAI sends a unix time, not 0
     // -1 is the OpenAI spelling of "no limit" and is resolved against the prompt in gen_start; 0 asks for
     // no tokens at all, which is a request error rather than an empty completion (review, 12-10).
@@ -660,8 +702,15 @@ void onebit_llama_inproc_chat(const httplib::Request & req, httplib::Response & 
                            budget_message)) {
                 return fail(400, err);
             }
+            st.n_logprobs = n_logprobs;
             while (gen_step(g, st, piece, err)) {
                 text += piece;
+            }
+            json lp_content = json::array();
+            for (const auto & e : st.logprobs) {
+                json top = json::array();
+                for (const auto & a : e.top) top.push_back({{"token", detok(g.vocab, a.tok)}, {"logprob", a.lp}});
+                lp_content.push_back({{"token", detok(g.vocab, e.tok)}, {"logprob", e.lp}, {"top_logprobs", top}});
             }
             if (!err.empty()) {
                 gen_free(st);
@@ -679,15 +728,17 @@ void onebit_llama_inproc_chat(const httplib::Request & req, httplib::Response & 
             if (!split.reasoning.empty()) message["reasoning_content"] = split.reasoning;
             // cached_tokens is reported truthfully: this server clears its memory before every request, so it reuses
             // nothing and the count is 0 -- the field is present because clients read it to decide whether to re-send.
+            json choice = {{"index", 0},
+                           {"message", message},
+                           // 'stop' only when the model emitted its own end token
+                           {"finish_reason", hit_eog ? "stop" : "length"}};
+            if (n_logprobs >= 0) choice["logprobs"] = {{"content", lp_content}};
             res.set_content(
                 dumps(json{{"id", id},
                      {"object", "chat.completion"},
                      {"created", created},
                      {"model", g.name},
-                     {"choices", json::array({{{"index", 0},
-                                               {"message", message},
-                                               // 'stop' only when the model emitted its own end token
-                                               {"finish_reason", hit_eog ? "stop" : "length"}}})},
+                     {"choices", json::array({choice})},
                      {"usage", {{"prompt_tokens", pt},
                                 {"completion_tokens", ct},
                                 {"total_tokens", pt + ct},

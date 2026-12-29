@@ -186,11 +186,6 @@ if(WIN32)
     # 1bit.exe sits beside the DLLs it imports and loads (ggml*.dll, libllama.dll, ggml-cpu-*.dll, ggml-vulkan.dll):
     # Windows resolves imports and ggml_backend_load_best() searches from the executable's own directory.
     set_target_properties(onebit PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
-    # engine#3883 Windows step 1: the plan Lemonade's onebit backend runs on Windows (under Wine on a cross build).
-    add_test(NAME windows_print_backend
-             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/windows_print_backend_test.py
-                     ${CMAKE_CROSSCOMPILING_EMULATOR} $<TARGET_FILE:onebit>)
-    set_tests_properties(windows_print_backend PROPERTIES LABELS windows TIMEOUT 300)
     # tools/windows/wine-ctest.sh selects the tests this emulator runs (a target .exe), so it reads it from the cache.
     set(ONEBIT_WINDOWS_EMULATOR "${CMAKE_CROSSCOMPILING_EMULATOR}" CACHE INTERNAL "engine#3883: the cross build's test emulator")
 endif()
@@ -1270,6 +1265,15 @@ function(add_python_test name)
         message(STATUS "ctest: not registering ${name} (no Python3 interpreter)")
     endif()
 endfunction()
+# engine#3883 Windows step 1: the plan Lemonade's onebit backend runs on Windows (under Wine on a cross build). Registered
+# after find_package(Python3) (engine#1864), in a Windows configuration only.
+if(WIN32)
+    add_python_test(windows_print_backend ${CMAKE_SOURCE_DIR}/tests/windows_print_backend_test.py
+                    ${CMAKE_CROSSCOMPILING_EMULATOR} $<TARGET_FILE:onebit>)
+    if(TEST windows_print_backend)
+        set_tests_properties(windows_print_backend PROPERTIES LABELS windows TIMEOUT 300)
+    endif()
+endif()
 # engine#3848 item 1 (review, 12-10): the in-process surface had 660 lines and no ctest row, so no CI leg ever
 # opened /health, /v1/models or /v1/chat/completions. The row builds its OWN model -- a two-layer
 # llama-architecture GGUF with a byte-token vocabulary, ~420 KB in a temp dir -- so it needs no checkpoint on

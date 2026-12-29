@@ -26,19 +26,30 @@ on:
       - tools/windows/**
       - app/module_file.cpp
       - app/llama_backends.cpp
+      - app/serve.cpp
+      - app/loom_route.h
+      - CMakeLists.txt
       - tests/windows_print_backend_test.py
       - .github/workflows/windows-serve.yml
   workflow_dispatch:
 
 permissions:
   contents: read
+  packages: read
 
 jobs:
   windows_serve:
     runs-on: ubuntu-24.04
     timeout-minutes: 150
+    defaults:
+      run:
+        shell: bash
     container:
-      image: public.ecr.aws/docker/library/ubuntu:26.04@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db
+      # the ghcr mirror of the pinned ubuntu:26.04 (mirror-ci-image.yml), the same digest ci.yml uses
+      image: ghcr.io/1bit-monster/ci-ubuntu@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ github.token }}
       options: --init --dns 1.1.1.1 --dns 8.8.8.8
     steps:
       - name: Install Wine, glslc and the build tools
@@ -128,8 +139,8 @@ jobs:
           kv = s("general.architecture") + struct.pack("<I", 8) + s("llama")
           open(sys.argv[1], "wb").write(b"GGUF" + struct.pack("<IQQ", 3, 0, 1) + kv)
           PY
-          out=$("$ONEBIT_WINE" build-win/bin/1bit.exe serve -m "$PWD/vk.gguf" --device vulkan --print-backend 2>&1)
-          rc=$?
+          # the refusal is rc 1 by design: capture it instead of letting `set -e` end the step at the assignment
+          out=$("$ONEBIT_WINE" build-win/bin/1bit.exe serve -m "$PWD/vk.gguf" --device vulkan --print-backend 2>&1) && rc=0 || rc=$?
           echo "$out" | tail -3
           [ "$rc" -ne 0 ] && echo "$out" | grep -q "registered no device" || { echo "::error::--device vulkan did not refuse with 'registered no device' (rc $rc)"; exit 1; }
 

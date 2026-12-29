@@ -24,6 +24,7 @@
 #ifndef ONEBIT_LLAMA_BACKENDS_H
 #define ONEBIT_LLAMA_BACKENDS_H
 
+#include <cstdint>
 #include <string>
 
 namespace onebit {
@@ -55,6 +56,14 @@ std::string onebit_llama_module_path(const std::string & path, std::string * why
 // G21)"): the route facts need the VENDOR of a Vulkan device, not just that one registered (engine#4980).
 std::string onebit_llama_module_device(const std::string & path, const char * needle,
                                        std::string * description = nullptr);  // "" = not registered
+struct DeviceMemory {
+    bool ok = false;
+    uint64_t free_bytes = 0, total_bytes = 0;
+};
+// Free/total memory of the registered device matching `needle` ("Vulkan", "CUDA"), from the backend's own
+// ggml_backend_dev_memory. Used to size the default context of the Vulkan/CUDA arms against the card when
+// the host has no amdgpu GTT pool (engine#4980 follow-up).
+DeviceMemory onebit_llama_module_memory(const std::string & path, const char * needle);
 
 }  // namespace onebit
 

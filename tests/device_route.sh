@@ -50,7 +50,8 @@ check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
 python3 - "$scratch" <<'PY'
 import struct, sys
 def s(x): b = x.encode(); return struct.pack("<Q", len(b)) + b
-for name, arch, extra in (("plain", "llama", b""), ("flashnext", "qwen4exp", b""), ("zamba", "zamba2", b""),
+ctx8k = s("llama.context_length") + struct.pack("<I", 4) + struct.pack("<I", 8192)
+for name, arch, extra in (("plain", "llama", b""), ("ctx8k", "llama", ctx8k), ("flashnext", "qwen4exp", b""), ("zamba", "zamba2", b""),
                           ("domynedge", "domynedge", b""), ("nemochonk", "nemochonk", b""),
                           ("madeup", "not-an-arch", b""), ("renamed", "metis", b""), ("delta", "qwen35", b""),
                           ("h32", "qwen35", s("onebit.hadamard_q4_0") + struct.pack("<I", 5) + struct.pack("<i", 32))):
@@ -190,6 +191,14 @@ if [ -e "$(dirname "$bin")/libggml-vulkan.so" ]; then
     bin_real=$(realpath "$bin")
     check "--device vulkan launches this binary's own llama-serve" '[[ "$pb" == *"llama-serve"* && "$pb" == *"$bin_real"* ]]'
     check "  ... with the device ngl and no llama-server-only flag" '[[ "$pb" == *"\"--ngl\",\"999\""* ]] && [[ "$pb" != *"--cache-reuse"* ]]'
+    # engine#4980 follow-up: the Vulkan arm goes through admit::default_ctx like every other route, not literal 4096.
+    # ctx8k.gguf's own context is 8192, so no --ctx-size must pass 8192 (not literal 4096 and not 0); an explicit
+    # --ctx-size 16384 still wins.
+    pb_ctx=$(timeout 20 "$bin" serve -m "$scratch/ctx8k.gguf" --device vulkan --print-backend --port 0 2>&1)
+    check "--device vulkan: no --ctx-size uses the default context (8192), not literal 4096 or 0" \
+          '[[ "$pb_ctx" == *"\"--ctx\",\"8192\""* ]]'
+    pb_explicit=$(timeout 20 "$bin" serve -m "$scratch/ctx8k.gguf" --device vulkan --ctx-size 16384 --print-backend --port 0 2>&1)
+    check "--device vulkan: an explicit --ctx-size 16384 still wins" '[[ "$pb_explicit" == *"\"--ctx\",\"16384\""* ]]'
     # #4375 review, measured on the head before it: a half-copied module (an interrupted cp or package step) made
     # `serve` die on SIGBUS (rc 135) inside route selection, before any message could print. The file is now checked
     # before it is opened, so the arm that matters is "refused, not mapped".
@@ -220,6 +229,17 @@ for dev in cuda nvidia; do
     check "--device $dev says where the module is missing" 'refused "no ggml-cuda module beside this binary" plain --device $dev'
     check "  and names the module build flag" 'refused "ONEBIT_LLAMA_CUDA_DL=ON" plain --device $dev'
 done
+# engine#4980 follow-up: same argv contract for the CUDA arm when a module beside the binary really registered
+# a CUDA device (compile-only CI has the module but no card, so there the refusal rows above are the whole test).
+if [ -e "$(dirname "$bin")/libggml-cuda.so" ] && "$bin" llama-probe 2>/dev/null | grep -qi 'CUDA'; then
+    cpb=$(timeout 20 "$bin" serve -m "$scratch/ctx8k.gguf" --device cuda --print-backend --port 0 2>&1)
+    bin_real=$(realpath "$bin")
+    check "--device cuda launches this binary's own llama-serve" '[[ "$cpb" == *"llama-serve"* && "$cpb" == *"$bin_real"* ]]'
+    check "--device cuda: no --ctx-size uses the default context (8192), not literal 4096 or 0" \
+          '[[ "$cpb" == *"\"--ctx\",\"8192\""* ]]'
+    cpb_explicit=$(timeout 20 "$bin" serve -m "$scratch/ctx8k.gguf" --device cuda --ctx-size 16384 --print-backend --port 0 2>&1)
+    check "--device cuda: an explicit --ctx-size 16384 still wins" '[[ "$cpb_explicit" == *"\"--ctx\",\"16384\""* ]]'
+fi
 # engine#3883 ledger 5.1: an unearned/unavailable cuda route in an explicit order is SKIPPED with the reason and the
 # line still ends on the CPU plan -- the decision and the launched device have to agree (route_device() maps cuda to
 # "cuda" when the route wins; with no module here it cannot win).

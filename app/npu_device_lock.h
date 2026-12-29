@@ -60,7 +60,9 @@
 #include <string>
 #include <sys/file.h>
 #include <sys/stat.h>
-#include <sys/sysmacros.h>
+#if defined(__linux__)
+#include <sys/sysmacros.h>  // major()/minor(); macOS has them in sys/types.h (engine#3883)
+#endif
 #include <unistd.h>
 #include <vector>
 

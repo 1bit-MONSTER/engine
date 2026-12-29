@@ -56,6 +56,10 @@
     "device": "gpu",
     "state": "blocked"
    },
+   "vulkan-intel": {
+    "device": "gpu",
+    "state": "default"
+   },
    "cuda-nvidia": {
     "device": "gpu",
     "state": "blocked"

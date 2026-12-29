@@ -174,7 +174,10 @@ fi
 bin=$(find "$build" -maxdepth 2 -name 1bit -type f 2>/dev/null | head -1)
 bin_dir=${bin:+$(dirname "$bin")}
 mod=""
-[ -n "$bin_dir" ] && mod=$(find "$bin_dir" "$build" -maxdepth 3 -name 'libggml-cuda.so*' -type f 2>/dev/null | head -1)
+# Beside the binary first: the build also leaves a copy in build/bin, and finding that one first failed 3c on
+# the first real NVIDIA box (12-29) while the copy ggml actually opens sat beside 1bit.
+if [ -n "$bin_dir" ] && [ -f "$bin_dir/libggml-cuda.so" ]; then mod="$bin_dir/libggml-cuda.so"
+elif [ -n "$bin_dir" ]; then mod=$(find "$bin_dir" "$build" -maxdepth 3 -name 'libggml-cuda.so*' -type f 2>/dev/null | head -1); fi
 if [ -n "$mod" ]; then
     mod_bytes=$(wc -c < "$mod" 2>/dev/null | tr -d " ")
     if [ "${mod_bytes:-0}" -le 0 ]; then
@@ -298,11 +301,11 @@ PYEOF
         else
             port_cpu=$(( 20000 + RANDOM % 10000 ))
             port_cuda=$(( 30000 + RANDOM % 10000 ))
-            "$bin" serve -m "$model" --device cpu --port "$port_cpu" >"$scratch/cpu.log" 2>&1 &
+            "$bin" serve -m "$model" --device cpu --ctx-size 8192 --port "$port_cpu" >"$scratch/cpu.log" 2>&1 &
             cpid=$!
             cup=0
-            for _ in $(seq 1 900); do
-                if curl -fsS "http://127.0.0.1:$port_cpu/v1/route" >/dev/null 2>&1; then cup=1; break; fi
+            for _ in $(seq 1 900); do   # ready = answers a 1-token chat; /v1/route answers while the model still loads (503 to kat, 12-29)
+                if curl -fsS -H 'Content-Type: application/json' -d '{"messages":[{"role":"user","content":"hi"}],"max_tokens":1}' "http://127.0.0.1:$port_cpu/v1/chat/completions" >/dev/null 2>&1; then cup=1; break; fi
                 kill -0 "$cpid" 2>/dev/null || break
                 sleep 0.1
             done
@@ -313,11 +316,11 @@ PYEOF
                 pass "arm 6b: CPU golden recorded ($(grep -c '^ok' "$scratch/cpu-kat.txt" || true) cases)"
                 kill -9 "$cpid" 2>/dev/null || true
                 wait "$cpid" 2>/dev/null || true
-                "$bin" serve -m "$model" --device cuda --port "$port_cuda" >"$scratch/cuda.log" 2>&1 &
+                "$bin" serve -m "$model" --device cuda --ctx-size 8192 --port "$port_cuda" >"$scratch/cuda.log" 2>&1 &
                 gpid=$!
                 gup=0
                 for _ in $(seq 1 900); do
-                    if curl -fsS "http://127.0.0.1:$port_cuda/v1/route" >/dev/null 2>&1; then gup=1; break; fi
+                    if curl -fsS -H 'Content-Type: application/json' -d '{"messages":[{"role":"user","content":"hi"}],"max_tokens":1}' "http://127.0.0.1:$port_cuda/v1/chat/completions" >/dev/null 2>&1; then gup=1; break; fi
                     kill -0 "$gpid" 2>/dev/null || break
                     sleep 0.1
                 done
@@ -325,7 +328,13 @@ PYEOF
                     fail "arm 6c: the CUDA server never answered (log: $scratch/cuda.log, tail follows)"
                     tail -20 "$scratch/cuda.log" >&2 || true
                 elif python3 tools/kat.py check --url "http://127.0.0.1:$port_cuda" $kat_args --golden "$scratch/cpu-golden.json" --out "$scratch/cuda-kat.json" >"$scratch/cuda-kat.txt" 2>&1; then
-                    pass "arm 6c: CUDA agreed with the CPU golden -- $(tail -1 "$scratch/cuda-kat.txt" | cut -c1-80)"
+                    if grep -q "NOT MEASURED" "$scratch/cuda-kat.txt"; then
+                        # 12-29: --device cuda serves through llama-serve, which returns no logprobs; kat then has
+                        # answers to check but no token stream to compare, and that is not agreement.
+                        skip "arm 6c: answers correct, but token agreement NOT MEASURED -- one side returned no logprobs ($(grep -c "same_text=True" "$scratch/cuda-kat.txt" || true) of $(grep -cE '^(ok|warn|FAIL) ' "$scratch/cuda-kat.txt" || true) cases have the CPU's exact text)"
+                    else
+                        pass "arm 6c: CUDA agreed with the CPU golden -- $(tail -1 "$scratch/cuda-kat.txt" | cut -c1-80)"
+                    fi
                     # The measured row: the secs in the JSON are the tok/s evidence (prompt tokens / secs).
                     python3 - "$scratch/cuda-kat.json" <<'PYEOF'
 import json, sys

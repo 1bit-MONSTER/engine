@@ -136,7 +136,7 @@ else
     fail "arm 3a: build failed (log: $build.build.log, tail follows)"
     tail -30 "$build.build.log" >&2 || true
 fi
-mod=$(find "$build" -name 'libggml-metal*.dylib' -type f 2>/dev/null | head -1)
+mod=$(find "$build" \( -name 'libggml-metal*.dylib' -o -name 'libggml-metal*.so' \) -type f 2>/dev/null | head -1)
 if [ -n "$mod" ]; then
     mod_bytes=$(wc -c < "$mod" 2>/dev/null | tr -d " ")   # portable: BSD stat -f%z and GNU stat -c%s disagree
     # A 0-byte file named libggml-metal.dylib is not a module, and `find` finds it just
@@ -204,7 +204,7 @@ PYEOF
         case "$loaded" in
             true)    a5_ok=1
                      pass "arm 5a: /v1/route says metal is AVAILABLE -- ggml-metal loaded and registered a device" ;;
-            false)   fail "arm 5a: /v1/route says metal is NOT available -- the module is on disk ($(for m in "$build"/libggml-metal*.dylib; do [ -f "$m" ] && basename "$m"; done | head -1 | grep . || echo none)) but it registered no Metal device (is a Metal device present? is the dylib a truncated copy?)" ;;
+            false)   fail "arm 5a: /v1/route says metal is NOT available -- the module is on disk ($(for m in "$build"/libggml-metal*.dylib "$build"/libggml-metal*.so; do [ -f "$m" ] && basename "$m"; done | head -1 | grep . || echo none)) but it registered no Metal device (is a Metal device present? is the dylib a truncated copy?)" ;;
             absent)  a5_refused=1
                      refuse "arm 5a: /v1/route has no 'metal' key at all -- the route map was built without it (a stale 1bit binary, older than #4414); arm 5a cannot read availability here" ;;
             *)       fail "arm 5a: /v1/route was unreadable -- cannot tell whether the module loaded" ;;

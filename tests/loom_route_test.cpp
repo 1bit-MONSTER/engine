@@ -23,7 +23,11 @@
 
 #include <fcntl.h>
 #include <sys/stat.h>
+#if defined(__APPLE__)
+#include <sys/mount.h>
+#else
 #include <sys/vfs.h>
+#endif
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -1402,6 +1406,31 @@ int main() {
               d.kind == onebit::loom::RouteKind::Cpu &&
               d.why.find("vulkan: the Vulkan route is not earned") != std::string::npos &&
               d.why.find("no ggml-vulkan module") == std::string::npos);
+        // engine#4980: the measured row earns the route for Intel Arc by the device's own description, and for no
+        // other vendor -- the Radeon on an AMD box (whose GPU route is Loom/HRX) must stay unearned.
+        check("vulkan earned: the Arc B580 the row was measured on",
+              onebit::loom::vulkan_earned_for_device("Intel(R) Arc(tm) B580 Graphics (BMG G21)"));
+        check("vulkan earned: another Intel Arc (A770) is the same family",
+              onebit::loom::vulkan_earned_for_device("Intel(R) Arc(tm) A770 Graphics (DG2)"));
+        check("vulkan earned: a Radeon is not (its route is Loom/HRX, no Vulkan row)",
+              !onebit::loom::vulkan_earned_for_device("AMD Radeon 8060S Graphics (RADV GFX1151)"));
+        check("vulkan earned: an NVIDIA device is not",
+              !onebit::loom::vulkan_earned_for_device("NVIDIA RTX PRO 6000 Blackwell"));
+        check("vulkan earned: llvmpipe / no description is not",
+              !onebit::loom::vulkan_earned_for_device("llvmpipe (LLVM 20.1.8, 256 bits)") &&
+              !onebit::loom::vulkan_earned_for_device(""));
+        {
+            onebit::loom::RouteFacts fi;   // an Intel box: no Loom card, no HRX device, an earned Vulkan device
+            fi.vulkan_module = true; fi.vulkan = true;
+            fi.vulkan_earned = onebit::loom::vulkan_earned_for_device("Intel(R) Arc(tm) B580 Graphics (BMG G21)");
+            const auto di = onebit::loom::pick_route(onebit::loom::default_route_order(), fi);
+            check("route order: an Intel Arc box takes Vulkan in the DEFAULT order, ahead of the CPU",
+                  di.kind == onebit::loom::RouteKind::Vulkan && di.why.find("hip:") != std::string::npos);
+            fi.hip = true;
+            check("route order: HIP still ranks above an earned Vulkan when it can run",
+                  onebit::loom::pick_route(onebit::loom::default_route_order(), fi).kind ==
+                      onebit::loom::RouteKind::Hip);
+        }
         f.vulkan = false;
         d = onebit::loom::pick_route(onebit::loom::default_route_order(), f);
         check("route order: a CPU-only build ends on the CPU with all three skips on the line",

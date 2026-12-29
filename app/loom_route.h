@@ -49,7 +49,17 @@
 
 #include <fcntl.h>
 #include <sys/stat.h>
+#if defined(__APPLE__)
+#include <sys/mount.h>  // statfs (engine#3883: macOS has no sys/vfs.h)
+#ifndef st_mtim
+#define st_mtim st_mtimespec  // Darwin spelling of the POSIX.1-2008 members
+#endif
+#ifndef st_ctim
+#define st_ctim st_ctimespec
+#endif
+#else
 #include <sys/vfs.h>
+#endif
 #include <unistd.h>
 
 namespace onebit::loom {
@@ -1495,6 +1505,18 @@ struct RouteFacts {
     bool cpu    = true;   // the fork's CPU path is always there
 };
 
+// engine#4980 (sliger, 12-29): the measured row that earns the Vulkan route for DEFAULT traffic, per device family.
+// "Each route is earned" (owner ruling 12-15, RFC #213): runnable is not ranked until a tok/s + same-top-1 row lands,
+// and that row exists for one family only so far -- an Intel Arc GPU on Mesa's ANV driver:
+//   Arc B580 12 GB, Mesa 26.2.4, llama-bench -p 512 -n 128: Qwen3-8B Q4_K_M tg128 67.0 tok/s (OpenVINO GPU 39.4,
+//   CPU 6.3), pp512 2169.6; same top-1 vs the CPU reference 96.40 % (KLD 0.0049), Qwen3-0.6B Q8_0 97.65 %.
+// The match is the device's own description ("Intel(R) Arc(tm) B580 Graphics (BMG G21)"), so another vendor's
+// Vulkan device -- the Radeon on an AMD box, whose GPU route is Loom/HRX -- stays unearned exactly as before. Intel
+// iGPUs that Mesa also names "Arc" (Core Ultra) are in the family but were not on the measuring box.
+inline bool vulkan_earned_for_device(const std::string& description) {
+    return description.find("Intel(R) Arc") != std::string::npos;
+}
+
 inline bool route_available(RouteKind k, const RouteFacts& f) {
     switch (k) {
         case RouteKind::Loom:   return f.loom;
@@ -1521,8 +1543,9 @@ inline std::string route_unavailable_why(RouteKind k, const RouteFacts& f) {
                 return "the ggml-vulkan module is beside the binary but registered no device (truncated copy, or no "
                        "Vulkan ICD)";
             return f.vulkan_earned ? ""
-                                   : "the Vulkan route is not earned for default traffic yet (no measured tok/s row; "
-                                     "name it explicitly with --device vulkan to select it)";
+                                   : "the Vulkan route is not earned for default traffic on this device (the measured "
+                                     "row covers Intel Arc only, engine#4980; name it explicitly with --device vulkan "
+                                     "to select it)";
         case RouteKind::Cuda:
             if (!f.cuda && !f.cuda_module)
                 return "no ggml-cuda module beside the binary (build with -DONEBIT_LLAMA_CUDA_DL=ON, P4)";

@@ -2432,10 +2432,9 @@ Launch launch_for(const Options& o, const std::string& device, int child_port) {
         // The flags this surface actually takes, and the same ngl the measurement used.
         //
         // engine#4980 follow-up: --ctx is the same default-context rule as every other route (admit::default_ctx),
-        // not a literal 4096. An explicit --ctx-size wins; otherwise the cap chosen against this machine's GPU pool
-        // is passed, or 0 when default_ctx leaves the model's own context alone (`llama-serve --ctx 0` resolves it in
-        // app/llama_inproc.cpp). This keeps the OOM guard from #4373 -- a huge advertised context is capped by the
-        // admit rule, never passed raw.
+        // not a literal 4096. An explicit --ctx-size wins; otherwise pass the cap chosen against this machine's GPU
+        // pool, or the model's own context bounded by kDefaultCtxCeiling where no amdgpu GTT pool exists to price.
+        // This keeps the OOM guard from #4373 -- a huge advertised context is capped, never passed raw as --ctx 0.
         const admit::GpuArmCtx arm_ctx = admit::llama_serve_gpu_arm_ctx(o.ctx_size, o.model, device, sysinfo::memory());
         if (arm_ctx.choice.ctx > 0)
             std::fprintf(stderr, "1bit serve: memory: %s", admit::default_ctx_notice(arm_ctx.choice).c_str());
@@ -2461,7 +2460,7 @@ Launch launch_for(const Options& o, const std::string& device, int child_port) {
         throw std::runtime_error("--device cuda: the in-process CUDA route is a Linux route (it starts this binary)");
 #endif
         // Same default-context rule as the Vulkan arm above (engine#4980 follow-up): explicit --ctx-size wins;
-        // otherwise admit::default_ctx's cap, or 0 for the model's own context in llama-serve -- never a literal 4096.
+        // otherwise admit::default_ctx's cap, or the model's own bounded context where default_ctx cannot price the pool.
         const admit::GpuArmCtx arm_ctx = admit::llama_serve_gpu_arm_ctx(o.ctx_size, o.model, device, sysinfo::memory());
         if (arm_ctx.choice.ctx > 0)
             std::fprintf(stderr, "1bit serve: memory: %s", admit::default_ctx_notice(arm_ctx.choice).c_str());

@@ -415,8 +415,9 @@ passes the largest context, in 256-token steps, that does; if none does, the 409
 usual refusal speaks if even that does not fit. It says so in one line, and an explicit
 `--ctx-size` is never changed (it is judged, and refused, as given). The Vulkan and CUDA arms
 launch `1bit llama-serve` with the same `admit::default_ctx` rule (engine#4980 follow-up): no
-`--ctx-size` means the model's own context or the same cap, never a literal 4096, and an explicit
-`--ctx-size` still wins:
+`--ctx-size` means the model's own context or the same cap, and on a host whose GPU pool
+`default_ctx` cannot read (no amdgpu GTT, e.g. NVIDIA CUDA or Intel Arc) the model's context is
+bounded at the 65536 ceiling instead of passed raw; an explicit `--ctx-size` still wins:
 
 ```
 1bit serve: memory: no --ctx-size: the model's own ctx 262144 needs 5.88 GiB, more than this machine has

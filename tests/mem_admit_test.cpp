@@ -601,6 +601,11 @@ int main() {
                 .u32("llama.context_length", 8192).u32("llama.embedding_length", 128)
                 .u32("llama.attention.head_count", 1).u32("llama.attention.head_count_kv", 1)
                 .write(d + "/fa8k.gguf", 1ull << 20);
+            sysinfo::Memory no_gtt = sh;   // NVIDIA CUDA / Intel Arc host: no amdgpu GTT pool to price
+            no_gtt.has_gtt = false;
+            no_gtt.gtt_total = 0;
+            no_gtt.gtt_used = 0;
+            no_gtt.mem_available = 64ull << 30;
             for (const char* arm : {"vulkan", "cuda"}) {
                 const admit::GpuArmCtx capped = admit::llama_serve_gpu_arm_ctx(0, ink, arm, sh);
                 expect(std::string(arm) + " arm, no --ctx-size, 1M-ctx no-FA model: default_ctx caps at 65536 (not 4096, not raw 1048576)",
@@ -609,8 +614,12 @@ int main() {
                 expect(std::string(arm) + " arm, explicit --ctx-size 8192: wins over default_ctx",
                        explicit_ctx.ctx == 8192 && explicit_ctx.choice.ctx == 0 && !explicit_ctx.choice.capped);
                 const admit::GpuArmCtx own = admit::llama_serve_gpu_arm_ctx(0, fa8k, arm, sh);
-                expect(std::string(arm) + " arm, roomy model, no --ctx-size: leaves llama-serve its model's own ctx (0, not 4096)",
-                       own.choice.ctx == 0 && own.ctx == 0);
+                expect(std::string(arm) + " arm, roomy 8k model, no --ctx-size: passes the model's own 8192 (not literal 4096)",
+                       own.choice.ctx == 0 && own.ctx == 8192);
+                const admit::GpuArmCtx capped_no_gtt = admit::llama_serve_gpu_arm_ctx(0, ink, arm, no_gtt);
+                expect(std::string(arm) + " arm, no GTT (NVIDIA/Intel host): 1M-ctx no-FA model is bounded at 65536, never --ctx 0",
+                       capped_no_gtt.choice.ctx == 0 && capped_no_gtt.ctx == admit::kDefaultCtxCeiling &&
+                       capped_no_gtt.ctx != 0 && capped_no_gtt.ctx != 1048576);
             }
             const std::string note = admit::default_ctx_notice(ip);
             expect("the cap notice is the serving-ctx-by-default line (--ctx-size to choose)",

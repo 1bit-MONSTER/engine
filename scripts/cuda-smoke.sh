@@ -328,7 +328,13 @@ PYEOF
                     fail "arm 6c: the CUDA server never answered (log: $scratch/cuda.log, tail follows)"
                     tail -20 "$scratch/cuda.log" >&2 || true
                 elif python3 tools/kat.py check --url "http://127.0.0.1:$port_cuda" $kat_args --golden "$scratch/cpu-golden.json" --out "$scratch/cuda-kat.json" >"$scratch/cuda-kat.txt" 2>&1; then
-                    pass "arm 6c: CUDA agreed with the CPU golden -- $(tail -1 "$scratch/cuda-kat.txt" | cut -c1-80)"
+                    if grep -q "NOT MEASURED" "$scratch/cuda-kat.txt"; then
+                        # 12-29: --device cuda serves through llama-serve, which returns no logprobs; kat then has
+                        # answers to check but no token stream to compare, and that is not agreement.
+                        skip "arm 6c: answers correct, but token agreement NOT MEASURED -- one side returned no logprobs ($(grep -c "same_text=True" "$scratch/cuda-kat.txt" || true) of $(grep -cE '^(ok|warn|FAIL) ' "$scratch/cuda-kat.txt" || true) cases have the CPU's exact text)"
+                    else
+                        pass "arm 6c: CUDA agreed with the CPU golden -- $(tail -1 "$scratch/cuda-kat.txt" | cut -c1-80)"
+                    fi
                     # The measured row: the secs in the JSON are the tok/s evidence (prompt tokens / secs).
                     python3 - "$scratch/cuda-kat.json" <<'PYEOF'
 import json, sys

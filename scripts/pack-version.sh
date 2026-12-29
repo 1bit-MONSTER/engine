@@ -30,6 +30,7 @@
 # apt and rpm refuse by default. So a candidate is mapped into the ISO week of its own date - the
 # release it is a candidate for - with a suffix that sorts below that release:
 #
+#   v2026.53-rc1      -> 2026.53~rc1   (a test build, docs/releases.md; 2026.53rc1 for arch, as below)
 #   rc-2026-11-07-c32 -> 2026.45~c32   (deb, rpm, tarball: "~" sorts below everything)
 #   rc-2026-11-07-c32 -> 2026.45c32    (arch: pacman gives "~" no special meaning, so it sorts the
 #                                       suffix below 2026.45 the way vercmp sorts alpha before
@@ -47,6 +48,16 @@ pack_version() {
     [ -n "$sanitized" ] || {
         echo "pack-version: '$1' has nothing usable in it (letters, digits, '.', '_')" >&2
         return 2; }
+    # A test build (docs/releases.md: a GitHub pre-release tagged v<year>.<week>-rc<N>) precedes the release of that
+    # week, so its suffix must sort below it the way a candidate's does. Read as a plain version it was 2026.53.rc1,
+    # which dpkg and rpm sort ABOVE 2026.53: the week's release would be a downgrade from its own test build.
+    if [[ $sanitized =~ ^([0-9]{4}\.[0-9]{1,2})\.(rc[0-9]+)$ ]]; then
+        case $fam in
+            arch) printf '%s%s\n' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" ;;
+            *) printf '%s~%s\n' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" ;;
+        esac
+        return 0
+    fi
     case $sanitized in
         [0-9]*) printf '%s\n' "$sanitized"; return 0 ;;   # a release tag, or a version handed in
     esac

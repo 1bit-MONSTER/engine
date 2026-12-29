@@ -42,6 +42,15 @@ check "candidate, deb"  "$(pack_version rc-2026-11-07-c32 deb)"  2026.45~c32
 check "candidate, rpm"  "$(pack_version rc-2026-11-07-c32 rpm)"  2026.45~c32
 check "candidate, tar"  "$(pack_version rc-2026-11-07-c32 tarball)" 2026.45~c32
 check "candidate, arch" "$(pack_version rc-2026-11-07-c32 arch)" 2026.45c32
+# a test build's tag (docs/releases.md: v<year>.<week>-rc<N>, a GitHub pre-release): read as the release it
+# precedes with a suffix below it, not as "2026.53.rc1", which dpkg and rpm sort ABOVE 2026.53, so the
+# release itself would be a downgrade from its own test build
+check "test build, deb"  "$(pack_version v2026.53-rc1 deb)"     2026.53~rc1
+check "test build, rpm"  "$(pack_version v2026.53-rc1 rpm)"     2026.53~rc1
+check "test build, tar"  "$(pack_version v2026.53-rc1 tarball)" 2026.53~rc1
+check "test build, arch" "$(pack_version v2026.53-rc1 arch)"    2026.53rc1
+check "test build rc12"  "$(pack_version v2026.53-rc12 deb)"    2026.53~rc12
+check "second release"   "$(pack_version v2026.53.1)"           2026.53.1
 check "dry run"         "$(pack_version rehearsal-private)"      0.rehearsal.private
 check "unusable"        "$(pack_version --- 2>/dev/null; echo "rc=$?")" "rc=2"
 
@@ -56,6 +65,10 @@ if command -v dpkg >/dev/null; then
     order 2026.44 2026.45~c32
     order 2026.45~c32 2026.45
     order 2026.45~c1 2026.45~c32
+    order 2026.52 "$(pack_version v2026.53-rc1 deb)"
+    order "$(pack_version v2026.53-rc1 deb)" 2026.53
+    order "$(pack_version v2026.53-rc1 deb)" "$(pack_version v2026.53-rc2 deb)"
+    order "$(pack_version v2026.53-rc2 deb)" "$(pack_version v2026.53-rc10 deb)"
     # the mapping this replaced, kept as the reason the test exists
     if dpkg --compare-versions 2026.11.07.c32 lt 2026.44; then
         note "2026.11.07.c32 < 2026.44 (why the old mapping could not be installed over a release)"

@@ -128,7 +128,8 @@ older file **downgrades** the package silently (measured), while `dnf upgrade` o
 with `already installed. Nothing to do.`. On Debian and Ubuntu `apt-get install ./…deb` refuses a
 downgrade outright, and on Arch `pacman -U` warns and does it. The version scheme makes all of them an
 upgrade in the ordinary case: a weekly release is `2026.45`, the release before it `2026.44`, and a
-candidate of it `2026.45~c32` / `2026.45c32`, which sit between the two.
+candidate of it `2026.45~c32` / `2026.45c32` (a test build `v2026.45-rc1`: `2026.45~rc1` / `2026.45rc1`), which sit
+between the two.
 
 The recipe (`packaging/rpm/1bit-engine.spec`) declares no dependencies: rpm reads the ELF files the
 package ships and requires the sonames that come from outside it (`libcrypto.so.3`, `libgomp.so.1`,

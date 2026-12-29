@@ -235,8 +235,11 @@ export PKG_MAINTAINER='bong-water-water-bong <bong-water-water-bong@1bit.gg>'
 # (docs/install-any-distro.md, "Ubuntu 26.04"). The .rpm gets the same floor from rpm itself.
 # Every system library the payload links is named here: PACK_SYSTEM_DEPS (scripts/pack-elf.sh) is the table, and
 # tests/pack_needed_closure_test.sh fails when a soname it allows has no package in this line.
-export PKG_DEB_DEPENDS='libc6 (>= 2.43), libstdc++6, libgomp1, libssl3t64 | libssl3, zlib1g, libzstd1, libpcre2-8-0'
-# python3 runs loom/loom-fetch (the Loom route's first-use card fetch); the rest of the package runs without it
-export PKG_DEB_RECOMMENDS='lemonade-server, python3 (>= 3.12)'
+export PKG_DEB_DEPENDS='libc6 (>= 2.43), libstdc++6, libgomp1, libssl3t64 | libssl3, zlib1g, libzstd1, libpcre2-8-0, libvulkan1'
+# python3 runs loom/loom-fetch (the Loom route's first-use card fetch); the rest of the package runs without it.
+# mesa-vulkan-drivers is the ICD the ggml-vulkan module beside 1bit talks to (engine#4980: an Intel Arc box takes the
+# Vulkan route through Mesa's ANV). A Recommends, not a Depends: without it the module registers no device and 1bit
+# serves exactly as before (HRX, else the CPU).
+export PKG_DEB_RECOMMENDS='lemonade-server, python3 (>= 3.12), mesa-vulkan-drivers'
 
 for fmt in deb rpm arch tarball; do "$(cd "$(dirname "$0")" && pwd)/pack-distro.sh" "$fmt" "$root" "$out"; done

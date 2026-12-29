@@ -4115,6 +4115,10 @@ add_test(NAME pack_dl_shape COMMAND bash ${CMAKE_SOURCE_DIR}/tests/pack_dl_shape
 # left out the five libraries the in-process server made 1bit load from beside itself; no CI job builds the packages).
 # Runs mk-plugin-package.sh's payload assembly on a compiled fixture bundle and reads the ELFs: no build, no docker.
 add_test(NAME pack_needed_closure COMMAND bash ${CMAKE_SOURCE_DIR}/tests/pack_needed_closure_test.sh)
+# engine#4980: the release ships the ggml-vulkan module beside 1bit (the Intel Arc route), NEEDing the distribution's
+# libvulkan.so.1 and never carrying a Vulkan loader or driver. scripts/pack-elf.sh pack_vulkan_module on compiled
+# fixtures: no GPU, no Vulkan SDK.
+add_test(NAME pack_vulkan_module COMMAND bash ${CMAKE_SOURCE_DIR}/tests/pack_vulkan_module_test.sh)
 # patch-sfs must not destroy the artifact it was asked to replace (#1491: two pre-pack refusals did `rm -f "$out"` before the
 # output had been reassigned to its .partial name, so a failed cut deleted the previous good SFS). Skips without root, since
 # patch-sfs needs uid/gid and setuid bits - this is the only test here that does, hence the property.

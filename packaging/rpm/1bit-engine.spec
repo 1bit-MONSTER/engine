@@ -49,6 +49,9 @@ BuildArch:      x86_64
 Source0:        %{name}-%{version}.tar.gz
 # loom/loom-fetch (the Loom route's first-use card fetch) runs on the system python3 with its own pinned packages
 Recommends:     python3 >= 3.12
+# The ggml-vulkan module beside 1bit (engine#4980): rpm's ELF generator already Requires its libvulkan.so.1 (vulkan-loader);
+# the ICD is Mesa's, and without it the module registers no device and 1bit serves as before (HRX, else the CPU)
+Recommends:     mesa-vulkan-drivers
 
 %description
 The 1bit engine binary, its HRX llama.cpp build with the ggml-hrx backend and the HSA runtime library

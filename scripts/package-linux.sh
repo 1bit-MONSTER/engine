@@ -24,8 +24,10 @@
 # the GGUF-on-NPU helper scripts (scripts/, tools/): public
 # Apache-2.0 source, the one exception package_checks makes to the tarball's no-source rule.
 # HRX still needs TheRock (/opt/rocm-therock) on the
-# machine, as it does when built there. The engine is pure HRX with HIP kernels on the GPU: no
-# Vulkan, ROCm backend, Metal, ZINC or CUDA. This tarball is not published on its own: weekly.sh
+# machine, as it does when built there. The engine's GPU route on AMD is HRX with HIP kernels: no ROCm
+# backend, Metal, ZINC or CUDA. A build with ONEBIT_LLAMA_VULKAN_DL (the release's, engine#4980) also carries the
+# ggml-vulkan module beside 1bit, for the Intel Arc route; it NEEDs the distribution's libvulkan.so.1 and the
+# package never carries a Vulkan loader or driver. This tarball is not published on its own: weekly.sh
 # unpacks it into the Lemonade + onebit package as 1bit/ (docs/releases.md).
 set -euo pipefail
 
@@ -176,6 +178,15 @@ tools_bad+=$(pack_require_tools "$stage" hrx/llama/bin llama-server llama-bench 
 # anything else that cannot load leaves the package rather than shipping broken
 pack_prune_unloadable "$stage"
 
+# engine#4980: a build configured for the ggml-vulkan module must ship it beside 1bit -- the Intel Arc route #4991 earned
+# is otherwise a route no install can take, and nothing else would notice (1bit starts fine without it). Asserted after
+# the prune, which would have dropped it silently had its NEEDED not resolved. The module talks to the distribution's
+# Vulkan loader, so the package must carry NO loader or ICD of its own: a bundled libvulkan would not find the system's
+# Mesa drivers, and a bundled driver would shadow them.
+vk_bad=$(pack_vulkan_module "$stage" "$build" || true)
+[ -z "$vk_bad" ] || { echo "the ggml-vulkan module:"; echo "$vk_bad"; exit 1; }
+[ -f "$stage/libggml-vulkan.so" ] && echo "  ggml-vulkan: module beside 1bit, NEEDs the system libvulkan.so.1 only"
+
 # symbol tables and debug info out of every program and library: the release ships compiled code
 # only (docs/releases.md, "Private components"); the dynamic symbols they link by stay
 pack_strip "$stage"
@@ -258,7 +269,8 @@ fi
 cat > "$stage/README.txt" <<EOF
 1bit engine $ver for Linux x86_64 (Strix Halo / Ryzen AI): https://1bit.gg/
 
-  ./1bit serve -m model.gguf --port 8000      (--device auto: HRX0, else the CPU; a model with a Loom route
+  ./1bit serve -m model.gguf --port 8000      (--device auto: HRX0, an Intel Arc GPU through the Vulkan
+                                               module (needs libvulkan1 + Mesa), else the CPU; a model with a Loom route
                                                runs on loom/loom-serve, its card fetched on first use by
                                                loom/loom-fetch, which needs python3 >= 3.12)
 $( [ -d "$stage/npu/kernels" ] && printf '  ./1bit serve -m <Qwen3 NPU model dir> --port 8000   (the 1bit NPU engine, XDNA 2 NPU)\n  ./1bit serve -m model.gguf --device npu --port 8000  (a GGUF repacked for the NPU: needs python3\n                                                       with numpy and gguf, and the Q4NX converter\n                                                       in ONEBIT_Q4NX_CONVERTER or ~/np-model-generic)\n' )

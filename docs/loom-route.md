@@ -60,6 +60,20 @@ auto` serves a GGUF on it and says so:
 
 Only the M4 was on the measuring box; other M generations match the same family string.
 
+**NVIDIA GPUs take the CUDA route by default** (engine#3883 P4) in a Linux build with `-DONEBIT_LLAMA_CUDA_DL=ON`
+(`libggml-cuda.so` beside `1bit`; the release drop does not carry it). The row is an RTX PRO 6000 Blackwell (sm_120,
+CUDA 13.2, fork 16f800115) on the same Qwen3-8B Q4_K_M file and docs text: **95.96 +/- 0.31 %** same top-1 against
+the CPU reference (mean KLD 0.0045, PPL ratio 0.9952), llama-bench tg128 232.3 tok/s against 50.9 on the CPU (pp512
+12,565 vs 300); Qwen3-1.7B Q8_0 measured 97.43 %. When the module registers a device whose description contains
+`NVIDIA` and HRX registers none, `--device auto` serves a GGUF on it, after an earned Vulkan device:
+
+```
+1bit serve: device auto -> cuda (NVIDIA RTX PRO 6000 Blackwell Server Edition: the CUDA route is earned for NVIDIA,
+            engine#3883; this build has no HRX server)
+```
+
+Only the Blackwell card was on the measuring box; every NVIDIA device matches the family string.
+
 The Vulkan, CUDA and Metal routes all serve through the in-process `llama-serve`, which takes `--model`, `--ctx-size`,
 `--alias` and `--reasoning-budget` only. A request that needs more -- `--mmproj`, `--mtp`, `--dflash`, `--parallel`
 above 1, a role (`--embedding`/`--reranking`), `--ple`/`--ple-sidecar`, `--lora`, the MoE streaming flags,

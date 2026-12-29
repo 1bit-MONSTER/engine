@@ -327,6 +327,26 @@ except ValueError:
         tail -3 "$scratch/decision.log" >&2
         fail "arm 5b: 'serve --print-backend' exited non-zero"
     fi
+    # arm 5c (review on #4995): the in-process metal surface takes --model/--ctx/--alias/--reasoning-budget only.
+    # An explicit --device metal must REFUSE a projector by name, and the earned `auto -> metal` switch must keep
+    # such a launch on the CPU -- never a metal plan that silently serves text-only.
+    if [ "${a5_ok:-0}" = 1 ]; then
+        if "$bin" serve -m "$model" --device metal --mmproj "$model" --print-backend >/dev/null 2>"$scratch/5c.log"; then
+            fail "arm 5c: --device metal --mmproj was accepted (the surface would drop the projector)"
+        elif grep -q -- '--device metal does not take --mmproj' "$scratch/5c.log"; then
+            pass "arm 5c: --device metal refuses --mmproj by name"
+        else
+            fail "arm 5c: --device metal --mmproj failed, but not with the refusal"
+        fi
+        "$bin" serve -m "$model" --mmproj "$model" --print-backend >"$scratch/5c.json" 2>"$scratch/5c.log" || true
+        if grep -q '"device":"metal"' "$scratch/5c.json"; then
+            fail "arm 5c: --device auto with --mmproj planned metal (the projector would be dropped)"
+        elif grep -q 'device auto stays cpu: --mmproj' "$scratch/5c.log"; then
+            pass "arm 5c: --device auto with --mmproj stays on the CPU and says why"
+        else
+            fail "arm 5c: --device auto with --mmproj planned neither metal nor the stated CPU fallback"
+        fi
+    fi
 fi
 echo
 echo "metal-smoke: $fails failure(s), $skips skipped, $refuses refused"

@@ -191,6 +191,12 @@ if [ -e "$(dirname "$bin")/libggml-vulkan.so" ]; then
     bin_real=$(realpath "$bin")
     check "--device vulkan launches this binary's own llama-serve" '[[ "$pb" == *"llama-serve"* && "$pb" == *"$bin_real"* ]]'
     check "  ... with the device ngl and no llama-server-only flag" '[[ "$pb" == *"\"--ngl\",\"999\""* ]] && [[ "$pb" != *"--cache-reuse"* ]]'
+    # review on #4995: the in-process surface takes --model/--ctx/--alias/--reasoning-budget only, so a projector,
+    # a drafter or a slot count is REFUSED by name instead of dropped on the floor.
+    check "--device vulkan refuses --mmproj instead of dropping it" \
+          'refused "--device vulkan does not take --mmproj" plain --device vulkan --mmproj "$scratch/plain.gguf"'
+    check "--device vulkan refuses --parallel 4 instead of dropping it" \
+          'refused "--device vulkan does not take --parallel 4" plain --device vulkan --parallel 4'
     # engine#4980 follow-up: the Vulkan arm goes through admit::default_ctx like every other route, not literal 4096.
     # ctx8k.gguf's own context is 8192, so no --ctx-size must pass 8192 (not literal 4096 and not 0); an explicit
     # --ctx-size 16384 still wins.

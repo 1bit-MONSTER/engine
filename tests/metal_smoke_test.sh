@@ -90,6 +90,15 @@ case "${0##*/}" in
     1bit)
         [ -z "${GGML_BACKEND_PATH:-}" ] || exit 3
         case "$*" in
+            # arm 5c (review on #4995): a projector is refused on --device metal and keeps auto on the CPU;
+            # MMPROJ_DROP=1 is the bug the arm exists for (a metal plan that drops the projector)
+            *"--device metal --mmproj"*)
+                [ -n "${MMPROJ_DROP:-}" ] && { echo '{"device":"metal"}'; exit 0; }
+                echo "1bit serve: --device metal does not take --mmproj yet" >&2; exit 1 ;;
+            *--mmproj*--print-backend*)
+                if [ -n "${MMPROJ_DROP:-}" ]; then echo '{"device":"metal"}'; exit 0; fi
+                echo "1bit serve: device auto stays cpu: --mmproj is not served by the metal arm yet" >&2
+                echo '{"device":"cpu"}' ;;
             *--print-backend*)
                 echo "1bit serve: route order metal,cpu -> $PICK" >&2
                 echo "$PLAN" ;;
@@ -127,6 +136,8 @@ probe_plan metal '{"device":"metal"}' 2 "old binary cannot report metal" "REFUSE
 probe_plan metal '{"device":"metal","env":{"example":"PRIVATE_FIXTURE"}}' 0 "plan is parsed" "reported=metal"
 case "$out" in *PRIVATE_FIXTURE*) ok=0 ;; *) ok=1 ;; esac
 chk 1 "$ok" "the evidence block omits the full plan"
+probe_plan metal '{"device":"metal"}' 0 "a projector is refused on metal and keeps auto on the CPU" "ok    arm 5c: --device auto with --mmproj stays on the CPU"
+MMPROJ_DROP=1 probe_plan metal '{"device":"metal"}' 1 "a metal plan that drops --mmproj fails" "FAIL  arm 5c:"
 CMAKE_RC=1 probe_plan metal '{"device":"metal"}' 1 "stale build cannot pass" "FAIL  arm 2:"
 LINKED=Metal.framework probe_plan metal '{"device":"metal"}' 1 "static Metal linkage fails" "FAIL  arm 4:"
 MODULE_TYPE=ELF probe_plan metal '{"device":"metal"}' 1 "non-Mach-O module fails" "FAIL  arm 3b:"

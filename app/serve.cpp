@@ -526,7 +526,7 @@ static bool ggml_vulkan_backend_available(std::string * description = nullptr); 
 static bool ggml_cuda_module_present(std::string * where = nullptr);    // the same two questions for route 4 (P4)
 static bool ggml_cuda_backend_available();
 static bool ggml_metal_module_present(std::string * where = nullptr);   // and for route 5 (P5, engine#3883)
-static bool ggml_metal_backend_available();
+static bool ggml_metal_backend_available(std::string * description = nullptr);
 
 void refuse_removed_device(const std::string& device) {
     // RFC #213 (2026-10-01) removed the Vulkan route when the engine built no Vulkan llama.cpp. P3 reverses that for
@@ -2100,9 +2100,12 @@ static bool ggml_cuda_module_present(std::string * where) {
 // by the card, not by the model's raw context. Returns host memory unchanged when the device reports no figure,
 // and the arm's helper then keeps the conservative 4096 floor.
 static sysinfo::Memory gpu_arm_memory(const std::string& device) {
-    const char* needle = device == "cuda" ? "CUDA" : "Vulkan";
+    // P5: metal is the same question asked of ggml-metal ("MTL<n>"; its memory is the GPU's recommended working set)
+    const char* needle = device == "cuda" ? "CUDA" : device == "metal" ? "MTL" : "Vulkan";
     std::string where;
-    const bool present = device == "cuda" ? ggml_cuda_module_present(&where) : ggml_vulkan_module_present(&where);
+    const bool present = device == "cuda"  ? ggml_cuda_module_present(&where)
+                       : device == "metal" ? ggml_metal_module_present(&where)
+                                           : ggml_vulkan_module_present(&where);
     if (!present) return sysinfo::memory();
     const onebit::DeviceMemory dm = onebit::onebit_llama_module_memory(where, needle);
     if (!dm.ok || dm.total_bytes == 0) return sysinfo::memory();
@@ -2164,10 +2167,10 @@ static bool ggml_metal_module_present(std::string * where) {
     return false;
 }
 
-static bool ggml_metal_backend_available() {
+static bool ggml_metal_backend_available(std::string * description) {
     std::string where;
     if (!ggml_metal_module_present(&where)) return false;
-    return !onebit::onebit_llama_module_device(where, "MTL").empty();
+    return !onebit::onebit_llama_module_device(where, "MTL", description).empty();
 }
 
 // engine#3848 item 1 / P2: with ONEBIT_LLAMA_HRX_DL the HRX tree builds `ggml-hrx` as a ggml MODULE, so the
@@ -2362,6 +2365,39 @@ static bool inproc_route_possible(const Options& o, const std::string& device, s
 #endif
 }
 
+// The in-process llama-serve surface (the vulkan, cuda and metal arms below) takes --model, --ngl, --ctx, --alias and
+// --reasoning-budget and nothing else (`1bit llama-serve --help`). Everything the hrx/cpu llama-server arm forwards
+// beyond that is named here, so the explicit arms REFUSE it and the `auto` switches keep the previous device instead
+// of starting a child that silently drops a projector, a drafter or the slot count (review on #4995). Returns the
+// first such flag as the operator spells it, or "" when the surface can serve the request as asked.
+static std::string inproc_arm_unsupported(const Options& o) {
+    if (!o.mmproj.empty()) return "--mmproj";
+    if (!o.mtp.empty()) return "--mtp";
+    if (!o.dflash.empty()) return "--dflash";
+    if (o.parallel > 1) return "--parallel " + std::to_string(o.parallel);
+    if (!o.role.empty()) return "--" + o.role;
+    if (!o.ple.empty()) return "--ple";
+    if (!o.ple_sidecar.empty()) return "--ple-sidecar";
+    if (!o.loras.empty()) return "--lora";
+    if (o.moe_slots != 0) return "--moe-slots";
+    if (o.moe_prefetch != 0) return "--moe-prefetch";
+    if (!o.moe_predict.empty()) return "--moe-predict";
+    if (!o.moe_subst.empty()) return "--moe-subst";
+    if (!o.flash_attn.empty()) return "--flash-attn";
+    if (!o.ctk.empty()) return "--ctk";
+    if (!o.ctv.empty()) return "--ctv";
+    if (!o.recipes.empty()) return "--recipes";
+    return "";
+}
+
+static void refuse_inproc_unsupported(const Options& o, const std::string& device) {
+    const std::string bad = inproc_arm_unsupported(o);
+    if (!bad.empty())
+        throw std::runtime_error("--device " + device + " does not take " + bad + " yet: the in-process llama-serve "
+                                 "surface serves --model, --ctx-size, --alias and --reasoning-budget only, and it "
+                                 "would drop the rest silently. Serve it on --device cpu (or hrx), or drop " + bad);
+}
+
 Launch launch_for(const Options& o, const std::string& device, int child_port) {
     if (through_wanted(o, device)) return through_launch(o, device, child_port);
     if (const std::string why = own_mtp_not_drafted(o, device); !why.empty())
@@ -2446,6 +2482,7 @@ Launch launch_for(const Options& o, const std::string& device, int child_port) {
 #endif
     }
     if (device == "vulkan") {
+        refuse_inproc_unsupported(o, device);
         // P3 route 3 (owner ruling 12-15 on RFC #213): the one binary serves a GGUF on Vulkan through ITS OWN
         // in-process surface, not through llama-server. That is not a shortcut -- it is the only arrangement that
         // can work: ggml resolves backend modules from the EXECUTABLE's directory, so `libggml-vulkan.so` beside
@@ -2490,6 +2527,7 @@ Launch launch_for(const Options& o, const std::string& device, int child_port) {
         return l;
     }
     if (device == "cuda") {
+        refuse_inproc_unsupported(o, device);
         // P4 route 4 (engine#3883), the same arrangement as Vulkan and for the same reason: ggml resolves backend
         // modules from the EXECUTABLE's directory, so `libggml-cuda.so` beside `1bit` is a module `1bit` opens and
         // an external llama-server cannot. `refuse_removed_device` has already proved a CUDA device registered, so
@@ -2520,6 +2558,7 @@ Launch launch_for(const Options& o, const std::string& device, int child_port) {
         return l;
     }
     if (device == "metal") {
+        refuse_inproc_unsupported(o, device);
         // P5 route 5 (engine#3883), the Vulkan/CUDA arrangement on macOS: ggml resolves backend modules from the
         // EXECUTABLE's directory, so `libggml-metal.so` beside `1bit` (ggml's DL modules keep the .so name on
         // macOS) is a module this binary opens and an external llama-server cannot. macOS has no /proc, so the
@@ -2535,8 +2574,17 @@ Launch launch_for(const Options& o, const std::string& device, int child_port) {
 #else
         throw std::runtime_error("--device metal: the in-process Metal route is a macOS route (it starts this binary)");
 #endif
+        // Same default-context rule as the Vulkan and CUDA arms (#4994): explicit --ctx-size wins; otherwise
+        // admit::default_ctx's cap against the Metal device's memory, or the model's own bounded context.
+        const admit::GpuArmCtx arm_ctx = admit::llama_serve_gpu_arm_ctx(o.ctx_size, o.model, device, gpu_arm_memory(device));
+        if (arm_ctx.no_pool)
+            std::fprintf(stderr, "1bit serve: memory: no GPU memory reading for %s; serving ctx %lld by default "
+                                 "(model's own ctx %lld; pass --ctx-size N to choose)\n",
+                         device.c_str(), arm_ctx.ctx, arm_ctx.model_ctx);
+        else if (arm_ctx.choice.ctx > 0)
+            std::fprintf(stderr, "1bit serve: memory: %s", admit::default_ctx_notice(arm_ctx.choice).c_str());
         argv = {self, "llama-serve", "--model", o.model, "--host", "127.0.0.1", "--port", std::to_string(child_port),
-                "--ngl", "999", "--ctx", std::to_string(o.ctx_size > 0 ? o.ctx_size : 4096)};
+                "--ngl", "999", "--ctx", std::to_string(arm_ctx.ctx)};
         if (!o.alias.empty()) argv.insert(argv.end(), {"--alias", o.alias});
         if (o.reasoning_budget >= 0)
             argv.insert(argv.end(), {"--reasoning-budget", std::to_string(o.reasoning_budget)});
@@ -4813,23 +4861,29 @@ int serve_child(const Options& given) {
         // P5 (engine#3883 route 5): the Metal fact is measured the same way as P3/P4 -- the module beside the
         // binary, then whether it registered a device. `available.metal` in /v1/route reads this, and #4472's
         // arm 5a stops refusing once it can.
+        std::string metal_description;
         facts.metal_module  = ggml_metal_module_present();
-        facts.metal         = ggml_metal_backend_available();
+        facts.metal         = ggml_metal_backend_available(&metal_description);
+        // engine#3883 P5: Apple M-series is the family with a measured >= 95 % row (loom::metal_earned_for_device).
+        facts.metal_earned  = facts.metal && loom::metal_earned_for_device(metal_description);
         route_facts  = facts;
         if (!o.route_order.empty()) {
             std::vector<loom::RouteKind> order;
             std::string route_err;
             if (!loom::parse_route_order(o.route_order, order, route_err)) throw std::runtime_error(route_err);
+            // Naming a route in an EXPLICIT order selects it; the built-in order (`auto`, empty or whitespace-only)
+            // names nothing, so there a route is ranked only where its device family earned it (above). Review on
+            // #4993: `--route-order " "` parsed as auto and used to earn every route in it.
             facts.vulkan_earned = facts.vulkan_earned ||
-                                  std::find(order.begin(), order.end(), loom::RouteKind::Vulkan) != order.end();
-            facts.cuda_earned   = std::find(order.begin(), order.end(), loom::RouteKind::Cuda) != order.end();
-            // P5: an explicit order that names metal selects it; `--route-order auto` (the built-in order) does
-            // not, so the default ranking stays "not earned" until the route's row clears the bar.
-            std::string spec;
-            for (char c : o.route_order) if (!std::isspace(static_cast<unsigned char>(c))) spec += c;
-            facts.metal_earned  = spec != "auto" &&
-                                  std::find(order.begin(), order.end(), loom::RouteKind::Metal) != order.end();
+                                  loom::route_order_names(o.route_order, loom::RouteKind::Vulkan);
+            facts.cuda_earned   = loom::route_order_names(o.route_order, loom::RouteKind::Cuda);
+            facts.metal_earned  = facts.metal_earned ||
+                                  loom::route_order_names(o.route_order, loom::RouteKind::Metal);
             const loom::RouteDecision d = loom::pick_route(order, facts);
+            // BACKLOG 364's rule: refuse before the route line is printed, so a command that never ran does not leave
+            // `route order X -> metal` in the log. The in-process routes serve a narrower surface (review on #4995).
+            if (d.kind == loom::RouteKind::Vulkan || d.kind == loom::RouteKind::Cuda || d.kind == loom::RouteKind::Metal)
+                refuse_inproc_unsupported(o, loom::route_kind_name(d.kind));
             std::fprintf(stderr, "1bit serve: route order %s -> %s\n", o.route_order.c_str(), d.why.c_str());
             route_chosen = d.kind;
             route_json   = loom::route_decision_json(order, facts, d, o.route_order);
@@ -4848,7 +4902,11 @@ int serve_child(const Options& given) {
             // starts this binary as its child on Linux and throws elsewhere. A Windows build (none ships; #4953 is a
             // CPU-only preview) needs ggml-vulkan.dll discovery and that launch ported before auto may pick it.
 #if defined(__linux__)
-            if (!route_chosen && o.device == "auto" && facts.vulkan_earned) {
+            const std::string inproc_bad = inproc_arm_unsupported(o);
+            if (!route_chosen && o.device == "auto" && facts.vulkan_earned && !inproc_bad.empty())
+                std::fprintf(stderr, "1bit serve: device auto stays %s: %s is not served by the vulkan arm yet\n",
+                             dev.c_str(), inproc_bad.c_str());
+            if (!route_chosen && o.device == "auto" && facts.vulkan_earned && inproc_bad.empty()) {
                 bool hrx_device = false;
                 if (dev == "hrx") {
                     onebit::onebit_llama_backends_ready();
@@ -4861,6 +4919,20 @@ int serve_child(const Options& given) {
                                  dev == "hrx" ? "no HRX device registered" : "this build has no HRX server");
                     dev = "vulkan";
                 }
+            }
+#endif
+            // engine#3883 P5: the same for Metal on macOS -- an Apple M-series device is earned (95.44 % same top-1 on
+            // Qwen3-8B Q4_K_M), so `auto` serves a GGUF on it instead of the CPU. No HRX on Apple, so nothing ranks
+            // above it in a macOS build.
+#if defined(__APPLE__)
+            if (!route_chosen && o.device == "auto" && facts.metal_earned && dev == "cpu" &&
+                !inproc_arm_unsupported(o).empty()) {
+                std::fprintf(stderr, "1bit serve: device auto stays cpu: %s is not served by the metal arm yet\n",
+                             inproc_arm_unsupported(o).c_str());
+            } else if (!route_chosen && o.device == "auto" && facts.metal_earned && dev == "cpu") {
+                std::fprintf(stderr, "1bit serve: device auto -> metal (%s: the Metal route is earned for Apple "
+                                     "M-series, engine#3883)\n", metal_description.c_str());
+                dev = "metal";
             }
 #endif
             backends.push_back(launch_for(o, dev, o.print_backend ? o.port : free_port()));

@@ -1477,6 +1477,20 @@ inline bool parse_route_order(const std::string& spec, std::vector<RouteKind>& o
     return true;
 }
 
+// Did the operator NAME this route in --route-order? Only an explicit list does: an empty, whitespace-only or "auto"
+// spec is the built-in order (parse_route_order above), which carries every route -- reading "it is in the parsed
+// order" as "named" would let `--route-order " "` or `auto` earn every unearned route (review on #4993).
+inline bool route_order_names(const std::string& spec, RouteKind k) {
+    std::string trimmed;
+    for (char c : spec) if (!std::isspace(static_cast<unsigned char>(c))) trimmed += c;
+    if (trimmed.empty() || trimmed == "auto") return false;
+    std::vector<RouteKind> order;
+    std::string err;
+    if (!parse_route_order(spec, order, err)) return false;
+    for (RouteKind seen : order) if (seen == k) return true;
+    return false;
+}
+
 // What this box can run, measured by the caller before the order is applied.
 struct RouteFacts {
     bool loom   = false;  // a usable Loom route matches the model (its card is installed or fetchable)
@@ -1503,8 +1517,8 @@ struct RouteFacts {
     // registered, while the default order sends nothing to it until a measured tok/s + same-top-1 row lands.
     bool cuda_earned = false;
     // ... and for Metal (P5): explicit `--device metal` (or naming metal in an explicit --route-order) selects it
-    // when a device registered; the default order sends nothing to it until the measured same-top-1 row for the
-    // device family clears the >= 95 % bar (docs/loom-route.md "Metal").
+    // when a device registered; for DEFAULT traffic it is earned per device family by a measured >= 95 % same-top-1
+    // row (metal_earned_for_device below, docs/loom-route.md "Metal").
     bool metal_earned = false;
     bool cpu    = true;   // the fork's CPU path is always there
 };
@@ -1519,6 +1533,15 @@ struct RouteFacts {
 // iGPUs that Mesa also names "Arc" (Core Ultra) are in the family but were not on the measuring box.
 inline bool vulkan_earned_for_device(const std::string& description) {
     return description.find("Intel(R) Arc") != std::string::npos;
+}
+
+// engine#3883 P5 (12-29): the measured row that earns the Metal route for DEFAULT traffic. The same file as the Intel
+// Arc row above, on an Apple M4 (macOS 27.3.1, ggml-metal from fork 16f800115), llama-perplexity 16 x 512 vs the CPU
+// reference: Qwen3-8B Q4_K_M same top-1 95.44 % (KLD 0.0079), Qwen3-0.6B Q8_0 97.53 %; llama-bench tg128 on the 8B
+// Metal vs CPU in docs/loom-route.md. ggml-metal names its device by the GPU ("Apple M4"), so the match is Apple's
+// M-series family; only the M4 was on the measuring box.
+inline bool metal_earned_for_device(const std::string& description) {
+    return description.find("Apple M") != std::string::npos;
 }
 
 inline bool route_available(RouteKind k, const RouteFacts& f) {
@@ -1568,8 +1591,9 @@ inline std::string route_unavailable_why(RouteKind k, const RouteFacts& f) {
                 return "the ggml-metal module is beside the binary but registered no device (truncated copy, or "
                        "no Metal device on this box)";
             return f.metal_earned ? ""
-                                  : "the Metal route is not earned for default traffic yet (name it explicitly with "
-                                    "--device metal or --route-order metal,cpu to select it; engine#3883 P5)";
+                                  : "the Metal route is not earned for default traffic on this device (the measured "
+                                    "row covers Apple M-series only, engine#3883; name it explicitly with --device "
+                                    "metal or --route-order metal,cpu to select it)";
         case RouteKind::Cpu:    return "";
     }
     return "";

@@ -44,13 +44,31 @@ CUDA (P4, route 4) has exactly the same shape, one slot later: `libggml-cuda.so`
 to it until its measured row lands.
 
 Metal (P5, route 5) is the same shape on macOS: a build with `-DONEBIT_LLAMA_METAL_DL=ON` puts `libggml-metal.so`
-beside `1bit`, `--device metal` (or `--route-order metal,cpu`) starts this binary as an in-process `llama-serve`
-child with every layer on the GPU (`_NSGetExecutablePath` finds the binary; macOS has no `/proc/self/exe`), and the
-default order -- `--route-order auto` included -- skips it as "not earned" until its row clears the bar. The row so
-far (Apple M4, macOS 27.3.1, fork 16f800115, 16 x 512-token chunks of the engine docs, same top-1 vs the CPU
-reference): Qwen3-0.6B Q8_0 **97.53 %** (mean KLD 0.0017), Qwen3-0.6B Q4_K_M requantized from that Q8_0 **93.55 %**
-(KLD 0.0107) -- under 95 %, so Metal stays unranked. Speed (llama-bench, tg128): 128.6 vs 106.3 tok/s CPU on Q8_0,
-180.9 vs 153.9 on Q4_K_M.
+beside `1bit`, and `--device metal` (or `--route-order metal,cpu`) starts this binary as an in-process `llama-serve`
+child with every layer on the GPU (`_NSGetExecutablePath` finds the binary; macOS has no `/proc/self/exe`). **Apple
+M-series GPUs take the Metal route by default** (engine#3883): the route is earned per device family like Vulkan's,
+and the row is an Apple M4 (macOS 27.3.1, fork 16f800115, llama-perplexity 16 x 512-token chunks of the engine docs,
+same top-1 vs the CPU reference) on the same Qwen3-8B Q4_K_M file as the Intel Arc row: **95.44 +/- 0.33 %** (mean
+KLD 0.0079, PPL ratio 0.9956), with llama-bench tg128 20.82 tok/s against 14.90 on the CPU (pp512 228.67 vs 58.73).
+Qwen3-0.6B Q8_0 measured 97.53 % (KLD 0.0017); a Q4_K_M requantized from that 0.6B Q8_0 measured 93.55 %, so the
+small model is the weaker case. When the module registers a device whose description starts `Apple M`, `--device
+auto` serves a GGUF on it and says so:
+
+```
+1bit serve: device auto -> metal (Apple M4: the Metal route is earned for Apple M-series, engine#3883)
+```
+
+Only the M4 was on the measuring box; other M generations match the same family string.
+
+The Vulkan, CUDA and Metal routes all serve through the in-process `llama-serve`, which takes `--model`, `--ctx-size`,
+`--alias` and `--reasoning-budget` only. A request that needs more -- `--mmproj`, `--mtp`, `--dflash`, `--parallel`
+above 1, a role (`--embedding`/`--reranking`), `--ple`/`--ple-sidecar`, `--lora`, the MoE streaming flags,
+`--flash-attn`, `--ctk`/`--ctv` or `--recipes` -- is refused by name on an explicit `--device vulkan|cuda|metal` (or an
+explicit `--route-order` that picks one), and the earned `auto` switches keep the previous device and say why:
+
+```
+1bit serve: device auto stays cpu: --mmproj is not served by the metal arm yet
+```
 
 `--route-order loom,hip,vulkan,cuda,cpu` restates the order (with `--device auto`), so one binary can measure one
 route against another; the order before it is unchanged when the flag is absent. Serve prints the winner and

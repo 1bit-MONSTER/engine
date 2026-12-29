@@ -114,9 +114,9 @@ so it also works on its own with any OpenAI client.
 > with `-DONEBIT_LLAMA_CUDA_DL=ON` (P4), `libggml-metal.so` from a macOS build with `-DONEBIT_LLAMA_METAL_DL=ON` (P5;
 > ggml's backend modules keep the `.so` name on macOS). Without the module, or with a module that registered no
 > device, the flag fails with the missing fact rather than a usage line. No shipped binary carries either module
-> yet, and neither route is ranked for default traffic (`--device auto`) until its measured row clears the
-> >= 95 % same-top-1 bar ([loom-route.md](loom-route.md)); name it with `--device metal` or `--route-order
-> metal,cpu`. `--device apple` and `--device mps` are refused with the spelling. On Apple silicon without a Metal
+> yet. A route is ranked for default traffic (`--device auto`) only where its measured row clears the >= 95 %
+> same-top-1 bar ([loom-route.md](loom-route.md)): Metal is, for Apple M-series GPUs (95.44 % on Qwen3-8B Q4_K_M,
+> Apple M4); CUDA is not yet, so name it with `--device cuda`. `--device apple` and `--device mps` are refused with the spelling. On Apple silicon without a Metal
 > build, Lemonade's MLX backend is the path that exists ([lemonade.md](lemonade.md)).
 >
 > **1BP was retired 29 Nov 2026; models are GGUF or Loom packages.** A `.1bp` file is refused by name, so

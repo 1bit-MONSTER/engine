@@ -33,10 +33,18 @@ bash -n "$script" || { echo "FAIL $script does not parse"; exit 1; }
 
 # the arms a rented NVIDIA box needs are all named
 for a in "arm 1a:" "arm 1b:" "arm 1c:" "arm 1d:" "arm 1e:" "arm 2:" "arm 3a:" "arm 3b:" "arm 3c:" "arm 4:" \
-         "arm 5a:" "arm 5b:" "arm 6a:" "arm 6b:" "arm 6c:"; do
+         "arm 5a:" "arm 5b:" "arm 6a:" "arm 6b:" "arm 6c:" "arm 6d:"; do
     grep -q "\"$a" "$script" && ok=1 || ok=0
     chk 1 "$ok" "the script has $a"
 done
+
+# Exercise the placement and exact-text gates using real KAT reports and mock responses.
+python3 -B "$root/tests/cuda_smoke_proof_test.py" || exit 1
+grep -qF 'python3 tools/cuda_smoke_proof.py' "$script" && ok=1 || ok=0
+chk 1 "$ok" "arm 6d checks the serving child and paired reports"
+grep -qF -- '--no-logprobs' "$script" && ok=1 || ok=0
+chk 1 "$ok" "arm 6 compares text on both endpoints"
+chk 2 "$(grep -cF -- '--ctx-size "$kat_ctx"' "$script")" "both endpoints request the same KAT context"
 
 # --help prints the usage and exits 2
 out=$(bash "$script" --help 2>&1); rc=$?

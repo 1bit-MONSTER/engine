@@ -660,6 +660,43 @@ inline CtxChoice default_ctx(const std::vector<std::string>& argv, const sysinfo
     return c;
 }
 
+// engine#4980 follow-up: the Vulkan and CUDA arms are `1bit llama-serve` children and use the same
+// default-context rule as the HRX routes: explicit --ctx-size wins; otherwise price the equivalent
+// llama-server launch with the device forced GPU and use default_ctx's cap against the card's memory
+// (onebit_llama_module_memory supplies the device figure on hosts without amdgpu GTT). If no priceable
+// GPU pool is available, keep the conservative 4096 floor and let the caller log the model's own
+// context; never pass --ctx 0 (which llama-serve would resolve to the model's raw advertised context).
+struct GpuArmCtx {
+    long long ctx = 0;        // value for `llama-serve --ctx`
+    CtxChoice choice;         // default_ctx choice (ctx 0 when it left the model own context alone)
+    long long model_ctx = 0;  // model's advertised context when default_ctx did not supply a cap
+    bool no_pool = false;     // true: no priceable GPU pool, conservative floor used
+};
+inline GpuArmCtx llama_serve_gpu_arm_ctx(int explicit_ctx, const std::string& model, const std::string& device,
+                                         const sysinfo::Memory& mem, std::optional<uint64_t> weight_extra = {}) {
+    GpuArmCtx out;
+    if (explicit_ctx > 0) { out.ctx = explicit_ctx; return out; }
+    std::vector<std::string> priced = {"llama-server", "-m", model, "-ngl", "999"};
+    const std::string fa = default_flash_attn(gguf_architecture(model), device);
+    if (!fa.empty()) { priced.push_back("-fa"); priced.push_back(fa); }
+    out.choice = default_ctx(priced, mem, kDefaultCtxFloor, /*device_is_hrx=*/true, weight_extra);
+    if (out.choice.ctx > 0) {
+        out.ctx = out.choice.ctx;
+        return out;
+    }
+    const ModelNeed own = model_need(model, 0, 1);
+    out.model_ctx = own.n_ctx > 0 ? own.n_ctx : kDefaultCtxFloor;
+    if (!mem.has_gtt) {
+        // No GPU memory reading: the old conservative 4096 floor. The caller prints the model's own context.
+        out.ctx = kDefaultCtxFloor;
+        out.no_pool = true;
+        return out;
+    }
+    // The memory pool was priceable and default_ctx left the model's own context alone (roomy, or <= floor).
+    out.ctx = out.model_ctx;
+    return out;
+}
+
 // engine#4644: the one line serve prints when default_ctx chose a context on its own (the child route and
 // the in-process route print the same text; `1bit serve: memory: ` is the caller's prefix).
 inline std::string default_ctx_notice(const CtxChoice& c) {

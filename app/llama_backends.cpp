@@ -148,6 +148,35 @@ std::string onebit_llama_module_device(const std::string & path, const char * ne
     return found;
 }
 
+DeviceMemory onebit_llama_module_memory(const std::string & path, const char * needle) {
+    DeviceMemory out;
+    if (needle == nullptr || *needle == '\0' || !onebit_llama_module_sane(path)) return out;
+    if (ggml_backend_reg_count() == 0) ggml_backend_load_all();
+    auto scan = [&](ggml_backend_reg_t reg) -> bool {
+        if (reg == nullptr) return false;
+        for (size_t i = 0; i < ggml_backend_reg_dev_count(reg); ++i) {
+            ggml_backend_dev_t d = ggml_backend_reg_dev_get(reg, i);
+            if (d == nullptr) continue;
+            const char * nm = ggml_backend_dev_name(d);
+            const char * de = ggml_backend_dev_description(d);
+            if ((nm == nullptr || std::strstr(nm, needle) == nullptr) &&
+                (de == nullptr || std::strstr(de, needle) == nullptr)) continue;
+            size_t f = 0, t = 0;
+            ggml_backend_dev_memory(d, &f, &t);
+            if (t == 0) continue;
+            out.ok = true;
+            out.total_bytes = uint64_t(t);
+            out.free_bytes = uint64_t(f) <= uint64_t(t) ? uint64_t(f) : uint64_t(t);
+            return true;
+        }
+        return false;
+    };
+    for (size_t r = 0; r < ggml_backend_reg_count(); ++r)
+        if (scan(ggml_backend_reg_get(r))) return out;
+    if (scan(ggml_backend_load(path.c_str()))) return out;
+    return out;
+}
+
 void onebit_llama_backends_ready() {
     llama_backend_init();  // idempotent in llama.cpp; a module can only be open once there is a registry
     onebit_llama_load_out_of_tree_backends();

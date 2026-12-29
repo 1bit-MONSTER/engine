@@ -51,10 +51,24 @@ every route it skipped, with the reason, on one line:
 1bit serve: route order loom,hip,vulkan,cuda,cpu -> loom
 1bit serve: route order loom,hip,vulkan,cuda,cpu -> cpu (skipped loom: no usable Loom route matches this model,
              hip: this build has no HRX server (ONEBIT_HRX, P2),
-             vulkan: the Vulkan route is not earned for default traffic yet (no measured tok/s row; name it
-             explicitly with --device vulkan to select it),
+             vulkan: the Vulkan route is not earned for default traffic on this device (the measured row
+             covers Intel Arc only, engine#4980; name it explicitly with --device vulkan to select it),
              cuda: no ggml-cuda module beside the binary (build with -DONEBIT_LLAMA_CUDA_DL=ON, P4))
 ```
+
+**Intel Arc GPUs take the Vulkan route by default** (engine#4980). The Vulkan route is earned per device family by
+a measured row, and the one row so far is an Intel Arc B580 on Mesa's ANV driver: Qwen3-8B Q4_K_M decodes at 67.0
+tok/s (CPU 6.3, OpenVINO GPU 39.4) with 96.40 % same top-1 against the CPU reference. So when the `libggml-vulkan.so`
+module beside `1bit` registers a device whose description starts `Intel(R) Arc`, `--device auto` serves a GGUF on
+it -- unless HRX registered a device, since HIP ranks above Vulkan -- and serve says so on one line:
+
+```
+1bit serve: device auto -> vulkan (Intel(R) Arc(tm) B580 Graphics (BMG G21): the Vulkan route is earned for Intel
+            Arc, engine#4980; this build has no HRX server)
+```
+
+Any other Vulkan device (a Radeon, an NVIDIA card, llvmpipe) is unchanged: runnable, not ranked, until named. The
+module comes from a build with `-DONEBIT_LLAMA_VULKAN_DL=ON`; the release drop does not carry it yet.
 
 `GET /v1/route` reports the same decision as data, so a client does not read stderr to find out which route served
 a model — the winner, the order asked for, every route skipped before it with its reason, and what the box can run:

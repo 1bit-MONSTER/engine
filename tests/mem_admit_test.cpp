@@ -601,11 +601,22 @@ int main() {
                 .u32("llama.context_length", 8192).u32("llama.embedding_length", 128)
                 .u32("llama.attention.head_count", 1).u32("llama.attention.head_count_kv", 1)
                 .write(d + "/fa8k.gguf", 1ull << 20);
-            sysinfo::Memory no_gtt = sh;   // NVIDIA CUDA / Intel Arc host: no amdgpu GTT pool to price
+            sysinfo::Memory no_gtt = sh;   // no priceable GPU pool (no amdgpu GTT and no device memory figure)
             no_gtt.has_gtt = false;
             no_gtt.gtt_total = 0;
             no_gtt.gtt_used = 0;
             no_gtt.mem_available = 64ull << 30;
+            // Reviewer probe shape: Qwen3-4B-2507-like, ctx 262144, 36 layers, 8x128 KV, ~2.5 GiB weights.
+            const std::string q3_4b = Gguf{}.s("general.architecture", "qwen3").u32("qwen3.block_count", 36)
+                .u32("qwen3.context_length", 262144).u32("qwen3.embedding_length", 2560)
+                .u32("qwen3.attention.head_count", 32).u32("qwen3.attention.head_count_kv", 8)
+                .u32("qwen3.attention.key_length", 128).u32("qwen3.attention.value_length", 128)
+                .write(d + "/q3_4b.gguf", 2684354560ull);
+            sysinfo::Memory card12 = no_gtt;   // a discrete 12 GiB card's own reading (ggml_backend_dev_memory)
+            card12.has_gtt = true;
+            card12.gtt_total = 12ull << 30;
+            card12.gtt_used = 0;
+            card12.mem_available = 12ull << 30;
             for (const char* arm : {"vulkan", "cuda"}) {
                 const admit::GpuArmCtx capped = admit::llama_serve_gpu_arm_ctx(0, ink, arm, sh);
                 expect(std::string(arm) + " arm, no --ctx-size, 1M-ctx no-FA model: default_ctx caps at 65536 (not 4096, not raw 1048576)",
@@ -617,9 +628,16 @@ int main() {
                 expect(std::string(arm) + " arm, roomy 8k model, no --ctx-size: passes the model's own 8192 (not literal 4096)",
                        own.choice.ctx == 0 && own.ctx == 8192);
                 const admit::GpuArmCtx capped_no_gtt = admit::llama_serve_gpu_arm_ctx(0, ink, arm, no_gtt);
-                expect(std::string(arm) + " arm, no GTT (NVIDIA/Intel host): 1M-ctx no-FA model is bounded at 65536, never --ctx 0",
-                       capped_no_gtt.choice.ctx == 0 && capped_no_gtt.ctx == admit::kDefaultCtxCeiling &&
-                       capped_no_gtt.ctx != 0 && capped_no_gtt.ctx != 1048576);
+                expect(std::string(arm) + " arm, no priceable GPU pool: 1M-ctx no-FA model keeps the 4096 floor, never --ctx 0 or raw 1048576",
+                       capped_no_gtt.choice.ctx == 0 && capped_no_gtt.ctx == admit::kDefaultCtxFloor &&
+                       capped_no_gtt.no_pool && capped_no_gtt.model_ctx == 1048576);
+                const admit::GpuArmCtx q3_no_pool = admit::llama_serve_gpu_arm_ctx(0, q3_4b, arm, no_gtt);
+                expect(std::string(arm) + " arm, no priceable GPU pool: Qwen3-4B-like 262144 ctx keeps the 4096 floor",
+                       q3_no_pool.ctx == admit::kDefaultCtxFloor && q3_no_pool.no_pool && q3_no_pool.model_ctx == 262144);
+                const admit::GpuArmCtx q3_card12 = admit::llama_serve_gpu_arm_ctx(0, q3_4b, arm, card12);
+                expect(std::string(arm) + " arm, 12 GiB device memory: Qwen3-4B-like ctx is sized to the card, not 262144 raw",
+                       q3_card12.ctx >= admit::kDefaultCtxFloor && q3_card12.ctx < 262144 &&
+                       q3_card12.ctx <= admit::kDefaultCtxCeiling && !q3_card12.no_pool);
             }
             const std::string note = admit::default_ctx_notice(ip);
             expect("the cap notice is the serving-ctx-by-default line (--ctx-size to choose)",

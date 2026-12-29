@@ -2079,6 +2079,29 @@ static bool ggml_cuda_module_present(std::string * where) {
     return true;
 }
 
+// engine#4980 follow-up: price the Vulkan/CUDA default context against the registered device's own memory
+// (ggml_backend_dev_memory) so NVIDIA CUDA and Intel Arc hosts -- which have no amdgpu GTT pool -- are capped
+// by the card, not by the model's raw context. Returns host memory unchanged when the device reports no figure,
+// and the arm's helper then keeps the conservative 4096 floor.
+static sysinfo::Memory gpu_arm_memory(const std::string& device) {
+    const char* needle = device == "cuda" ? "CUDA" : "Vulkan";
+    std::string where;
+    const bool present = device == "cuda" ? ggml_cuda_module_present(&where) : ggml_vulkan_module_present(&where);
+    if (!present) return sysinfo::memory();
+    const onebit::DeviceMemory dm = onebit::onebit_llama_module_memory(where, needle);
+    if (!dm.ok || dm.total_bytes == 0) return sysinfo::memory();
+    sysinfo::Memory mem;
+    mem.has_meminfo = true;
+    mem.mem_total = dm.total_bytes;
+    mem.mem_available = dm.free_bytes;
+    // default_ctx prices a GPU launch against this pool (gtt_free = total - used = free, ceiling = total - reserve).
+    mem.has_gtt = true;
+    mem.gtt_total = dm.total_bytes;
+    mem.gtt_used = dm.total_bytes > dm.free_bytes ? dm.total_bytes - dm.free_bytes : 0;
+    mem.card = device;
+    return mem;
+}
+
 // P5 (engine#3883 route 5, #4472 review): the same two questions for ggml-metal, which is what /v1/route's
 // `available.metal` was missing -- the key has been emitted since #4414 while `facts.metal` had no writer outside
 // the unit test, so the map answered `false` on every run, macOS included, and a correct Metal build could not be
@@ -2435,8 +2458,12 @@ Launch launch_for(const Options& o, const std::string& device, int child_port) {
         // not a literal 4096. An explicit --ctx-size wins; otherwise pass the cap chosen against this machine's GPU
         // pool, or the model's own context bounded by kDefaultCtxCeiling where no amdgpu GTT pool exists to price.
         // This keeps the OOM guard from #4373 -- a huge advertised context is capped, never passed raw as --ctx 0.
-        const admit::GpuArmCtx arm_ctx = admit::llama_serve_gpu_arm_ctx(o.ctx_size, o.model, device, sysinfo::memory());
-        if (arm_ctx.choice.ctx > 0)
+        const admit::GpuArmCtx arm_ctx = admit::llama_serve_gpu_arm_ctx(o.ctx_size, o.model, device, gpu_arm_memory(device));
+        if (arm_ctx.no_pool)
+            std::fprintf(stderr, "1bit serve: memory: no GPU memory reading for %s; serving ctx %lld by default "
+                                 "(model's own ctx %lld; pass --ctx-size N to choose)\n",
+                         device.c_str(), arm_ctx.ctx, arm_ctx.model_ctx);
+        else if (arm_ctx.choice.ctx > 0)
             std::fprintf(stderr, "1bit serve: memory: %s", admit::default_ctx_notice(arm_ctx.choice).c_str());
         argv = {self, "llama-serve", "--model", o.model, "--host", "127.0.0.1", "--port", std::to_string(child_port),
                 "--ngl", "999", "--ctx", std::to_string(arm_ctx.ctx)};
@@ -2461,8 +2488,12 @@ Launch launch_for(const Options& o, const std::string& device, int child_port) {
 #endif
         // Same default-context rule as the Vulkan arm above (engine#4980 follow-up): explicit --ctx-size wins;
         // otherwise admit::default_ctx's cap, or the model's own bounded context where default_ctx cannot price the pool.
-        const admit::GpuArmCtx arm_ctx = admit::llama_serve_gpu_arm_ctx(o.ctx_size, o.model, device, sysinfo::memory());
-        if (arm_ctx.choice.ctx > 0)
+        const admit::GpuArmCtx arm_ctx = admit::llama_serve_gpu_arm_ctx(o.ctx_size, o.model, device, gpu_arm_memory(device));
+        if (arm_ctx.no_pool)
+            std::fprintf(stderr, "1bit serve: memory: no GPU memory reading for %s; serving ctx %lld by default "
+                                 "(model's own ctx %lld; pass --ctx-size N to choose)\n",
+                         device.c_str(), arm_ctx.ctx, arm_ctx.model_ctx);
+        else if (arm_ctx.choice.ctx > 0)
             std::fprintf(stderr, "1bit serve: memory: %s", admit::default_ctx_notice(arm_ctx.choice).c_str());
         argv = {self, "llama-serve", "--model", o.model, "--host", "127.0.0.1", "--port", std::to_string(child_port),
                 "--ngl", "999", "--ctx", std::to_string(arm_ctx.ctx)};

@@ -1493,6 +1493,14 @@ int main() {
         check("route order: an earned Metal device outranks the CPU and sits after Vulkan",
               d.kind == onebit::loom::RouteKind::Metal && d.why.find("vulkan:") != std::string::npos);
         f.metal = false; f.metal_earned = false;
+        // P5 (12-29): the measured row earns Apple M-series by its device description, nothing else.
+        check("route order: an Apple M-series Metal device is earned by its measured row",
+              onebit::loom::metal_earned_for_device("Apple M4") &&
+              onebit::loom::metal_earned_for_device("Apple M2 Pro"));
+        check("route order: a non-Apple-M Metal description is not earned",
+              !onebit::loom::metal_earned_for_device("") &&
+              !onebit::loom::metal_earned_for_device("AMD Radeon Pro 5500M") &&
+              !onebit::loom::metal_earned_for_device("Intel(R) Arc(tm) B580 Graphics (BMG G21)"));
         {
             // GET /v1/route: the decision as data, so a client does not parse the start-up sentence
             onebit::loom::RouteFacts f2;

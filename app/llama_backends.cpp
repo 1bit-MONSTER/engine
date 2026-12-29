@@ -23,9 +23,13 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <string>
 #include <unistd.h>
 #include <vector>
+#if defined(_WIN32)
+#include <windows.h>
+#endif
 
 namespace onebit {
 
@@ -45,6 +49,13 @@ namespace onebit {
 // backend is registered at all -- loading one module first would suppress the CPU backend and turn a DL build into
 // "no backends are loaded".
 std::string exe_dir() {
+#if defined(_WIN32)
+    // engine#3883 Windows: no /proc; the module beside 1bit.exe is found from GetModuleFileNameW
+    wchar_t wbuf[32768];
+    const DWORD wn = ::GetModuleFileNameW(nullptr, wbuf, DWORD(sizeof(wbuf) / sizeof(wbuf[0])));
+    if (wn == 0 || wn >= sizeof(wbuf) / sizeof(wbuf[0])) return std::string();
+    return std::filesystem::path(std::wstring(wbuf, wn)).parent_path().string();
+#else
     char buf[4096];
     const ssize_t n = ::readlink("/proc/self/exe", buf, sizeof(buf) - 1);
     if (n <= 0) return std::string();
@@ -52,6 +63,7 @@ std::string exe_dir() {
     std::string p(buf);
     const size_t slash = p.rfind('/');
     return slash == std::string::npos ? std::string() : p.substr(0, slash);
+#endif
 }
 
 bool backend_registered(const char * needle) {

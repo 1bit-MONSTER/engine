@@ -78,6 +78,16 @@ if(WIN32)
     if(MINGW)
         # one self-contained 1bit.exe: the C++ runtime linked in, not beside it as DLLs
         add_link_options(-static)
+        # engine#3883 Windows step 1: with ggml's backend DLLs beside 1bit.exe (BUILD_SHARED_LIBS for GGML_BACKEND_DL),
+        # each DLL links its own static runtime; without --exclude-libs ggml-base.dll re-exported libgcc's unwinder and
+        # every ggml-cpu-*.dll failed with "multiple definition of `_Unwind_Resume'".
+        add_link_options($<$<NOT:$<STREQUAL:$<TARGET_PROPERTY:TYPE>,EXECUTABLE>>:LINKER:--exclude-libs,ALL>)
+        # the POSIX calls the unit tests and tools use that MinGW-w64 lacks (app/windows/posix_compat.h)
+        add_compile_options($<$<COMPILE_LANGUAGE:C,CXX>:-include$<SEMICOLON>${CMAKE_SOURCE_DIR}/app/windows/posix_compat.h>)
+    # POSIX open()/fopen() are binary; the MSVCRT default is text mode, which rewrites every \n byte a GGUF, a cache
+    # file or a fixture writes. MinGW's binmode.o sets the process default (_fmode = _O_BINARY) for every executable.
+    find_file(ONEBIT_MINGW_BINMODE binmode.o PATHS ${CMAKE_FIND_ROOT_PATH} PATH_SUFFIXES lib NO_DEFAULT_PATH REQUIRED)
+    add_link_options($<$<STREQUAL:$<TARGET_PROPERTY:TYPE>,EXECUTABLE>:${ONEBIT_MINGW_BINMODE}>)
     endif()
 endif()
 find_package(Threads REQUIRED)
@@ -169,6 +179,16 @@ add_executable(onebit app/main.cpp app/serve.cpp app/recipes.cpp app/pm.cpp app/
                      app/route_serve.cpp app/route_eval.cpp app/laya_checkpoint.cpp app/laya_first.cpp
                      app/embed_serve.cpp app/embed_model.cpp app/q4nx_cache.cpp app/ple_shards.cpp
                      app/hf2gguf.cpp app/hf_pack.cpp app/osmos_pack.cpp app/exl3_loader.cpp app/image_pack.cpp app/image_gen.cpp app/image_serve.cpp)
+if(WIN32)
+    # engine#3883 Windows step 1: the executable's manifest (UTF-8 code page, long paths), app/windows/1bit.manifest
+    enable_language(RC)
+    target_sources(onebit PRIVATE app/windows/1bit.rc)
+    # 1bit.exe sits beside the DLLs it imports and loads (ggml*.dll, libllama.dll, ggml-cpu-*.dll, ggml-vulkan.dll):
+    # Windows resolves imports and ggml_backend_load_best() searches from the executable's own directory.
+    set_target_properties(onebit PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
+    # tools/windows/wine-ctest.sh selects the tests this emulator runs (a target .exe), so it reads it from the cache.
+    set(ONEBIT_WINDOWS_EMULATOR "${CMAKE_CROSSCOMPILING_EMULATOR}" CACHE INTERNAL "engine#3883: the cross build's test emulator")
+endif()
 # config/recipes.json (tuned llama-server settings per model and route, docs/recipes.md) is
 # compiled in as serve's default recipes; --recipes replaces them at run time.
 file(READ ${CMAKE_SOURCE_DIR}/config/recipes.json ONEBIT_RECIPES_JSON)
@@ -494,6 +514,12 @@ if(ONEBIT_LLAMA_INPROC)
         add_compile_definitions(GGML_MAX_NAME=160)
     endif()
     add_subdirectory(third_party/llama.cpp EXCLUDE_FROM_ALL)
+    if(WIN32 AND TARGET onebit_jinja AND TARGET ggml-base)
+        # engine#3883 Windows: in a shared ggml build ggml.h declares ggml_abort dllimport, so onebit_jinja's json.cpp
+        # asks for __imp_ggml_abort, which app/jinja_ggml_abort.cpp's weak definition cannot give: it comes from
+        # ggml-base.dll's import library (every test that links onebit_jinja failed with "undefined reference")
+        target_link_libraries(onebit_jinja PUBLIC ggml-base)
+    endif()
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT BUILD_SHARED_LIBS)
         message(FATAL_ERROR "ONEBIT_LLAMA_INPROC on Linux embeds the fork llama-server (engine#3848 PR 0): "
                             "BUILD_SHARED_LIBS=OFF would statically mix the fork's cpp-httplib 0.69 with the "
@@ -1066,6 +1092,7 @@ target_link_libraries(loom_route_test PRIVATE nlohmann_json::nlohmann_json)
 # the shipped table is matched against the names its checkpoints are served under (models/pins.json, Lemonade's catalogue)
 target_compile_definitions(loom_route_test PRIVATE ONEBIT_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 add_test(NAME loom_route_unit COMMAND loom_route_test)
+set_tests_properties(loom_route_unit PROPERTIES SKIP_RETURN_CODE 77)  # a Windows build skips it (engine#3883)
 # built with onebit, so the configuration CI builds has it (tools/ci/ci_targets_check.py)
 add_dependencies(onebit loom_route_test)
 # engine#3868 part 2: what goes on the stick and whether it fits, as pure functions (app/models_plan.h) - the
@@ -1238,6 +1265,15 @@ function(add_python_test name)
         message(STATUS "ctest: not registering ${name} (no Python3 interpreter)")
     endif()
 endfunction()
+# engine#3883 Windows step 1: the plan Lemonade's onebit backend runs on Windows (under Wine on a cross build). Registered
+# after find_package(Python3) (engine#1864), in a Windows configuration only.
+if(WIN32)
+    add_python_test(windows_print_backend ${CMAKE_SOURCE_DIR}/tests/windows_print_backend_test.py
+                    ${CMAKE_CROSSCOMPILING_EMULATOR} $<TARGET_FILE:onebit>)
+    if(TEST windows_print_backend)
+        set_tests_properties(windows_print_backend PROPERTIES LABELS windows TIMEOUT 300)
+    endif()
+endif()
 # engine#3848 item 1 (review, 12-10): the in-process surface had 660 lines and no ctest row, so no CI leg ever
 # opened /health, /v1/models or /v1/chat/completions. The row builds its OWN model -- a two-layer
 # llama-architecture GGUF with a byte-token vocabulary, ~420 KB in a temp dir -- so it needs no checkpoint on
@@ -2729,6 +2765,13 @@ option(ONEBIT_NPU_HOST "Build the NPU host library and its tests" ${_onebit_npu_
 if(ONEBIT_NPU_HOST)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(PCRE2 REQUIRED IMPORTED_TARGET libpcre2-8)
+# engine#3883 Windows: link PCRE2 statically, so 1bit.exe does not need a libpcre2-8-0.dll beside it.
+if(MINGW)
+    find_library(ONEBIT_PCRE2_STATIC NAMES libpcre2-8.a HINTS ${PCRE2_LIBRARY_DIRS} REQUIRED)
+    set_target_properties(PkgConfig::PCRE2 PROPERTIES
+        INTERFACE_LINK_LIBRARIES "${ONEBIT_PCRE2_STATIC}"
+        INTERFACE_COMPILE_DEFINITIONS PCRE2_STATIC)
+endif()
 # engine#2399: the audio graph's core is a 4-row f32 GEMM. At the tree's own -O3 the microbenchmark gives 37.5 GFLOP/s,
 # but the ISA is never requested, so the vectoriser emits mul+add instead of fused multiply-add. Measured IN SITU on the
 # whisper-small encoder's MatMul family, alternating two binaries under one load at 4 threads:
@@ -2803,12 +2846,16 @@ add_dependencies(onebit onebit_npu_forward_syntax)
 # and the next lane's container import failed on it. The file is compiled by ITSELF here, outside the guard, with
 # ONEBIT_NPU_RUNTIME_OWN and only public headers: the same shape as onebit_npu_forward_syntax above, and it needs
 # no private runtime, no device and no workflow change -- `add_dependencies(onebit ...)` puts it in the CI build.
+# Not on Windows (engine#3883): the NPU serve path is Linux-only (flock device lock, /proc), and a Windows build
+# has no XDNA device to serve on; the Linux CI build still compiles it.
+if(NOT WIN32)
 add_library(onebit_serve_syntax OBJECT app/forward_serve.cpp)
 target_compile_definitions(onebit_serve_syntax PRIVATE ONEBIT_NPU_RUNTIME_OWN)
 target_include_directories(onebit_serve_syntax PRIVATE
     app npu npu/forward/include ${CMAKE_BINARY_DIR}/generated)
 target_link_libraries(onebit_serve_syntax PRIVATE nlohmann_json::nlohmann_json httplib::httplib)
 add_dependencies(onebit onebit_serve_syntax)
+endif()
 
 # What one MTP head step costs on the HOST (tools/mtp_head_bench.cpp).  The draft route's per-iteration cost is two
 # base passes plus the drafter's logits calls (both on the array) and the head's own arithmetic (this host), so this
@@ -3802,7 +3849,7 @@ add_test(NAME npu_pack_import COMMAND npu_pack_import_test ${CMAKE_SOURCE_DIR}/t
 add_executable(onnx_inline_lifetime_test tests/onnx_inline_lifetime_test.cpp)
 target_link_libraries(onnx_inline_lifetime_test PRIVATE onebit_npu)
 target_include_directories(onnx_inline_lifetime_test PRIVATE npu)
-if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang" AND NOT MINGW)  # MinGW-w64 GCC ships no AddressSanitizer (engine#3883)
     target_compile_options(onnx_inline_lifetime_test PRIVATE -fsanitize=address -fno-omit-frame-pointer)
     target_link_options(onnx_inline_lifetime_test PRIVATE -fsanitize=address)
 endif()
@@ -4426,6 +4473,7 @@ add_executable(whisper_npu_wcache_test tests/whisper_npu_wcache_test.cpp)
 target_include_directories(whisper_npu_wcache_test PRIVATE tools npu npu/forward/include npu/target npu/plan)
 target_link_libraries(whisper_npu_wcache_test PRIVATE nlohmann_json::nlohmann_json Threads::Threads)
 add_test(NAME whisper_npu_wcache COMMAND whisper_npu_wcache_test)
+set_tests_properties(whisper_npu_wcache PROPERTIES SKIP_RETURN_CODE 77)  # a Windows build skips it (engine#3883)
 # engine#1783: the batched int8 launch's host loops (threaded, AVX2) against the scalar loops they replace, device-free.
 add_executable(npu_rows_host_test tests/npu_rows_host_test.cpp)
 target_include_directories(npu_rows_host_test PRIVATE npu)
@@ -5247,3 +5295,21 @@ foreach(_onebit_row IN LISTS _onebit_route_lock_rows)
     endif()
 endforeach()
 unset(_onebit_route_lock_rows)
+
+# engine#3883 Windows: unit tests of Linux-only routes (the NPU, HRX, laya, ONNX/audio NPU paths) that a Windows build
+# compiles but cannot pass, because they assert POSIX behaviour (/dev/full, an empty environment variable -- the CRT's
+# _putenv_s removes it --, removing a file that is still open, '/'-rooted paths). None of these routes runs on Windows.
+# Disabled in a Windows configuration only, so a Linux build and its CI baseline keep every one of them.
+if(WIN32)
+    foreach(_onebit_linux_row laya_models q4nx_config hrx_runtime npu_residual_dump audio_verb onnx_genai onnx_repack
+                              ops_dump audio_parallel oga_pack q4nx_cache npu_decode_note npu_vision_pack audio_pack
+                              # NPU tests outside `1bit`'s build that do not compile for Windows (sys/mman.h, sys/wait.h,
+                              # readlink, a char* fs::path): the NPU host route is Linux-only
+                              npu_load_retry npu_device_lock npu_pack_import npu_moe npu_model_bounds npu_design_grid
+                              q4nx_lfm3_semantics npu_forward_loader npu_sampling)
+        if(TEST ${_onebit_linux_row})
+            set_tests_properties(${_onebit_linux_row} PROPERTIES DISABLED TRUE)
+        endif()
+    endforeach()
+    unset(_onebit_linux_row)
+endif()

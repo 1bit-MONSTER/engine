@@ -1,0 +1,161 @@
+# Copyright 2026 bong-water-water-bong
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# engine#3883 Windows step 1: the real 1bit.exe (serve included) cross-built with MinGW-w64 GCC 16 (Fedora 44's,
+# pinned in tools/windows/mingw-fc44.lock), with ggml-vulkan.dll beside it, its Windows CTests run twice under Wine,
+# and the zip (1bit.exe + the ggml / llama DLLs + licences) uploaded as an artifact. No GPU: Wine has no Vulkan ICD
+# here, so `--device vulkan` is checked to refuse cleanly. Hosted runner, public repository: no Actions spend.
+name: windows-serve
+
+on:
+  pull_request:
+    paths:
+      - app/windows/**
+      - tools/windows/**
+      - app/module_file.cpp
+      - app/llama_backends.cpp
+      - app/serve.cpp
+      - app/loom_route.h
+      - CMakeLists.txt
+      - tests/windows_print_backend_test.py
+      - .github/workflows/windows-serve.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  windows_serve:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    defaults:
+      run:
+        shell: bash
+    container:
+      # the ghcr mirror of the pinned ubuntu:26.04 (mirror-ci-image.yml), the same digest ci.yml uses
+      image: ghcr.io/1bit-monster/ci-ubuntu@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ github.token }}
+      options: --init --dns 1.1.1.1 --dns 8.8.8.8
+    steps:
+      - name: Install Wine, glslc and the build tools
+        run: |
+          set -u
+          azure_apt_opts() {
+            _d=$(mktemp -d); mkdir -p "$_d/parts"
+            _re='s#https?://(archive|security)\.ubuntu\.com#http://azure.archive.ubuntu.com#g'
+            if [ -f /etc/apt/sources.list ]; then sed -E "$_re" /etc/apt/sources.list > "$_d/sources.list"; else : > "$_d/sources.list"; fi
+            for _f in /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
+              [ -f "$_f" ] && sed -E "$_re" "$_f" > "$_d/parts/${_f##*/}"
+            done
+            echo "-o Dir::Etc::sourcelist=$_d/sources.list -o Dir::Etc::sourceparts=$_d/parts"
+          }
+          ok=0
+          for attempt in 1 2 3 4; do
+            aptopts=""
+            if [ "$attempt" -ge 3 ]; then aptopts=$(azure_apt_opts); echo "apt attempt $attempt: azure.archive.ubuntu.com"; fi
+            if apt-get $aptopts update &&
+               DEBIAN_FRONTEND=noninteractive apt-get $aptopts install -y --no-install-recommends ca-certificates git \
+                 curl file cmake ninja-build g++ pkgconf python3 python3-numpy zstd cpio zip glslc wine wine64; then
+              ok=1; break
+            fi
+            echo "apt attempt $attempt failed (mirror 404 is a known transient, engine#1814); retrying in $((attempt * 15))s"
+            sleep $((attempt * 15))
+          done
+          if [ "$ok" != 1 ]; then echo "::error::apt-get update+install failed 4 times"; exit 1; fi
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          glslc --version | head -1
+          wine=$(command -v wine64 || command -v wine || command -v wine64-stable || command -v wine-stable || true)
+          if [ -z "$wine" ] && [ -x /usr/lib/x86_64-linux-gnu/wine/wine ]; then wine=/usr/lib/x86_64-linux-gnu/wine/wine; fi
+          test -n "$wine" || { echo "::error::no Wine loader after install"; exit 1; }
+          "$wine" --version
+          echo "ONEBIT_WINE=$wine" >> "$GITHUB_ENV"
+          # Wine refuses a prefix whose parent the current user does not own (the job runs as root; runner.temp
+          # belongs to the host's runner user), so make one here.
+          echo "WINEPREFIX=$(mktemp -d)/wineprefix" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: false
+          persist-credentials: false
+
+      - name: Check out the pinned fork
+        run: |
+          set -euo pipefail
+          git submodule sync -- third_party/llama.cpp
+          git -c protocol.version=2 submodule update --init --depth 1 third_party/llama.cpp
+          git submodule status -- third_party/llama.cpp
+
+      - name: Fetch the pinned MinGW-w64 GCC 16 toolchain
+        run: |
+          set -euo pipefail
+          tools/windows/fetch-mingw.sh "$HOME/mingw"
+          echo "ONEBIT_MINGW_ROOT=$HOME/mingw/root" >> "$GITHUB_ENV"
+
+      - name: Cross-compile 1bit.exe and ggml-vulkan.dll
+        run: |
+          set -euo pipefail
+          cmake -S . -B build-win -G Ninja -DCMAKE_TOOLCHAIN_FILE=tools/windows/mingw-gcc16.cmake \
+            -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DONEBIT_SD=OFF -DONEBIT_LLAMA_VULKAN_DL=ON \
+            -DVulkan_GLSLC_EXECUTABLE="$(command -v glslc)" -DPython3_EXECUTABLE=/usr/bin/python3
+          cmake --build build-win --target onebit --parallel 4
+          file build-win/bin/1bit.exe build-win/bin/ggml-vulkan.dll
+
+      - name: CTests under Wine, twice
+        env:
+          WINEDEBUG: -all
+          WINEDLLOVERRIDES: mscoree,mshtml=
+        run: |
+          set -euo pipefail
+          for run in 1 2; do
+            echo "::group::ctest run $run"
+            WINE_CTEST_BUILD=$([ "$run" = 1 ] && echo 1 || echo 0) tools/windows/wine-ctest.sh build-win -j 4
+            echo "::endgroup::"
+          done
+
+      - name: Explicit --device vulkan refuses cleanly without a driver
+        env:
+          WINEDEBUG: -all
+          VK_ICD_FILENAMES: ""
+        run: |
+          set -uo pipefail
+          python3 - "$PWD/vk.gguf" <<'PY'
+          import struct, sys
+          def s(x): b = x.encode(); return struct.pack("<Q", len(b)) + b
+          kv = s("general.architecture") + struct.pack("<I", 8) + s("llama")
+          open(sys.argv[1], "wb").write(b"GGUF" + struct.pack("<IQQ", 3, 0, 1) + kv)
+          PY
+          # the refusal is rc 1 by design: capture it instead of letting `set -e` end the step at the assignment
+          out=$("$ONEBIT_WINE" build-win/bin/1bit.exe serve -m "$PWD/vk.gguf" --device vulkan --print-backend 2>&1) && rc=0 || rc=$?
+          echo "$out" | tail -3
+          [ "$rc" -ne 0 ] && echo "$out" | grep -q "registered no device" || { echo "::error::--device vulkan did not refuse with 'registered no device' (rc $rc)"; exit 1; }
+
+      - name: Package the zip
+        run: |
+          set -euo pipefail
+          SOURCE_DATE_EPOCH=$(git log -1 --format=%ct) tools/windows/package-zip.sh build-win "$ONEBIT_MINGW_ROOT" out-win
+          python3 -m zipfile -l out-win/1bit-windows-x64.zip
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: 1bit-windows-x64
+          path: |
+            out-win/1bit-windows-x64.zip
+            out-win/1bit-windows-x64.zip.sha256
+            out-win/1bit-windows-x64.files.sha256
+          if-no-files-found: error
+          retention-days: 14

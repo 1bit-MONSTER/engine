@@ -162,7 +162,52 @@ bool onebit_llama_module_sane(const std::string & path, std::string * why) {
         return true;
     }
 
-    if (why) *why = "is not an ELF or Mach-O file";
+    // engine#3883 Windows: a PE image (ggml-*.dll). The DOS header's e_lfanew names the "PE\0\0" signature; the COFF
+    // header after it gives the section count and the optional header's size, and the section table gives where each
+    // section's raw bytes end. A file shorter than its last section's end is a half-copied module.
+    if (eh[0] == 'M' && eh[1] == 'Z') {
+        if (got < sizeof(eh)) {
+            if (why) *why = "is truncated (" + std::to_string((long long) got) + " bytes, under a DOS header)";
+            return false;
+        }
+        const unsigned long long lfanew = le32(eh + 0x3c);
+        std::FILE * g = std::fopen(real_path.c_str(), "rb");
+        if (g == nullptr) { if (why) *why = "cannot be opened"; return false; }
+        const auto read_at = [g](unsigned long long off, unsigned char * out, size_t n) {
+            return std::fseek(g, (long) off, SEEK_SET) == 0 && std::fread(out, 1, n, g) == n;
+        };
+        unsigned char coff[24];
+        if (size < 0 || lfanew + sizeof(coff) > (unsigned long long) size || !read_at(lfanew, coff, sizeof(coff))) {
+            std::fclose(g);
+            if (why) *why = "is truncated (" + std::to_string((long long) size) + " bytes, its PE header is at " +
+                             std::to_string(lfanew) + ")";
+            return false;
+        }
+        if (!(coff[0] == 'P' && coff[1] == 'E' && coff[2] == 0 && coff[3] == 0)) {
+            std::fclose(g);
+            if (why) *why = "is an MZ file without a PE signature";
+            return false;
+        }
+        const unsigned int nsec = (unsigned int) coff[6] | ((unsigned int) coff[7] << 8);
+        const unsigned int opt = (unsigned int) coff[20] | ((unsigned int) coff[21] << 8);
+        const unsigned long long table = lfanew + 24 + opt;
+        unsigned long long need = table + 40ull * nsec;
+        for (unsigned int i = 0; i < nsec && need <= (unsigned long long) size; ++i) {
+            unsigned char sh[40];
+            if (!read_at(table + 40ull * i, sh, sizeof(sh))) break;
+            const unsigned long long end = (unsigned long long) le32(sh + 20) + le32(sh + 16);
+            if (end > need) need = end;
+        }
+        std::fclose(g);
+        if ((unsigned long long) size < need) {
+            if (why) *why = "is truncated (" + std::to_string((long long) size) + " bytes, its PE sections end at " +
+                             std::to_string(need) + ")";
+            return false;
+        }
+        return true;
+    }
+
+    if (why) *why = "is not an ELF, Mach-O or PE file";
     return false;
 }
 

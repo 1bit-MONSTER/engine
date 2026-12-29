@@ -52,7 +52,8 @@ struct Gguf {
         types.push_back(type);
         shapes.push_back(shape);
     }
-    std::string write(const std::string& path) const {
+    std::string write(const std::filesystem::path& p) const {  // a path: on Windows fs::path is wide (engine#3883)
+        const std::string path = p.string();
         std::ofstream f(path, std::ios::binary);
         const uint32_t magic = 0x46554747u, version = 3;
         const uint64_t n_tensors = tensors.size();

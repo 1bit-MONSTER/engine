@@ -106,7 +106,9 @@
 #if !defined(ONEBIT_LLAMA_EMBED)
 using llama_embed_handle = std::uint64_t;  // engine#3883: the member type exists where the embed (Linux) does not
 #endif
+#if !defined(_WIN32)
 #include <sys/statvfs.h>  // `1bit models plan` measures the data partition instead of trusting a number in a flag
+#endif
 #ifdef __APPLE__
 #include <mach-o/dyld.h>   // _NSGetExecutablePath for the Metal module question (P5, engine#3883)
 #endif
@@ -946,6 +948,7 @@ public:
         if (!proc_) return;
         ::TerminateProcess(proc_, 1);   // no SIGTERM on Windows; llama-server keeps no state to flush
         ::WaitForSingleObject(proc_, 5000);
+        if (DWORD code = 0; ::GetExitCodeProcess(proc_, &code) && code != STILL_ACTIVE) exit_code_ = int(code);
         ::CloseHandle(proc_);
         proc_ = nullptr;
     }
@@ -956,7 +959,11 @@ public:
         if (!proc_) return true;
         ::TerminateProcess(proc_, 1);
         const bool gone = ::WaitForSingleObject(proc_, DWORD(wait.count() * 1000)) == WAIT_OBJECT_0;
-        if (gone) { ::CloseHandle(proc_); proc_ = nullptr; }
+        if (gone) {
+            if (DWORD code = 0; ::GetExitCodeProcess(proc_, &code)) exit_code_ = int(code);
+            ::CloseHandle(proc_);
+            proc_ = nullptr;
+        }
         return gone;
     }
     int pid() const { return proc_ ? int(::GetProcessId(proc_)) : -1; }
@@ -1147,11 +1154,18 @@ public:
 #if defined(ONEBIT_LLAMA_EMBED)
         if (embed_) return onebit_llama_embed_exit_status(embed_handle_);
 #endif
+#ifdef _WIN32
+        if (!proc_) return exit_code_;
+        DWORD code = 0;
+        if (!::GetExitCodeProcess(proc_, &code) || code == STILL_ACTIVE) return -1;
+        return int(code);
+#else
         if (!exited_ && pid_ > 0) reap(WNOHANG);
         if (!exited_) return -1;
         if (WIFEXITED(status_)) return WEXITSTATUS(status_);
         if (WIFSIGNALED(status_)) return 128 + WTERMSIG(status_);
         return -1;
+#endif
     }
     const std::string& ready_path() const { return ready_path_; }
     // A backend whose ready path answers 200 before its model is loaded (loom-serve: GET /v1/status lists the card
@@ -1199,7 +1213,7 @@ public:
                     std::fprintf(stderr,
                                  "1bit serve: pid %d announced a port in a format `1bit serve` does not print; this launch "
                                  "was given `--port 0`, so the child must report the port it bound (engine#3130)\n",
-                                 int(pid_));
+                                 pid());
                     return false;
                 }
                 const long long last = last_line_ns_->load();
@@ -1212,7 +1226,7 @@ public:
                     std::fprintf(stderr,
                                  "1bit serve: pid %d has printed nothing for %lld s and has not reported a port; this "
                                  "launch was given `--port 0`, so the child must report the port it bound "
-                                 "(ONEBIT_BACKEND_PORT_GRACE_S sets this wait)\n", int(pid_), (long long)quiet_s);
+                                 "(ONEBIT_BACKEND_PORT_GRACE_S sets this wait)\n", pid(), (long long)quiet_s);
                     return false;
                 }
                 std::this_thread::sleep_for(std::chrono::milliseconds(250));
@@ -1275,6 +1289,12 @@ public:
 private:
 #ifdef _WIN32
     HANDLE proc_ = nullptr, job_ = nullptr;
+    // engine#3883 Windows step 1: the members the shared methods below read. Windows has no embedded instance
+    // (the constructor refuses embed) and no /proc to tell who owns a port, so these keep their defaults.
+    bool embed_ = false;
+    mutable std::chrono::steady_clock::time_point embed_deadline_{};
+    mutable bool port_foreign_ = false;
+    mutable int exit_code_ = -1;   // the child's exit code once it is gone and its handle closed (exit_status)
 #else
     // Every waitpid on the child goes through here, so alive() and stop() agree: once the child
     // is reaped (options WNOHANG to poll, 0 to wait) its status is kept and pid_ is -1. True once
@@ -1858,10 +1878,19 @@ Launch through_launch(const Options& o, const std::string& device, int child_por
                                      : "architecture \"" + arch + "\" is not one the pinned llama.cpp builds a model for";
     std::string bin, version, tried;
     for (const std::string& d : lemonade_cache_dirs(o)) {
+#if defined(_WIN32)
+        // engine#3883 Windows: Lemonade's Windows llamacpp backend is llama-server.exe; the CRT's access() has no X_OK
+        // (an executable is any regular file there)
+        const fs::path b = fs::path(d) / "bin" / "llamacpp" / "vulkan" / "llama-server.exe";
+        tried += (tried.empty() ? "" : ", ") + b.string();
+        std::error_code ec;
+        if (fs::is_regular_file(b, ec)) {
+#else
         const fs::path b = fs::path(d) / "bin" / "llamacpp" / "vulkan" / "llama-server";
         tried += (tried.empty() ? "" : ", ") + b.string();
         std::error_code ec;
         if (fs::is_regular_file(b, ec) && ::access(b.c_str(), X_OK) == 0) {
+#endif
             bin = b.string();
             std::ifstream v(b.parent_path() / "version.txt");
             std::getline(v, version);
@@ -2040,6 +2069,45 @@ void check_lora_adapters(const Options& o) {
     }
 }
 
+// This binary's own path, which is where ggml looks for its backend modules (`ggml_get_executable_path`) and what the
+// vulkan/cuda/metal arms start as their child. Linux reads /proc/self/exe; macOS has no /proc and answers through
+// _NSGetExecutablePath, which may return a path with ../ in it -- hence canonical() there; Windows asks
+// GetModuleFileNameW (engine#3883 Windows step 1), wide so a profile directory with non-ASCII characters survives.
+static fs::path onebit_self_executable_path() {
+    std::error_code ec;
+#if defined(__APPLE__)
+    char buf[4096];
+    uint32_t size = sizeof(buf);
+    if (_NSGetExecutablePath(buf, &size) == 0) {
+        const fs::path p = fs::canonical(fs::path(buf), ec);
+        if (!ec) return p;
+    }
+    return {};
+#elif defined(_WIN32)
+    std::wstring buf(MAX_PATH, L'\0');
+    for (;;) {
+        const DWORD n = ::GetModuleFileNameW(nullptr, buf.data(), DWORD(buf.size()));
+        if (n == 0) return {};
+        if (n < buf.size()) { buf.resize(n); return fs::path(buf); }
+        if (buf.size() >= 32768) return {};   // the longest path Windows has
+        buf.resize(buf.size() * 2);           // truncated: ERROR_INSUFFICIENT_BUFFER, try a bigger buffer
+    }
+#else
+    const fs::path p = fs::read_symlink("/proc/self/exe", ec);
+    return ec ? fs::path{} : p;
+#endif
+}
+
+// The file name ggml gives a backend module on this platform (ggml-backend-reg.cpp backend_filename_prefix/_extension:
+// `ggml-` + `.dll` on Windows, where ggml/CMakeLists.txt also drops MinGW's `lib` prefix; `libggml-` + `.so` elsewhere).
+static std::string ggml_module_file_name(const char* backend) {
+#if defined(_WIN32)
+    return std::string("ggml-") + backend + ".dll";
+#else
+    return std::string("libggml-") + backend + ".so";
+#endif
+}
+
 // P3 (owner ruling 12-15 10:00, RFC #213): is a ggml-vulkan backend MODULE reachable from this binary? ggml
 // resolves modules from the executable's own directory (`ggml_backend_load_best` -> `ggml_get_executable_path`),
 // and `GGML_BACKEND_PATH` names one directly. This asks the same two places that the loader will use, without
@@ -2063,9 +2131,9 @@ static bool ggml_vulkan_module_present(std::string * where) {
         if (where != nullptr) *where = env;
         return true;
     }
-    const fs::path self = fs::read_symlink("/proc/self/exe", ec);
-    if (ec || self.empty()) return false;
-    const fs::path beside = self.parent_path() / "libggml-vulkan.so";
+    const fs::path self = onebit_self_executable_path();
+    if (self.empty()) return false;
+    const fs::path beside = self.parent_path() / ggml_module_file_name("vulkan");
     if (!fs::exists(beside, ec)) return false;
     if (where != nullptr) *where = beside.string();
     return true;
@@ -2087,9 +2155,9 @@ static bool ggml_cuda_module_present(std::string * where) {
         if (where != nullptr) *where = env;
         return true;
     }
-    const fs::path self = fs::read_symlink("/proc/self/exe", ec);
-    if (ec || self.empty()) return false;
-    const fs::path beside = self.parent_path() / "libggml-cuda.so";
+    const fs::path self = onebit_self_executable_path();
+    if (self.empty()) return false;
+    const fs::path beside = self.parent_path() / ggml_module_file_name("cuda");
     if (!fs::exists(beside, ec)) return false;
     if (where != nullptr) *where = beside.string();
     return true;
@@ -2131,22 +2199,6 @@ static sysinfo::Memory gpu_arm_memory(const std::string& device) {
 // macOS has no /proc and answers through _NSGetExecutablePath, which may return a path with ../ in it -- hence
 // canonical() there. The device question is the registry, as for the other two: name "MTL<n>" and the GPU name as
 // the description (ggml-metal-device.m:1302), so the needle is "MTL".
-static fs::path onebit_self_executable_path() {
-    std::error_code ec;
-#ifdef __APPLE__
-    char buf[4096];
-    uint32_t size = sizeof(buf);
-    if (_NSGetExecutablePath(buf, &size) == 0) {
-        const fs::path p = fs::canonical(fs::path(buf), ec);
-        if (!ec) return p;
-    }
-    return {};
-#else
-    const fs::path p = fs::read_symlink("/proc/self/exe", ec);
-    return ec ? fs::path{} : p;
-#endif
-}
-
 static bool ggml_metal_module_present(std::string * where) {
     std::error_code ec;
     const char* env = std::getenv("GGML_BACKEND_PATH");
@@ -2498,12 +2550,12 @@ Launch launch_for(const Options& o, const std::string& device, int child_port) {
         // -ctk, -ot, recipe settings) would be refused by its own parser at startup. Anything the operator asked for
         // that this surface cannot honour should be a refusal here, not a child that dies with a usage line.
         std::string self;
-#if defined(__linux__)
-        std::error_code ec;
-        self = fs::read_symlink("/proc/self/exe", ec).string();
-        if (ec || self.empty()) throw std::runtime_error("--device vulkan: cannot find this binary (/proc/self/exe)");
+#if defined(__linux__) || defined(_WIN32)
+        // engine#3883 Windows step 1: GetModuleFileNameW there; Child starts it (CreateProcessA, UTF-8 by the manifest)
+        self = onebit_self_executable_path().string();
+        if (self.empty()) throw std::runtime_error("--device vulkan: cannot find this binary (/proc/self/exe, GetModuleFileNameW)");
 #else
-        throw std::runtime_error("--device vulkan: the in-process Vulkan route is a Linux route (it starts this binary)");
+        throw std::runtime_error("--device vulkan: the in-process Vulkan route runs on Linux and Windows (it starts this binary)");
 #endif
         // The flags this surface actually takes, and the same ngl the measurement used.
         //
@@ -2533,12 +2585,12 @@ Launch launch_for(const Options& o, const std::string& device, int child_port) {
         // an external llama-server cannot. `refuse_removed_device` has already proved a CUDA device registered, so
         // this branch only names the argv; a box with no NVIDIA device never reaches it.
         std::string self;
-#if defined(__linux__)
-        std::error_code ec;
-        self = fs::read_symlink("/proc/self/exe", ec).string();
-        if (ec || self.empty()) throw std::runtime_error("--device cuda: cannot find this binary (/proc/self/exe)");
+#if defined(__linux__) || defined(_WIN32)
+        // engine#3883 Windows step 1: GetModuleFileNameW there; Child starts it (CreateProcessA, UTF-8 by the manifest)
+        self = onebit_self_executable_path().string();
+        if (self.empty()) throw std::runtime_error("--device cuda: cannot find this binary (/proc/self/exe, GetModuleFileNameW)");
 #else
-        throw std::runtime_error("--device cuda: the in-process CUDA route is a Linux route (it starts this binary)");
+        throw std::runtime_error("--device cuda: the in-process CUDA route runs on Linux and Windows (it starts this binary)");
 #endif
         // Same default-context rule as the Vulkan arm above (engine#4980 follow-up): explicit --ctx-size wins;
         // otherwise admit::default_ctx's cap, or the model's own bounded context where default_ctx cannot price the pool.
@@ -2591,6 +2643,33 @@ Launch launch_for(const Options& o, const std::string& device, int child_port) {
         l.ready_path = "/health";
         return l;
     }
+#if defined(_WIN32)
+    // engine#3883 Windows step 1: Windows ships no llama-server (the Windows drop is 1bit.exe and its ggml DLLs), so a
+    // CPU child -- the plan --print-backend hands Lemonade's onebit backend -- is this binary's own llama-serve surface
+    // with no GPU layers, the same arrangement as the vulkan/cuda arms above. A llama-server the operator named
+    // (--llama-server, ONEBIT_LLAMA_SERVER, ONEBIT_HRX_LLAMA_SERVER) still wins.
+    if (device == "cpu" && o.llama_server.empty() && !std::getenv("ONEBIT_LLAMA_SERVER") &&
+        !std::getenv("ONEBIT_HRX_LLAMA_SERVER")) {
+        if (const std::string bad = inproc_arm_unsupported(o); !bad.empty())
+            throw std::runtime_error("--device cpu on Windows does not take " + bad + " yet: Windows has no llama-server, "
+                                     "and the in-process llama-serve surface serves --model, --ctx-size, --alias and "
+                                     "--reasoning-budget only (it would drop the rest silently). Drop " + bad +
+                                     ", or name a llama-server with --llama-server");
+        refuse_missing_arch(o.model);
+        const std::string self = onebit_self_executable_path().string();
+        if (self.empty()) throw std::runtime_error("--device cpu: cannot find this binary (GetModuleFileNameW)");
+        // the GPU arms' default-context rule, priced against host memory: an explicit --ctx-size wins, otherwise the
+        // model's own context bounded by kDefaultCtxCeiling (a huge advertised context is never passed raw)
+        const admit::GpuArmCtx arm_ctx = admit::llama_serve_gpu_arm_ctx(o.ctx_size, o.model, device, sysinfo::memory());
+        argv = {self, "llama-serve", "--model", o.model, "--host", "127.0.0.1", "--port", std::to_string(child_port),
+                "--ngl", "0", "--ctx", std::to_string(arm_ctx.ctx)};
+        if (!o.alias.empty()) argv.insert(argv.end(), {"--alias", o.alias});
+        if (o.reasoning_budget >= 0)
+            argv.insert(argv.end(), {"--reasoning-budget", std::to_string(o.reasoning_budget)});
+        l.ready_path = "/health";
+        return l;
+    }
+#endif
     if (device == "hrx" || device == "cpu") {
         // --device cpu: llama-server with no GPU layers (what --device auto falls back to where
         // HRX has no route for a request, and in a build without HRX)
@@ -4210,8 +4289,10 @@ int print_backend(const Options& o, const Launch& l) {
     // ... but not for the in-process surface: llama-serve has no --cache-reuse, and handing it one would kill the
     // child at startup with its usage line. The vulkan arm's flags are the surface's own, by construction.
     // cuda and metal are the same in-process llama-serve surface as vulkan: llama-serve has no --cache-reuse either
-    if (!l.loom_worker && o.role.empty() && l.device.rfind("vulkan", 0) != 0 && l.device.rfind("cuda", 0) != 0 &&
-        l.device.rfind("metal", 0) != 0 && !has("--cache-reuse"))
+    // ... and the Windows cpu child is that surface too (argv[1] is `llama-serve`, engine#3883 Windows step 1).
+    const bool llama_serve = argv.size() > 1 && argv[1] == "llama-serve";
+    if (!l.loom_worker && o.role.empty() && !llama_serve && l.device.rfind("vulkan", 0) != 0 &&
+        l.device.rfind("cuda", 0) != 0 && l.device.rfind("metal", 0) != 0 && !has("--cache-reuse"))
         argv.insert(argv.end(), {"--cache-reuse", "256"});
     json env = json::object();
     // A value the user set wins for the entries serve merely *offers* -- and the entries serve OWNS (`env_override`,
@@ -4901,13 +4982,14 @@ int serve_child(const Options& given) {
             // Vulkan route measured 67.0. The default order already ranks HIP above Vulkan, so HRX keeps the GPU
             // whenever it registered a device; the roster is asked only once the Intel device is known, so an AMD
             // box (no earned Vulkan device) pays nothing for this and is decided exactly as before.
-            // Linux only: the module check reads /proc/self/exe for libggml-vulkan.so, and the Vulkan launch arm
-            // starts this binary as its child on Linux and throws elsewhere. A Windows build (none ships; #4953 is a
-            // CPU-only preview) needs ggml-vulkan.dll discovery and that launch ported before auto may pick it.
-#if defined(__linux__)
             // engine#3883 P4: CUDA takes the same switch for an NVIDIA device, ranked after Vulkan as in the default
             // order (Loom > HIP > Vulkan > CUDA > CPU): an earned Intel Arc wins over an earned NVIDIA card in the
             // rare box with both, and HRX keeps the GPU whenever it registered a device.
+            // Linux and Windows: the module check finds libggml-<backend>.so / ggml-<backend>.dll beside this binary and
+            // the arms start it as their child on both (engine#3883 Windows step 1). On Windows no device family is
+            // earned yet (loom::vulkan_earned_for_device / cuda_earned_for_device have no Windows row), so there this
+            // block stays inert and auto keeps the CPU until step 3's measured row lands; explicit --device works.
+#if defined(__linux__) || defined(_WIN32)
             const std::string inproc_bad = inproc_arm_unsupported(o);
             const char* earned_arm = facts.vulkan_earned ? "vulkan" : facts.cuda_earned ? "cuda" : nullptr;
             if (!route_chosen && o.device == "auto" && earned_arm != nullptr && !inproc_bad.empty())
@@ -7099,6 +7181,20 @@ int run_models(int argc, char** argv) {
         // The partition is measured, not assumed (engine#3868 acceptance 1: "the plan is computed against real free
         // space"). A caller that knows better - an image build about to create the partition - passes the numbers.
         if (!data_given || !used_given) {
+#if defined(_WIN32)
+            // engine#3883 Windows: no statvfs; std::filesystem::space asks the volume (GetDiskFreeSpaceExW)
+            std::error_code sec;
+            fs::path probe = models_dir.empty() ? fs::current_path(sec).root_path() : fs::path(models_dir);
+            fs::space_info si = fs::space(probe, sec);
+            if (sec && probe.has_parent_path()) si = fs::space(probe.parent_path(), sec);  // not created yet: its parent
+            if (sec) {
+                std::fprintf(stderr, "1bit models plan: cannot measure %s; pass --data-mb and --used-mb\n",
+                             probe.string().c_str());
+                return 1;
+            }
+            const uint64_t total_mb = uint64_t(si.capacity) / loom::kMiB;
+            const uint64_t avail_mb = uint64_t(si.available) / loom::kMiB;
+#else
             struct statvfs st = {};
             const std::string probe = models_dir.empty() ? "/" : models_dir;
             if (::statvfs(probe.c_str(), &st) != 0) {
@@ -7115,6 +7211,7 @@ int run_models(int argc, char** argv) {
             const uint64_t unit = uint64_t(st.f_frsize ? st.f_frsize : st.f_bsize);
             const uint64_t total_mb = unit ? (uint64_t(st.f_blocks) * unit) / loom::kMiB : 0;
             const uint64_t avail_mb = unit ? (uint64_t(st.f_bavail) * unit) / loom::kMiB : 0;
+#endif
             if (!data_given) data_mb = total_mb;
             if (!used_given) used_mb = total_mb > avail_mb ? total_mb - avail_mb : 0;
         }

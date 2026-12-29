@@ -25,6 +25,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fcntl.h>
 #include <string>
 #include <sys/stat.h>
@@ -54,9 +55,16 @@ std::vector<unsigned char> blank(size_t n = 64) { return std::vector<unsigned ch
 // tools/ci/file_create_check.py refuses.
 std::string write_named(const std::string & name, const std::vector<unsigned char> & bytes) {
     if (tmpdir.empty()) {
+#if defined(_WIN32)
+        // engine#3883 Windows: "/tmp/..." has no drive, so it is not absolute there and the path gate refuses it.
+        std::string t = std::filesystem::temp_directory_path().string() + "\\module_file_test_XXXXXX";
+        if (::mkdtemp(t.data()) == nullptr) return "";
+        tmpdir = t;
+#else
         char d[] = "/tmp/module_file_test_XXXXXX";
         if (::mkdtemp(d) == nullptr) return "";
         tmpdir = d;
+#endif
     }
     const std::string path = tmpdir + "/" + name;
     const int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL, 0600);
@@ -101,6 +109,25 @@ std::vector<unsigned char> fat(unsigned int nfat) {
     return b;
 }
 
+// engine#3883 Windows: a PE image (what a ggml-*.dll is). "MZ", e_lfanew at 0x3c, "PE\0\0", the COFF header
+// (NumberOfSections at +6, SizeOfOptionalHeader at +20), then 40-byte section headers whose PointerToRawData (+20)
+// + SizeOfRawData (+16) say where each section's bytes end. One section here, `raw_end` bytes into the file.
+std::vector<unsigned char> pe64(unsigned int raw_end, size_t file_size, bool good_sig = true) {
+    std::vector<unsigned char> b(file_size, 0);
+    b[0] = 'M'; b[1] = 'Z';
+    const unsigned int lfanew = 0x40;
+    std::memcpy(&b[0x3c], &lfanew, 4);
+    b[lfanew] = 'P'; b[lfanew + 1] = good_sig ? 'E' : 'X';
+    const unsigned short nsec = 1, opt = 0xf0;
+    std::memcpy(&b[lfanew + 4 + 2], &nsec, 2);
+    std::memcpy(&b[lfanew + 4 + 16], &opt, 2);
+    const size_t sec = lfanew + 24 + opt;
+    const unsigned int ptr = 0x200, raw = raw_end - ptr;
+    std::memcpy(&b[sec + 16], &raw, 4);
+    std::memcpy(&b[sec + 20], &ptr, 4);
+    return b;
+}
+
 }  // namespace
 
 int main() {
@@ -132,10 +159,26 @@ int main() {
     check(!onebit::onebit_llama_module_sane(p, &why) && why.find("is truncated") != std::string::npos,
           "a fat container whose arch table runs past the end is refused as truncated");
 
+    // engine#3883 Windows: ggml-*.dll modules are PE images.
+    p = write_named("ggml-mft_pe_ok.dll", pe64(0x400, 0x400));
+    check(onebit::onebit_llama_module_sane(p, &why), "a PE image whose sections fit its file is sane");
+    p = write_named("ggml-mft_pe_trunc.dll", pe64(0x4000, 0x400));
+    check(!onebit::onebit_llama_module_sane(p, &why) && why.find("is truncated") != std::string::npos,
+          "a PE image cut short inside a section is truncated");
+    p = write_named("ggml-mft_pe_sig.dll", pe64(0x400, 0x400, false));
+    check(!onebit::onebit_llama_module_sane(p, &why) && why.find("PE signature") != std::string::npos,
+          "an MZ file without its PE signature is refused");
+    std::vector<unsigned char> mz = pe64(0x400, 0x400);
+    const unsigned int far = 0x10000;
+    std::memcpy(&mz[0x3c], &far, 4);
+    p = write_named("ggml-mft_pe_lfanew.dll", mz);
+    check(!onebit::onebit_llama_module_sane(p, &why) && why.find("is truncated") != std::string::npos,
+          "an MZ file whose PE header lies past its end is truncated");
+
     // Not a module at all.
     p = write_tmp("junk", blank(64));
-    check(!onebit::onebit_llama_module_sane(p, &why) && why.find("is not an ELF or Mach-O file") != std::string::npos,
-          "64 bytes of zeroes are neither ELF nor Mach-O");
+    check(!onebit::onebit_llama_module_sane(p, &why) && why.find("is not an ELF, Mach-O or PE file") != std::string::npos,
+          "64 bytes of zeroes are neither ELF, Mach-O nor PE");
     p = write_tmp("tiny", std::vector<unsigned char>{0x7f, 'E', 'L'});
     check(!onebit::onebit_llama_module_sane(p, &why) && why.find("too short") != std::string::npos,
           "three bytes are too short to be a module");
@@ -156,6 +199,7 @@ int main() {
     check(::mkdir(dirmod.c_str(), 0700) == 0, "made a directory named like a module");
     check(!onebit::onebit_llama_module_sane(dirmod, &why) && why.find("not a regular file") != std::string::npos,
           "a directory named lib*.so is refused as not a regular file");
+#if !defined(_WIN32)   // POSIX symlinks: an NTFS symlink needs a privilege a test runner does not have (engine#3883)
     const std::string linkbad = tmpdir + "/libmft_link_txt.so";
     check(::symlink(txt.c_str(), linkbad.c_str()) == 0, "made a lib*.so symlink to notes.txt");
     check(!onebit::onebit_llama_module_sane(linkbad, &why) && why.find("not named like a backend module") != std::string::npos,
@@ -163,6 +207,7 @@ int main() {
     const std::string linkok = tmpdir + "/libmft_link_ok.so";
     check(::symlink(ok_mod.c_str(), linkok.c_str()) == 0, "made a lib*.so symlink to the real module");
     check(onebit::onebit_llama_module_sane(linkok, &why), "a lib*.so symlink to a module-named regular file is accepted");
+#endif
     const std::string gone = tmpdir + "/libmft_gone.so";
     check(!onebit::onebit_llama_module_sane(gone, &why) && why.find("does not resolve") != std::string::npos,
           "a missing absolute lib*.so path is refused");

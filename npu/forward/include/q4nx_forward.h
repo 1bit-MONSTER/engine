@@ -322,6 +322,8 @@ private:
     bool init_impl(xrt::device* dev, const char* model_path,
                    const std::string& artifact_dir);
     bool host_gemm_ = false;
+    // qwen4 experiment lane (Q4NX_QWEN4_EXPERIMENT=1): HC stream count, 0 off.
+    int hc_ = 0;
     // NPU_INFER_HOST_GEMM=i8 (engine#1808): the host arm accumulates int8 x int4 in EXACT int32, which is
     // the only arm a kernel family can be bit-exact against -- f32 cannot match an int8 device by
     // construction. It cannot see a wrong weight layout (the f32 arm covers that); it can see a wrong

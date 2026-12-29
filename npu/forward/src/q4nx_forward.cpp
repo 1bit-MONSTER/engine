@@ -1249,15 +1249,22 @@ bool Q4nxNpuForward::init_impl(xrt::device* dev, const char* model_path,
         // with a per-token indexer KV cache, not dense GQA), and the PLE n-gram hash embedding.
         // Serving it without them would run HC-less norms on the wrong tensor shape and dense
         // attention where the config asks for sparse, so it is refused BY NAME, naming the blocks.
-        if (sem_.qwen4) {
+        if (sem_.qwen4 && !getenv("Q4NX_QWEN4_EXPERIMENT")) {
             err_ = "config.json is Qwen4 (qwen4_moe): this forward has its GDN linear attention, MoE and "
                    "[q|gate] attention but not the HC residual (hc_count=" + std::to_string(sem_.hc_count) +
                    "), the QSA indexer (indexer_budget=" + std::to_string(sem_.indexer_budget) +
                    ", compress_ratio=" + std::to_string(sem_.indexer_compress_ratio) +
                    ") or the PLE n-gram hash (ngram_size=" + std::to_string(sem_.ple_ngram_size) +
                    ", layer " + std::to_string(sem_.ple_layer) + "); serving it would be wrong at every "
-                   "position until those blocks are ported (docs/qwen4exp-architecture.md section 12)";
+                   "position until those blocks are ported (docs/qwen4exp-architecture.md section 12). "
+                   "Q4NX_QWEN4_EXPERIMENT=1 runs the experiment lane (GDN+MoE only: NOT a correct qwen4 "
+                   "model, for port debugging)";
             return false;
+        }
+        if (sem_.qwen4) {
+            hc_ = sem_.hc_count > 0 ? sem_.hc_count : 4;
+            fprintf(stderr, "  [qwen4] EXPERIMENT lane: GDN + MoE only, HC residual (%d streams) NOT applied "
+                            "yet; output is NOT a correct qwen4 answer\n", hc_);
         }
         // LFM3 names its gated short-convolution layers in layer_types ("conv"); LFM2 does not, and the container
         // decides there (model_shortconv_layers, above).  When both speak they have to agree layer for layer: a

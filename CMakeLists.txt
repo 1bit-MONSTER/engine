@@ -3815,6 +3815,10 @@ if(Python3_Interpreter_FOUND)
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/q4nx_pack_test.py
                      $<TARGET_FILE:q4nx_pack_tool> $<TARGET_FILE:onebit>)
     set_tests_properties(q4nx_pack PROPERTIES SKIP_RETURN_CODE 77 WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    add_test(NAME q4nx_pack_c1
+             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/q4nx_pack_c1_test.py
+                     $<TARGET_FILE:q4nx_pack_tool> $<TARGET_FILE:onebit>)
+    set_tests_properties(q4nx_pack_c1 PROPERTIES SKIP_RETURN_CODE 77 WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 endif()
 add_dependencies(onebit q4nx_pack_tool)  # ci_targets: ci.yml's build list does not name it either
 # engine#1503 W4: the vision tower's position embedding -- bilinear with align_corners, then the merge-block reorder.
@@ -4369,6 +4373,13 @@ target_include_directories(q4nx_layer_kinds_test PRIVATE npu/forward/include)
 target_link_libraries(q4nx_layer_kinds_test PRIVATE m)
 add_test(NAME q4nx_layer_kinds COMMAND q4nx_layer_kinds_test)
 add_dependencies(npu_sampling_test q4nx_layer_kinds_test)
+# Qwen4 (qwen4_moe): the nested text_config and its flags (hc, indexer, PLE, MTP).  Plain C, links the
+# semantics TU directly, no model and no device.
+add_executable(q4nx_qwen4_semantics_test tests/q4nx_qwen4_semantics_test.c npu/forward/src/q4nx_semantics.c)
+target_include_directories(q4nx_qwen4_semantics_test PRIVATE npu/forward/include)
+target_link_libraries(q4nx_qwen4_semantics_test PRIVATE m)
+add_test(NAME q4nx_qwen4_semantics COMMAND q4nx_qwen4_semantics_test)
+add_dependencies(npu_sampling_test q4nx_qwen4_semantics_test)
 set(ONEBIT_NPU_MODEL "" CACHE PATH "Q4NX model directory (model.q4nx + config.json)")
 set(ONEBIT_NPU_MOE_GATE "" CACHE FILEPATH "gate.json from tools/moe_expert_chunks.py gate")
 set(ONEBIT_NPU_BO_DUMP "" CACHE PATH "The reference lane's buffer dump (RT_DUMP_BOS)")

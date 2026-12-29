@@ -1243,6 +1243,22 @@ bool Q4nxNpuForward::init_impl(xrt::device* dev, const char* model_path,
                    "position; file the kind you need instead of converting it";
             return false;
         }
+        // Qwen4 (qwen4_moe, docs/qwen4exp-architecture.md): the container has the GDN + MoE + [q|gate]
+        // parts but three of its blocks are new math -- the HC residual (residual is [hc][H] streams
+        // with per-sub-layer mixers, not one vector), the QSA indexer (block-sparse top-k attention
+        // with a per-token indexer KV cache, not dense GQA), and the PLE n-gram hash embedding.
+        // Serving it without them would run HC-less norms on the wrong tensor shape and dense
+        // attention where the config asks for sparse, so it is refused BY NAME, naming the blocks.
+        if (sem_.qwen4) {
+            err_ = "config.json is Qwen4 (qwen4_moe): this forward has its GDN linear attention, MoE and "
+                   "[q|gate] attention but not the HC residual (hc_count=" + std::to_string(sem_.hc_count) +
+                   "), the QSA indexer (indexer_budget=" + std::to_string(sem_.indexer_budget) +
+                   ", compress_ratio=" + std::to_string(sem_.indexer_compress_ratio) +
+                   ") or the PLE n-gram hash (ngram_size=" + std::to_string(sem_.ple_ngram_size) +
+                   ", layer " + std::to_string(sem_.ple_layer) + "); serving it would be wrong at every "
+                   "position until those blocks are ported (docs/qwen4exp-architecture.md section 12)";
+            return false;
+        }
         // LFM3 names its gated short-convolution layers in layer_types ("conv"); LFM2 does not, and the container
         // decides there (model_shortconv_layers, above).  When both speak they have to agree layer for layer: a
         // "conv" entry the container has no conv tensors for would run as attention with no attention weights,

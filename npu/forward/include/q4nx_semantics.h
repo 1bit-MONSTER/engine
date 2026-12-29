@@ -223,6 +223,32 @@ typedef struct {
     /* gemma3: the norm convention follows the writer -- FastFlowLM's quantised packs store 1 + w, an unquantised
      * (BF16-projection) copy of the HF checkpoint stores w. Resolved by the forward from layer 0's q_proj. */
     int gemma3_bf16_norm_probe;
+    /* ── Qwen4 (`qwen4_moe`, docs/qwen4exp-architecture.md) ── */
+    /* 1 = the config is Qwen4 (model_type/architectures contains qwen4*).  The forward runs the
+     * GDN + MoE + [q|gate] attention parts today; the HC residual, QSA indexer, PLE n-gram hash and
+     * MTP head are the parts a qwen4 container adds on top and are refused by name. */
+    int qwen4;
+    /* Hyper-connections: hc parallel residual streams and the low-rank mixer width (0 = absent). */
+    int hc_count;
+    int hc_lowrank;
+    /* QSA (query-sparse attention): indexer budget (top-k keys), block size the indexer pools keys
+     * in, and the indexer's head geometry. */
+    int indexer_budget;
+    int indexer_compress_ratio;
+    int indexer_head_dim;
+    int indexer_n_heads;
+    int indexer_kv_heads;
+    /* PLE n-gram hash: ngram length, heads per n-gram, conv kernel, embedding dim, the layer the
+     * hash embedding is injected at (-1 = none). */
+    int ple_ngram_size;
+    int ple_heads_per_ngram;
+    int ple_conv_kernel;
+    int ple_embed_dim;
+    int ple_layer;
+    /* MTP head blocks appended after the trunk. */
+    int mtp_layers;
+    /* output_gate_type == "sigmoid": the attention output gate is sigmoid (not qwen3_5's silu). */
+    int attn_gate_sigmoid;
 } Q4nxSemantics;
 
 /* Identifier for each flag, for the auditable field mapping. */

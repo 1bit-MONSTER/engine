@@ -522,7 +522,7 @@ std::string default_llama_server() {
 // Vulkan, zero ROCm; the core strip, 2026-10-04: no ZINC). Asked for by name, serve says so
 // instead of failing somewhere later.
 static bool ggml_vulkan_module_present(std::string * where = nullptr);  // defined beside launch_for; names the file
-static bool ggml_vulkan_backend_available(); // the module is there AND registered a device (P3, #4375)
+static bool ggml_vulkan_backend_available(std::string * description = nullptr); // the module is there AND registered a device (P3, #4375)
 static bool ggml_cuda_module_present(std::string * where = nullptr);    // the same two questions for route 4 (P4)
 static bool ggml_cuda_backend_available();
 static bool ggml_metal_module_present(std::string * where = nullptr);   // and for route 5 (P5, engine#3883)
@@ -2032,12 +2032,12 @@ void check_lora_adapters(const Options& o) {
 // built against a different loader). #4369 had to name exactly that gap for HRX, so route 3's fact asks the same
 // question the HRX message asks -- "did it register" -- and not "is there a file". Cheap when there is no module (the
 // filesystem answer short-circuits), and llama_backend_init is idempotent when there is one.
-static bool ggml_vulkan_backend_available() {
+static bool ggml_vulkan_backend_available(std::string * description) {
     std::string where;
     if (!ggml_vulkan_module_present(&where)) return false;
     // Only the Vulkan module, and only its own registry: llama_backend_init() would also open libggml-hrx.so in an
     // HRX-DL build and create a Vulkan instance to answer a question about where a request WOULD go (#4375 review).
-    return !onebit::onebit_llama_module_device(where, "Vulkan").empty();
+    return !onebit::onebit_llama_module_device(where, "Vulkan", description).empty();
 }
 
 static bool ggml_vulkan_module_present(std::string * where) {
@@ -4723,9 +4723,12 @@ int serve_child(const Options& given) {
         // beside the binary means the route CAN run. It is NOT ranked for default traffic until its measured tok/s +
         // same-top-1 row lands ("each route is earned"), so `vulkan_earned` follows the operator naming the route in
         // --route-order, not the module's presence.
+        std::string vulkan_description;
         facts.vulkan_module = ggml_vulkan_module_present();
-        facts.vulkan        = ggml_vulkan_backend_available();
-        facts.vulkan_earned = false;
+        facts.vulkan        = ggml_vulkan_backend_available(&vulkan_description);
+        // engine#4980: an Intel Arc device is the one family with a measured row, so the route is earned for it
+        // without the operator naming it; every other Vulkan device keeps the 12-15 rule (named, or not ranked).
+        facts.vulkan_earned = facts.vulkan && loom::vulkan_earned_for_device(vulkan_description);
         facts.cuda_module   = ggml_cuda_module_present();
         facts.cuda          = ggml_cuda_backend_available();
         facts.cuda_earned   = false;
@@ -4739,7 +4742,8 @@ int serve_child(const Options& given) {
             std::vector<loom::RouteKind> order;
             std::string route_err;
             if (!loom::parse_route_order(o.route_order, order, route_err)) throw std::runtime_error(route_err);
-            facts.vulkan_earned = std::find(order.begin(), order.end(), loom::RouteKind::Vulkan) != order.end();
+            facts.vulkan_earned = facts.vulkan_earned ||
+                                  std::find(order.begin(), order.end(), loom::RouteKind::Vulkan) != order.end();
             facts.cuda_earned   = std::find(order.begin(), order.end(), loom::RouteKind::Cuda) != order.end();
             const loom::RouteDecision d = loom::pick_route(order, facts);
             std::fprintf(stderr, "1bit serve: route order %s -> %s\n", o.route_order.c_str(), d.why.c_str());
@@ -4749,8 +4753,32 @@ int serve_child(const Options& given) {
         if (loom_launch && (!route_chosen || *route_chosen == loom::RouteKind::Loom)) {
             backends.push_back(std::move(*loom_launch));
         } else {
-            const std::string dev = route_chosen ? route_device(*route_chosen)
-                                                 : (o.device == "auto" ? auto_gguf_device(o) : o.device);
+            std::string dev = route_chosen ? route_device(*route_chosen)
+                                           : (o.device == "auto" ? auto_gguf_device(o) : o.device);
+            // engine#4980: with no --route-order, `auto` on a box whose GPU is an Intel Arc used to mean "hrx" in an
+            // HRX build (there is no AMD device to run it) or "cpu" otherwise -- 6.3 tok/s on an 8B where the earned
+            // Vulkan route measured 67.0. The default order already ranks HIP above Vulkan, so HRX keeps the GPU
+            // whenever it registered a device; the roster is asked only once the Intel device is known, so an AMD
+            // box (no earned Vulkan device) pays nothing for this and is decided exactly as before.
+            // Linux only: the module check reads /proc/self/exe for libggml-vulkan.so, and the Vulkan launch arm
+            // starts this binary as its child on Linux and throws elsewhere. A Windows build (none ships; #4953 is a
+            // CPU-only preview) needs ggml-vulkan.dll discovery and that launch ported before auto may pick it.
+#if defined(__linux__)
+            if (!route_chosen && o.device == "auto" && facts.vulkan_earned) {
+                bool hrx_device = false;
+                if (dev == "hrx") {
+                    onebit::onebit_llama_backends_ready();
+                    hrx_device = onebit::onebit_llama_has_device("HRX");
+                }
+                if (!hrx_device) {
+                    std::fprintf(stderr, "1bit serve: device auto -> vulkan (%s: the Vulkan route is earned for "
+                                         "Intel Arc, engine#4980; %s)\n",
+                                 vulkan_description.c_str(),
+                                 dev == "hrx" ? "no HRX device registered" : "this build has no HRX server");
+                    dev = "vulkan";
+                }
+            }
+#endif
             if (route_chosen && *route_chosen == loom::RouteKind::Metal)
                 std::fprintf(stderr, "1bit serve: route chosen metal, but this build has no Metal serving path yet "
                                      "(engine#3883 P5); serving on the CPU\n");

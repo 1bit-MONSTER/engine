@@ -1,0 +1,35 @@
+# Copyright 2026 bong-water-water-bong
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# engine#3883 Windows: the MinGW-w64 GCC 16 cross toolchain 1bit.exe is built with -- Fedora 44's mingw64 packages,
+# pinned by sha256, from Koji (kojipkgs.fedoraproject.org keeps every build; a mirror's updates/ tree drops old ones).
+# The engine needs GCC 16 (std::simd); Ubuntu's MinGW is older. tools/windows/fetch-mingw.sh reads this file.
+# Koji serves each build unsigned: these sha256s are of those files. A mirror copy differs only by its signature header
+# (the zstd payload is byte-identical; checked for all 14 on 2026-12-29).
+# sha256  url
+2b06e3f23b56fa6b568132fb184c941b9a624e94e3addd27241055ba36ba6c1f https://kojipkgs.fedoraproject.org/packages/mingw-binutils/2.46.0/1.fc44/x86_64/mingw64-binutils-2.46.0-1.fc44.x86_64.rpm
+59445841f99e6b36ef9524c787f78667b0cb53fff11675fca8f70dcb1bfba3c3 https://kojipkgs.fedoraproject.org/packages/mingw-gcc/16.2.1/3.fc44/x86_64/mingw64-cpp-16.2.1-3.fc44.x86_64.rpm
+17694aba5ce0aca7fdee95a0e39ad8923d5551e682612658a7ce0978b0b46493 https://kojipkgs.fedoraproject.org/packages/mingw-crt/13.0.0/3.fc44/noarch/mingw64-crt-13.0.0-3.fc44.noarch.rpm
+e6c4cdac724e1d46dad76102c8cb5031767145e5f8f4b5756894088efb97e16a https://kojipkgs.fedoraproject.org/packages/mingw-filesystem/152/1.fc44/noarch/mingw64-filesystem-152-1.fc44.noarch.rpm
+93355939005d43823a3e8870c80324f55f4241f23507d75a773bd04a786f0dab https://kojipkgs.fedoraproject.org/packages/mingw-gcc/16.2.1/3.fc44/x86_64/mingw64-gcc-16.2.1-3.fc44.x86_64.rpm
+5c1793df0f66744ad05411a8c73d79a2fa38be07d3ff146fd47829dafd3ee383 https://kojipkgs.fedoraproject.org/packages/mingw-gcc/16.2.1/3.fc44/x86_64/mingw64-gcc-c++-16.2.1-3.fc44.x86_64.rpm
+8b5231ff5b2252c1bf55325ef4684009c49eb7e187aa317d5a392cb147abd396 https://kojipkgs.fedoraproject.org/packages/mingw-headers/13.0.0/3.fc44/noarch/mingw64-headers-13.0.0-3.fc44.noarch.rpm
+2f338c63819adf5df5911f281f29ce33c1c5bb7b6c017fd3497424ca5c4edfa6 https://kojipkgs.fedoraproject.org/packages/mingw-pcre2/10.49/1.fc44/noarch/mingw64-pcre2-10.49-1.fc44.noarch.rpm
+1b5d0cfab78fcfc9547cc611246fa2c98e5acd14961459f9de1df0f1cf67a23c https://kojipkgs.fedoraproject.org/packages/mingw-pcre2/10.49/1.fc44/noarch/mingw64-pcre2-static-10.49-1.fc44.noarch.rpm
+eace9ddb92b572b313e7a91c918dce172cddafb16502ec28fe76e9740e68edf6 https://kojipkgs.fedoraproject.org/packages/mingw-vulkan-headers/1.4.328.1/2.fc44/noarch/mingw64-vulkan-headers-1.4.328.1-2.fc44.noarch.rpm
+bfea921b3ae1b27d3c7aca445734505d15bde0a7cc77825a6720596faf8fac84 https://kojipkgs.fedoraproject.org/packages/mingw-vulkan-loader/1.4.328.1/2.fc44/noarch/mingw64-vulkan-loader-1.4.328.1-2.fc44.noarch.rpm
+2755e348e3a20eb2593233fe577bb688a9312df7985e34f72bb60bb801f8d3cf https://kojipkgs.fedoraproject.org/packages/mingw-winpthreads/13.0.0/4.fc44/noarch/mingw64-winpthreads-13.0.0-4.fc44.noarch.rpm
+9d27aef08753a4e6a87fe84483ff368d7685afb3dce1d2a1ee87deb47ec65eae https://kojipkgs.fedoraproject.org/packages/mingw-winpthreads/13.0.0/4.fc44/noarch/mingw64-winpthreads-static-13.0.0-4.fc44.noarch.rpm
+4d7084b2091d78f04755df73f97445d00e4081aca095fa7eff1ebf6fe26eaf9f https://kojipkgs.fedoraproject.org/packages/mingw-spirv-headers/1.4.328.1/2.fc44/noarch/mingw64-spirv-headers-1.4.328.1-2.fc44.noarch.rpm

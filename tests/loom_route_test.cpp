@@ -25,7 +25,7 @@
 #include <sys/stat.h>
 #if defined(__APPLE__)
 #include <sys/mount.h>
-#else
+#elif !defined(_WIN32)
 #include <sys/vfs.h>
 #endif
 #include <cstdio>
@@ -36,6 +36,16 @@
 
 #include <unistd.h>
 
+#if defined(_WIN32)
+// engine#3883 Windows: this test drives the Loom route's POSIX side (symlinked cards, the sha256 cache's inode/ctime
+// identity and 0700/0600 modes, utimensat). Loom is a Linux route and that cache is off on Windows (app/loom_route.h
+// file_identity), so a Windows build skips the whole test; its platform rule (vulkan_earned_for_device with
+// Platform::Windows) is checked on Linux, where it is a pure function.
+int main() {
+    std::puts("SKIP loom_route_test: a Linux route (engine#3883)");
+    return 77;
+}
+#else
 namespace {
 int failures = 0;
 void check(const std::string& what, bool ok) {
@@ -1419,6 +1429,21 @@ int main() {
         check("vulkan earned: llvmpipe / no description is not",
               !onebit::loom::vulkan_earned_for_device("llvmpipe (LLVM 20.1.8, 256 bits)") &&
               !onebit::loom::vulkan_earned_for_device(""));
+        // engine#3883 Windows: a row earns a route on the platform it was measured on. The Arc rows are Linux (Mesa
+        // ANV); the same card on Windows runs Intel's own Vulkan driver, so until a Windows row lands an Arc there is
+        // runnable (explicit --device vulkan) but not ranked, and `auto` keeps the CPU.
+        check("vulkan earned: the B580 on Linux, the platform its row was measured on",
+              onebit::loom::vulkan_earned_for_device("Intel(R) Arc(tm) B580 Graphics (BMG G21)",
+                                                     onebit::loom::Platform::Linux));
+        check("vulkan earned: not on Windows before a Windows row (the Arc rows are Linux / Mesa ANV)",
+              !onebit::loom::vulkan_earned_for_device("Intel(R) Arc(tm) B580 Graphics (BMG G21)",
+                                                      onebit::loom::Platform::Windows) &&
+              !onebit::loom::vulkan_earned_for_device("Intel(R) Iris(R) Xe Graphics",
+                                                      onebit::loom::Platform::Windows));
+        check("vulkan earned: the host platform is what the one-argument form asks",
+              onebit::loom::vulkan_earned_for_device("Intel(R) Arc(tm) B580 Graphics (BMG G21)") ==
+              onebit::loom::vulkan_earned_for_device("Intel(R) Arc(tm) B580 Graphics (BMG G21)",
+                                                     onebit::loom::host_platform()));
         {
             onebit::loom::RouteFacts fi;   // an Intel box: no Loom card, no HRX device, an earned Vulkan device
             fi.vulkan_module = true; fi.vulkan = true;
@@ -1522,6 +1547,15 @@ int main() {
               !onebit::loom::cuda_earned_for_device("") &&
               !onebit::loom::cuda_earned_for_device("AMD Radeon 8060S Graphics (RADV GFX1151)") &&
               !onebit::loom::cuda_earned_for_device("Intel(R) Arc(tm) B580 Graphics (BMG G21)"));
+        // engine#3883 Windows: the CUDA row (#5000) was measured on Linux; on Windows an NVIDIA card is runnable with an
+        // explicit --device cuda (a ggml-cuda.dll beside 1bit.exe) but not ranked until a Windows row lands.
+        check("cuda earned: NVIDIA on Linux, the platform its row was measured on",
+              onebit::loom::cuda_earned_for_device("NVIDIA GeForce RTX 4090", onebit::loom::Platform::Linux));
+        check("cuda earned: not on Windows before a Windows row",
+              !onebit::loom::cuda_earned_for_device("NVIDIA GeForce RTX 4090", onebit::loom::Platform::Windows));
+        check("cuda earned: the host platform is what the one-argument form asks",
+              onebit::loom::cuda_earned_for_device("NVIDIA GeForce RTX 4090") ==
+              onebit::loom::cuda_earned_for_device("NVIDIA GeForce RTX 4090", onebit::loom::host_platform()));
         {
             onebit::loom::RouteFacts fn;   // an NVIDIA box: no Loom card, no HRX device, an earned CUDA device
             fn.cuda_module = true; fn.cuda = true;
@@ -1636,3 +1670,4 @@ int main() {
 
     return failures ? 1 : 0;
 }
+#endif  // !_WIN32

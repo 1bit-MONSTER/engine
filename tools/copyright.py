@@ -48,7 +48,8 @@ limitations under the License.""".split("\n")
 
 # Comment style by file name pattern.
 LINE_STYLES = [
-    (("*.cpp", "*.h", "*.inc", "*.hpp", "*.c", "*.cc", "*.rs", "*.hip"), "//"),
+    # engine#3883 Windows: a resource script (app/windows/1bit.rc) takes C comments
+    (("*.cpp", "*.h", "*.inc", "*.hpp", "*.c", "*.cc", "*.rs", "*.hip", "*.rc"), "//"),
     # engine#2819: an awk program is a '#'-comment script like a shell one; without this the check refuses to check it
     # ("no comment style known") and fails the build for a file whose notice is already correct.
     (("*.awk",), "#"),
@@ -58,6 +59,8 @@ LINE_STYLES = [
     # `tests/copyright_check_untracked_test.py` pins both halves - a tracked .gbnf without a notice is "missing
     # copyright notice" (not "no comment style known"), and --fix writes it as '#' lines.
     (("*.gbnf",), "#"),
+    # engine#3883 Windows: the MinGW toolchain pin list is '#'-comment data read by tools/windows/fetch-mingw.sh
+    (("*.lock",), "#"),
     (("*.py", "*.sh", "*.yml", "*.yaml", "*.cff", "*.cmake", "*.cmake.in", "CMakeLists.txt", ".gitmodules",
       ".gitignore", ".gitattributes", ".clang-format", "*.toml", "*.config", "*.fragment", "*.example",
       "*.service", "*.timer", "*.conf", "*.env", "lemonade-hrx", "packages-extra", "05onboard-data", "10lemonade", "zz-onboard-ports", "20onboard-ssh",
@@ -118,10 +121,10 @@ LINE_STYLES = [
 ]
 # A Jinja chat template (config/templates/*.jinja, app/chat_template_override.h) is source the engine ships: it carries
 # the notice in a whitespace-stripping comment block, which renders as nothing, so the prompt it produces is unchanged.
-BLOCK_STYLES = [(("*.md", "*.html", "*.svg"), ("<!--", "-->")), (("*.css", "*.js"), ("/*", "*/")),
+BLOCK_STYLES = [(("*.md", "*.html", "*.svg", "*.manifest"), ("<!--", "-->")), (("*.css", "*.js"), ("/*", "*/")),
                 (("*.jinja",), ("{#-", "-#}"))]
 
-EXEMPT = ["third_party/*", "os/licenses/*", "config/draft-vocab/*", "config/templates/*.jinja", "config/templates/*.LICENSE", "patches/*", "LICENSE", "NOTICE", "LICENSE-BINARY", "NOTICE-BINARY", "*.gguf", "tests/golden/*.bin", "tests/golden/*/*.bin", "tests/golden/*/*.f32", "*.json", "*.tsv", "tests/golden/*/tokens.txt", "*.embed", "tests/data/source_vectors/*/*.gz", "*/Cargo.lock", "*.png", "*.ico",
+EXEMPT = ["third_party/*", "os/licenses/*", "tools/windows/licenses/*", "config/draft-vocab/*", "config/templates/*.jinja", "config/templates/*.LICENSE", "patches/*", "LICENSE", "NOTICE", "LICENSE-BINARY", "NOTICE-BINARY", "*.gguf", "tests/golden/*.bin", "tests/golden/*/*.bin", "tests/golden/*/*.f32", "*.json", "*.tsv", "tests/golden/*/tokens.txt", "*.embed", "tests/data/source_vectors/*/*.gz", "*/Cargo.lock", "*.png", "*.ico",
           # NOT "*.jsonl" and not the cases file by name either: the one-object-per-line form is where this tree puts
           # RUN OUTPUT (decisions.jsonl, a harness's per-case dump), and `tests/copyright_*` pin the two halves of what
           # an unknown style means - untracked is debris and skipped, tracked would ship without a notice and is an

@@ -36,6 +36,15 @@
 
 #include "whisper_npu_wcache.h"
 
+#if defined(_WIN32)
+// engine#3883 Windows: the NPU Whisper weight cache is a Linux path (an XDNA device, mmap, nanosecond
+// st_atim/st_mtim and utimensat in this test); a Windows build has no NPU, so it skips the test.
+int main() {
+    std::puts("SKIP whisper_npu_wcache_test: a Linux NPU path (engine#3883)");
+    return 77;
+}
+#else
+
 namespace t = ::npu::target;
 using onebit::audio::NpuAudioDesign;
 using onebit::audio::NpuAudioGemm;
@@ -184,3 +193,4 @@ int main() {
     std::printf("whisper npu wcache: %s\n", failures == 0 ? "all pass" : "FAILED");
     return failures == 0 ? 0 : 1;
 }
+#endif  // !_WIN32

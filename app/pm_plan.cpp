@@ -35,7 +35,9 @@
 #include <fstream>
 #include <functional>
 #include <mutex>
+#if !defined(_WIN32)
 #include <poll.h>
+#endif
 #include <sstream>
 #include <string>
 #include <utility>
@@ -43,7 +45,9 @@
 #include <fcntl.h>
 #include <signal.h>
 #include <sys/types.h>
+#if !defined(_WIN32)
 #include <sys/wait.h>
+#endif
 #include <unistd.h>
 
 namespace onebit::pm::plan {
@@ -566,6 +570,13 @@ Exec run_command(const std::vector<std::string>& argv, const std::string& cwd, l
         e.why = "empty command";
         return e;
     }
+#if defined(_WIN32)
+    // engine#3883 Windows: the plan runner is fork/exec with pipes and a process group to kill on timeout; it is not
+    // ported (the Windows step serves models; --pm's tool loop stays Linux/macOS), so a plan step says so instead.
+    (void)cwd; (void)timeout_s; (void)max_bytes;
+    e.why = "running plan commands is not available on Windows yet (engine#3883)";
+    return e;
+#else
     int out_pipe[2] = {-1, -1}, err_pipe[2] = {-1, -1};
     if (pipe2(out_pipe, O_CLOEXEC) != 0) {
         e.why = std::string("pipe: ") + std::strerror(errno);
@@ -656,6 +667,7 @@ Exec run_command(const std::vector<std::string>& argv, const std::string& cwd, l
     else if (WIFSIGNALED(status)) e.exit = 128 + WTERMSIG(status);
     if (e.timed_out) e.exit = -1;
     return e;
+#endif
 }
 
 const std::vector<std::string>& checks() {

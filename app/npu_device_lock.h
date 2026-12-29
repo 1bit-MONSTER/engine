@@ -242,6 +242,10 @@ inline std::string npu_holder_cmdline(long pid, size_t max = 96) {
 // "pid 2689658 (1bit serve --device npu ...)" for every FLOCK holder of `path`, comma separated;
 // "" when nobody holds it, the file does not exist, or /proc/locks is unreadable.
 inline std::string npu_lock_holders_text(const char* path = kNpuDeviceLock) {
+#if defined(_WIN32)
+    (void)path;
+    return {};   // engine#3883 Windows: no /proc/locks and no XDNA device to hold (the "unreadable" answer below)
+#else
     struct stat st;
     if (::stat(path, &st) != 0 || !S_ISREG(st.st_mode)) return {};
     const std::string locks = npu_read_small_file("/proc/locks");
@@ -257,6 +261,7 @@ inline std::string npu_lock_holders_text(const char* path = kNpuDeviceLock) {
         if (!cmd.empty()) out += " (" + cmd + ")";
     }
     return out;
+#endif
 }
 
 // engine#2689 item 2: WHO ELSE HAS THE DEVICE OPEN. The lock above only sees clients that took it; a co-tenant that does

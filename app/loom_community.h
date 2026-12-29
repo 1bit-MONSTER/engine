@@ -378,7 +378,12 @@ inline std::string community_hf_home(const char* hf_home, const char* xdg_cache,
     if (def.empty()) return cards_dir.empty() ? "" : cards_dir + "/community/.hf-home";
     // writable = every level that exists, from the cache down to hub/, is a directory this user can write into, and
     // the nearest existing parent of the first missing level is too
+#if defined(_WIN32)
+    // engine#3883 Windows: the CRT's _waccess takes 0/2/4/6 only (X_OK is an invalid mode there); 2 = write
+    auto writable = [](const fs::path& p) { return ::_waccess(p.c_str(), 2) == 0; };
+#else
     auto writable = [](const fs::path& p) { return ::access(p.c_str(), W_OK | X_OK) == 0; };
+#endif
     std::error_code ec;
     bool ok = true;
     fs::path probe = def;

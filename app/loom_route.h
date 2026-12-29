@@ -57,7 +57,7 @@
 #ifndef st_ctim
 #define st_ctim st_ctimespec
 #endif
-#else
+#elif !defined(_WIN32)
 #include <sys/vfs.h>
 #endif
 #include <unistd.h>
@@ -166,24 +166,41 @@ struct FileIdentity {
     }
 };
 inline std::optional<FileIdentity> file_identity(const std::string& path) {
+#if defined(_WIN32)
+    // engine#3883 Windows: no inode, no nanosecond ctime and no POSIX owner to trust, so the identity the cache is keyed
+    // on does not exist there -- no identity, no cache: every checkpoint is hashed (the "cannot tell" direction below).
+    (void)path;
+    return std::nullopt;
+#else
     struct stat st {};
     if (::stat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) return std::nullopt;
     return FileIdentity{uint64_t(st.st_dev), uint64_t(st.st_ino), uint64_t(st.st_size),
                         int64_t(st.st_mtim.tv_sec) * 1000000000 + int64_t(st.st_mtim.tv_nsec),
                         int64_t(st.st_ctim.tv_sec) * 1000000000 + int64_t(st.st_ctim.tv_nsec)};
+#endif
 }
 // owned by us, a directory (or a regular file), no group/other write, not a symlink
 inline bool sha_cache_entry_trusted(const std::string& path, bool want_dir) {
+#if defined(_WIN32)
+    (void)path; (void)want_dir;
+    return false;   // no POSIX owner or mode bits to check (file_identity above already keeps the cache off)
+#else
     struct stat st {};
     if (::lstat(path.c_str(), &st) != 0) return false;
     if (want_dir ? !S_ISDIR(st.st_mode) : !S_ISREG(st.st_mode)) return false;
     return st.st_uid == ::geteuid() && (st.st_mode & (S_IWGRP | S_IWOTH)) == 0;
+#endif
 }
 // vfat / exfat: 2 s / 10 ms timestamps, so a same-size rewrite inside one tick keeps mtime and ctime
 inline bool coarse_timestamps(const std::string& path) {
+#if defined(_WIN32)
+    (void)path;
+    return true;    // cannot tell (and FAT/exFAT volumes are common there): do not cache
+#else
     struct statfs fs {};
     if (::statfs(path.c_str(), &fs) != 0) return true;   // cannot tell: do not cache
     return fs.f_type == 0x4d44 /* MSDOS_SUPER_MAGIC */ || fs.f_type == 0x2011BAB0 /* EXFAT_SUPER_MAGIC */;
+#endif
 }
 // ONEBIT_LOOM_SHA_CACHE > $XDG_STATE_HOME/1bit/loom-route-sha > $HOME/.local/state/1bit/loom-route-sha > "" (no cache)
 inline std::string default_sha_cache_dir(const char* env, const char* xdg_state, const char* home) {
@@ -227,6 +244,7 @@ inline CachedSha sha256_of_file_cached(const std::string& path, const std::strin
     }
     out.sha = hash(path);
     if (out.sha.empty()) return out;
+#if !defined(_WIN32)   // unreachable there: file_identity() has no identity on Windows, so the cache returned above
     if (!dir_ok) {
         std::error_code ec;
         if (!std::filesystem::exists(dir, ec)) {
@@ -254,6 +272,7 @@ inline CachedSha sha256_of_file_cached(const std::string& path, const std::strin
         ::unlink(tmp.c_str());
         out.note = "cannot write the sha256 cache in " + dir;
     }
+#endif
     return out;
 }
 
@@ -1531,7 +1550,25 @@ struct RouteFacts {
 // The match is the device's own description ("Intel(R) Arc(tm) B580 Graphics (BMG G21)"), so another vendor's
 // Vulkan device -- the Radeon on an AMD box, whose GPU route is Loom/HRX -- stays unearned exactly as before. Intel
 // iGPUs that Mesa also names "Arc" (Core Ultra) are in the family but were not on the measuring box.
-inline bool vulkan_earned_for_device(const std::string& description) {
+//
+// engine#3883 Windows: a row earns a route on the PLATFORM it was measured on, because the driver is part of what was
+// measured -- the Arc rows are Linux with Mesa's ANV, and the same card on Windows runs Intel's own Vulkan driver. No
+// Windows row has landed yet, so on Windows an Arc is runnable (explicit --device vulkan) but not ranked, and `auto`
+// keeps the CPU. The Windows row (docs/loom-route.md "Windows") enables it there by changing this function only.
+enum class Platform { Linux, MacOS, Windows, Other };
+constexpr Platform host_platform() {
+#if defined(_WIN32)
+    return Platform::Windows;
+#elif defined(__APPLE__)
+    return Platform::MacOS;
+#elif defined(__linux__)
+    return Platform::Linux;
+#else
+    return Platform::Other;
+#endif
+}
+inline bool vulkan_earned_for_device(const std::string& description, Platform platform = host_platform()) {
+    if (platform == Platform::Windows) return false;   // no Windows row yet (engine#3883 Windows step 3)
     return description.find("Intel(R) Arc") != std::string::npos;
 }
 
@@ -1550,7 +1587,8 @@ inline bool metal_earned_for_device(const std::string& description) {
 // ratio 0.9952), Qwen3-1.7B Q8_0 97.43 %; llama-bench tg128 232.3 tok/s vs 50.9 on the CPU (#3883 comment 8190805598).
 // ggml-cuda names its device by the CUDA device name ("NVIDIA RTX PRO 6000 Blackwell Server Edition"), so the match
 // is NVIDIA's family; only the Blackwell card was on the measuring box.
-inline bool cuda_earned_for_device(const std::string& description) {
+inline bool cuda_earned_for_device(const std::string& description, Platform platform = host_platform()) {
+    if (platform == Platform::Windows) return false;   // the CUDA row is Linux; no Windows row yet (engine#3883 step 3)
     return description.find("NVIDIA") != std::string::npos;
 }
 

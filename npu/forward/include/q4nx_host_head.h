@@ -35,7 +35,8 @@
 
 namespace q4nx_host_head {
 
-#if defined(__GNUC__) && !defined(__clang__) && (defined(__x86_64__) || defined(__i386__))
+// target_clones needs ifunc, which a PE target (MinGW, engine#3883 Windows) does not have.
+#if defined(__GNUC__) && !defined(__clang__) && (defined(__x86_64__) || defined(__i386__)) && !defined(_WIN32)
 #define Q4NX_HOST_HEAD_CLONES __attribute__((target_clones("arch=x86-64-v4", "arch=x86-64-v3", "default")))
 #else
 #define Q4NX_HOST_HEAD_CLONES

@@ -18,7 +18,9 @@
 # (tests/data/templates/glm53_flash_render.json, glm53.json) including explicit clear_thinking and
 # reasoning_effort overrides of the template defaults. Device-free.
 add_test(NAME glm_template COMMAND bash ${CMAKE_SOURCE_DIR}/tests/glm_template.sh $<TARGET_FILE:onebit>)
-if(ONEBIT_JINJA)
+# npu_template_test is an NPU-host target (ONEBIT_NPU_HOST, off on macOS and Windows): no target, no render row
+if(NOT TARGET npu_template_test)
+elseif(ONEBIT_JINJA)
     add_test(NAME glm_template_render
              COMMAND bash ${CMAKE_SOURCE_DIR}/tests/glm_template_render.sh $<TARGET_FILE:npu_template_test>)
 else()

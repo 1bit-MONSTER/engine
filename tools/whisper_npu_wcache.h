@@ -63,7 +63,11 @@
 #include <vector>
 
 #include <fcntl.h>
+#if !defined(_WIN32)
 #include <sys/mman.h>
+#else
+#include <fstream>
+#endif
 
 #include <thread>
 
@@ -101,6 +105,14 @@ inline bool mkdirs(const std::string& path) {
 // A content hash of `path`: 64-bit multiply-xorshift over each fixed 8 MiB chunk, the chunks combined in order. The
 // result does not depend on `threads`. "" when the file cannot be read.
 inline std::string content_hash(const std::string& path, unsigned threads = 0) {
+#if defined(_WIN32)
+    // engine#3883 Windows: no mmap; read the file (the hash is the same function of the same bytes)
+    std::ifstream in(path, std::ios::binary);
+    if (!in) return {};
+    std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    const size_t n = bytes.size();
+    const uint8_t* p = bytes.data();
+#else
     const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
     if (fd < 0) return {};
     struct stat st {};
@@ -111,6 +123,7 @@ inline std::string content_hash(const std::string& path, unsigned threads = 0) {
     ::close(fd);
     if (n > 0 && m == MAP_FAILED) return {};
     p = static_cast<const uint8_t*>(m);
+#endif
     constexpr size_t kChunk = size_t(8) << 20;
     const size_t chunks = (n + kChunk - 1) / kChunk;
     std::vector<uint64_t> part(chunks, 0);
@@ -133,7 +146,9 @@ inline std::string content_hash(const std::string& path, unsigned threads = 0) {
     for (unsigned t = 0; t < threads && t < chunks; ++t)
         pool.emplace_back([&, t] { for (size_t c = t; c < chunks; c += threads) hash_chunk(c); });
     for (auto& th : pool) th.join();
+#if !defined(_WIN32)
     if (n > 0) ::munmap(m, n);
+#endif
     uint64_t h = 1469598103934665603ULL ^ uint64_t(n);
     for (uint64_t x : part) { h ^= x; h *= 1099511628211ULL; h ^= h >> 29; }
     char out[24];
@@ -155,8 +170,12 @@ inline std::string dir_identity(const std::string& dir, bool content = false) {
             if (content) {
                 l += content_hash(f);
             } else {
+#if defined(_WIN32)   // engine#3883 Windows: the CRT's stat has whole seconds only
+                l += std::to_string((long long)st.st_mtime) + ".0 " + std::to_string((long long)st.st_ctime) + ".0";
+#else
                 l += std::to_string((long long)st.st_mtim.tv_sec) + "." + std::to_string((long long)st.st_mtim.tv_nsec) + " " +
                      std::to_string((long long)st.st_ctim.tv_sec) + "." + std::to_string((long long)st.st_ctim.tv_nsec);
+#endif
             }
             lines.push_back(l);
         }
@@ -189,7 +208,11 @@ inline void wcache_prune(const std::string& dir) {
             struct stat st {};
             const std::string f = dir + "/" + nm;
             if (::lstat(f.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) continue;
+#if defined(_WIN32)   // engine#3883 Windows: whole seconds only
+            files.push_back({(long long)st.st_mtime * 1000000000LL, f});
+#else
             files.push_back({(long long)st.st_mtim.tv_sec * 1000000000LL + st.st_mtim.tv_nsec, f});
+#endif
         }
         closedir(d);
     }

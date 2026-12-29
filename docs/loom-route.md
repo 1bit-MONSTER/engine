@@ -60,6 +60,16 @@ auto` serves a GGUF on it and says so:
 
 Only the M4 was on the measuring box; other M generations match the same family string.
 
+The Vulkan, CUDA and Metal routes all serve through the in-process `llama-serve`, which takes `--model`, `--ctx-size`,
+`--alias` and `--reasoning-budget` only. A request that needs more -- `--mmproj`, `--mtp`, `--dflash`, `--parallel`
+above 1, a role (`--embedding`/`--reranking`), `--ple`/`--ple-sidecar`, `--lora`, the MoE streaming flags,
+`--flash-attn`, `--ctk`/`--ctv` or `--recipes` -- is refused by name on an explicit `--device vulkan|cuda|metal` (or an
+explicit `--route-order` that picks one), and the earned `auto` switches keep the previous device and say why:
+
+```
+1bit serve: device auto stays cpu: --mmproj is not served by the metal arm yet
+```
+
 `--route-order loom,hip,vulkan,cuda,cpu` restates the order (with `--device auto`), so one binary can measure one
 route against another; the order before it is unchanged when the flag is absent. Serve prints the winner and
 every route it skipped, with the reason, on one line:

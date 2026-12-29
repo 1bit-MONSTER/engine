@@ -190,6 +190,12 @@ if [ -e "$(dirname "$bin")/libggml-vulkan.so" ]; then
     bin_real=$(realpath "$bin")
     check "--device vulkan launches this binary's own llama-serve" '[[ "$pb" == *"llama-serve"* && "$pb" == *"$bin_real"* ]]'
     check "  ... with the device ngl and no llama-server-only flag" '[[ "$pb" == *"\"--ngl\",\"999\""* ]] && [[ "$pb" != *"--cache-reuse"* ]]'
+    # review on #4995: the in-process surface takes --model/--ctx/--alias/--reasoning-budget only, so a projector,
+    # a drafter or a slot count is REFUSED by name instead of dropped on the floor.
+    check "--device vulkan refuses --mmproj instead of dropping it" \
+          'refused "--device vulkan does not take --mmproj" plain --device vulkan --mmproj "$scratch/plain.gguf"'
+    check "--device vulkan refuses --parallel 4 instead of dropping it" \
+          'refused "--device vulkan does not take --parallel 4" plain --device vulkan --parallel 4'
     # #4375 review, measured on the head before it: a half-copied module (an interrupted cp or package step) made
     # `serve` die on SIGBUS (rc 135) inside route selection, before any message could print. The file is now checked
     # before it is opened, so the arm that matters is "refused, not mapped".

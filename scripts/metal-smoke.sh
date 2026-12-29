@@ -213,6 +213,10 @@ PYEOF
         fail "arm 5a: /v1/route never answered (log: $scratch/serve.log, tail follows) -- the module's load was not observed"
         tail -20 "$scratch/serve.log" >&2 || true
     fi
+    # TERM first: serve stops its own backend child on TERM, and since metal is the earned default on Apple M the
+    # child is a `1bit llama-serve` that a bare kill -9 of serve orphans (measured 12-29, PPID 1 after the smoke).
+    kill "$spid" 2>/dev/null || true
+    for _ in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$spid" 2>/dev/null || break; sleep 0.5; done
     kill -9 "$spid" 2>/dev/null || true
     wait "$spid" 2>/dev/null || true
 
@@ -239,6 +243,24 @@ PYEOF
         fi
     else
         fail "arm 5b: 'serve --print-backend' exited non-zero"
+    fi
+    # arm 5c (review on #4995): the in-process metal surface takes --model/--ctx/--alias/--reasoning-budget only.
+    # An explicit --device metal must REFUSE a projector by name, and the earned `auto -> metal` switch must keep
+    # such a launch on the CPU -- never a metal plan that silently serves text-only.
+    if [ "${a5_ok:-0}" = 1 ]; then
+        if out=$("$bin" serve -m "$model" --device metal --mmproj "$model" --print-backend 2>&1); then
+            fail "arm 5c: --device metal --mmproj was accepted (the surface would drop the projector)"
+        elif printf '%s' "$out" | grep -q -- '--device metal does not take --mmproj'; then
+            pass "arm 5c: --device metal refuses --mmproj by name"
+        else
+            fail "arm 5c: --device metal --mmproj failed, but not with the refusal (got: $(printf '%s' "$out" | tail -1))"
+        fi
+        out=$("$bin" serve -m "$model" --mmproj "$model" --print-backend 2>&1 || true)
+        if printf '%s' "$out" | grep -q '"device":"metal"'; then
+            fail "arm 5c: --device auto with --mmproj planned metal (the projector would be dropped)"
+        else
+            pass "arm 5c: --device auto with --mmproj does not plan metal ($(printf '%s' "$out" | grep -o 'device auto stays [a-z]*' | head -1 || true))"
+        fi
     fi
     rm -rf "$scratch"
 fi

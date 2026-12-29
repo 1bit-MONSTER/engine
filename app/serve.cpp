@@ -2339,6 +2339,39 @@ static bool inproc_route_possible(const Options& o, const std::string& device, s
 #endif
 }
 
+// The in-process llama-serve surface (the vulkan, cuda and metal arms below) takes --model, --ngl, --ctx, --alias and
+// --reasoning-budget and nothing else (`1bit llama-serve --help`). Everything the hrx/cpu llama-server arm forwards
+// beyond that is named here, so the explicit arms REFUSE it and the `auto` switches keep the previous device instead
+// of starting a child that silently drops a projector, a drafter or the slot count (review on #4995). Returns the
+// first such flag as the operator spells it, or "" when the surface can serve the request as asked.
+static std::string inproc_arm_unsupported(const Options& o) {
+    if (!o.mmproj.empty()) return "--mmproj";
+    if (!o.mtp.empty()) return "--mtp";
+    if (!o.dflash.empty()) return "--dflash";
+    if (o.parallel > 1) return "--parallel " + std::to_string(o.parallel);
+    if (!o.role.empty()) return "--" + o.role;
+    if (!o.ple.empty()) return "--ple";
+    if (!o.ple_sidecar.empty()) return "--ple-sidecar";
+    if (!o.loras.empty()) return "--lora";
+    if (o.moe_slots != 0) return "--moe-slots";
+    if (o.moe_prefetch != 0) return "--moe-prefetch";
+    if (!o.moe_predict.empty()) return "--moe-predict";
+    if (!o.moe_subst.empty()) return "--moe-subst";
+    if (!o.flash_attn.empty()) return "--flash-attn";
+    if (!o.ctk.empty()) return "--ctk";
+    if (!o.ctv.empty()) return "--ctv";
+    if (!o.recipes.empty()) return "--recipes";
+    return "";
+}
+
+static void refuse_inproc_unsupported(const Options& o, const std::string& device) {
+    const std::string bad = inproc_arm_unsupported(o);
+    if (!bad.empty())
+        throw std::runtime_error("--device " + device + " does not take " + bad + " yet: the in-process llama-serve "
+                                 "surface serves --model, --ctx-size, --alias and --reasoning-budget only, and it "
+                                 "would drop the rest silently. Serve it on --device cpu (or hrx), or drop " + bad);
+}
+
 Launch launch_for(const Options& o, const std::string& device, int child_port) {
     if (through_wanted(o, device)) return through_launch(o, device, child_port);
     if (const std::string why = own_mtp_not_drafted(o, device); !why.empty())
@@ -2423,6 +2456,7 @@ Launch launch_for(const Options& o, const std::string& device, int child_port) {
 #endif
     }
     if (device == "vulkan") {
+        refuse_inproc_unsupported(o, device);
         // P3 route 3 (owner ruling 12-15 on RFC #213): the one binary serves a GGUF on Vulkan through ITS OWN
         // in-process surface, not through llama-server. That is not a shortcut -- it is the only arrangement that
         // can work: ggml resolves backend modules from the EXECUTABLE's directory, so `libggml-vulkan.so` beside
@@ -2463,6 +2497,7 @@ Launch launch_for(const Options& o, const std::string& device, int child_port) {
         return l;
     }
     if (device == "cuda") {
+        refuse_inproc_unsupported(o, device);
         // P4 route 4 (engine#3883), the same arrangement as Vulkan and for the same reason: ggml resolves backend
         // modules from the EXECUTABLE's directory, so `libggml-cuda.so` beside `1bit` is a module `1bit` opens and
         // an external llama-server cannot. `refuse_removed_device` has already proved a CUDA device registered, so
@@ -2484,6 +2519,7 @@ Launch launch_for(const Options& o, const std::string& device, int child_port) {
         return l;
     }
     if (device == "metal") {
+        refuse_inproc_unsupported(o, device);
         // P5 route 5 (engine#3883), the Vulkan/CUDA arrangement on macOS: ggml resolves backend modules from the
         // EXECUTABLE's directory, so `libggml-metal.so` beside `1bit` (ggml's DL modules keep the .so name on
         // macOS) is a module this binary opens and an external llama-server cannot. macOS has no /proc, so the
@@ -4796,6 +4832,10 @@ int serve_child(const Options& given) {
             facts.metal_earned  = facts.metal_earned ||
                                   loom::route_order_names(o.route_order, loom::RouteKind::Metal);
             const loom::RouteDecision d = loom::pick_route(order, facts);
+            // BACKLOG 364's rule: refuse before the route line is printed, so a command that never ran does not leave
+            // `route order X -> metal` in the log. The in-process routes serve a narrower surface (review on #4995).
+            if (d.kind == loom::RouteKind::Vulkan || d.kind == loom::RouteKind::Cuda || d.kind == loom::RouteKind::Metal)
+                refuse_inproc_unsupported(o, loom::route_kind_name(d.kind));
             std::fprintf(stderr, "1bit serve: route order %s -> %s\n", o.route_order.c_str(), d.why.c_str());
             route_chosen = d.kind;
             route_json   = loom::route_decision_json(order, facts, d, o.route_order);
@@ -4814,7 +4854,11 @@ int serve_child(const Options& given) {
             // starts this binary as its child on Linux and throws elsewhere. A Windows build (none ships; #4953 is a
             // CPU-only preview) needs ggml-vulkan.dll discovery and that launch ported before auto may pick it.
 #if defined(__linux__)
-            if (!route_chosen && o.device == "auto" && facts.vulkan_earned) {
+            const std::string inproc_bad = inproc_arm_unsupported(o);
+            if (!route_chosen && o.device == "auto" && facts.vulkan_earned && !inproc_bad.empty())
+                std::fprintf(stderr, "1bit serve: device auto stays %s: %s is not served by the vulkan arm yet\n",
+                             dev.c_str(), inproc_bad.c_str());
+            if (!route_chosen && o.device == "auto" && facts.vulkan_earned && inproc_bad.empty()) {
                 bool hrx_device = false;
                 if (dev == "hrx") {
                     onebit::onebit_llama_backends_ready();
@@ -4833,7 +4877,11 @@ int serve_child(const Options& given) {
             // Qwen3-8B Q4_K_M), so `auto` serves a GGUF on it instead of the CPU. No HRX on Apple, so nothing ranks
             // above it in a macOS build.
 #if defined(__APPLE__)
-            if (!route_chosen && o.device == "auto" && facts.metal_earned && dev == "cpu") {
+            if (!route_chosen && o.device == "auto" && facts.metal_earned && dev == "cpu" &&
+                !inproc_arm_unsupported(o).empty()) {
+                std::fprintf(stderr, "1bit serve: device auto stays cpu: %s is not served by the metal arm yet\n",
+                             inproc_arm_unsupported(o).c_str());
+            } else if (!route_chosen && o.device == "auto" && facts.metal_earned && dev == "cpu") {
                 std::fprintf(stderr, "1bit serve: device auto -> metal (%s: the Metal route is earned for Apple "
                                      "M-series, engine#3883)\n", metal_description.c_str());
                 dev = "metal";

@@ -102,11 +102,14 @@ jobs:
 
       - name: CTests under Wine, twice
         env:
-          WINEPREFIX: ${{ runner.temp }}/wineprefix
           WINEDEBUG: -all
           WINEDLLOVERRIDES: mscoree,mshtml=
         run: |
           set -euo pipefail
+          # Wine refuses a prefix whose parent the current user does not own. The job runs as root in the
+          # container, while runner.temp (/__w/_temp) belongs to the host's runner user, so make one here.
+          WINEPREFIX="$(mktemp -d)/wineprefix"
+          export WINEPREFIX
           for run in 1 2; do
             echo "::group::ctest run $run"
             ctest --test-dir build-win -j 3 --output-on-failure

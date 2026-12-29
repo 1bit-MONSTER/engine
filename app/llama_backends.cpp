@@ -112,7 +112,7 @@ void onebit_llama_load_out_of_tree_backends() {}
 // Its refusals moved with it: "cannot be opened", "is not an ELF file", "is truncated", "is not an ELF or
 // Mach-O file" -- nothing was dropped here.
 
-std::string onebit_llama_module_device(const std::string & path, const char * needle) {
+std::string onebit_llama_module_device(const std::string & path, const char * needle, std::string * description) {
     if (needle == nullptr || *needle == '\0') return {};
     if (!onebit_llama_module_sane(path)) return {};
     // engine#3883 (P4 on hardware, 12-29): opening one module into an EMPTY registry makes llama_backend_init()
@@ -140,7 +140,10 @@ std::string onebit_llama_module_device(const std::string & path, const char * ne
         const char * nm = ggml_backend_dev_name(d);
         const char * de = ggml_backend_dev_description(d);
         if ((nm != nullptr && std::strstr(nm, needle) != nullptr) ||
-            (de != nullptr && std::strstr(de, needle) != nullptr)) found = nm != nullptr ? nm : "";
+            (de != nullptr && std::strstr(de, needle) != nullptr)) {
+            found = nm != nullptr ? nm : "";
+            if (description != nullptr) *description = de != nullptr ? de : "";
+        }
     }
     return found;
 }

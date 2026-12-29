@@ -51,7 +51,10 @@ bool onebit_llama_module_sane(const std::string & path, std::string * why = null
 // existing regular file named like a backend module (lib*.so, lib*.so.<version>, lib*.dylib, ggml-*.dll).
 // Returns the canonical path, or "" with *why set when refused (CodeQL cpp/path-injection, alert #214).
 std::string onebit_llama_module_path(const std::string & path, std::string * why = nullptr);
-std::string onebit_llama_module_device(const std::string & path, const char * needle);  // "" = not registered
+// `description`, when given, receives the matched device's own description ("Intel(R) Arc(tm) B580 Graphics (BMG
+// G21)"): the route facts need the VENDOR of a Vulkan device, not just that one registered (engine#4980).
+std::string onebit_llama_module_device(const std::string & path, const char * needle,
+                                       std::string * description = nullptr);  // "" = not registered
 
 }  // namespace onebit
 

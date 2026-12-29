@@ -35,22 +35,51 @@ jobs:
   windows_preview:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    # The same pinned image as ci.yml's build job: the fork's ggml-cpu needs MinGW-w64 >= 12 headers
+    # (THREAD_POWER_THROTTLING_STATE under _WIN32_WINNT >= 0x0602), and 24.04 ships 11. 26.04 gives
+    # MinGW-w64 13 with GCC 13 posix and Wine 10, the toolchain the PR was verified with on strixhalo.
+    container:
+      image: public.ecr.aws/docker/library/ubuntu:26.04@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db
+      options: --init --dns 1.1.1.1 --dns 8.8.8.8
     steps:
+      - name: Install MinGW-w64, Wine and the checkout tools
+        run: |
+          set -u
+          azure_apt_opts() {
+            _d=$(mktemp -d); mkdir -p "$_d/parts"
+            _re='s#https?://(archive|security)\.ubuntu\.com#http://azure.archive.ubuntu.com#g'
+            if [ -f /etc/apt/sources.list ]; then sed -E "$_re" /etc/apt/sources.list > "$_d/sources.list"; else : > "$_d/sources.list"; fi
+            for _f in /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
+              [ -f "$_f" ] && sed -E "$_re" "$_f" > "$_d/parts/${_f##*/}"
+            done
+            echo "-o Dir::Etc::sourcelist=$_d/sources.list -o Dir::Etc::sourceparts=$_d/parts"
+          }
+          ok=0
+          for attempt in 1 2 3 4; do
+            aptopts=""
+            if [ "$attempt" -ge 3 ]; then aptopts=$(azure_apt_opts); echo "apt attempt $attempt: azure.archive.ubuntu.com"; fi
+            if apt-get $aptopts update &&
+               DEBIAN_FRONTEND=noninteractive apt-get $aptopts install -y --no-install-recommends ca-certificates git \
+                 file cmake ninja-build g++-mingw-w64-x86-64-posix wine wine64; then
+              ok=1; break
+            fi
+            echo "apt attempt $attempt failed (mirror 404 is a known transient, engine#1814); retrying in $((attempt * 15))s"
+            sleep $((attempt * 15))
+          done
+          if [ "$ok" != 1 ]; then echo "::error::apt-get update+install failed 4 times"; exit 1; fi
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          x86_64-w64-mingw32-g++-posix --version | head -1
+          # 26.04 ships wine-stable / wine64-stable (plain names only via alternatives) and the loader below.
+          wine=$(command -v wine64 || command -v wine || command -v wine64-stable || command -v wine-stable || true)
+          if [ -z "$wine" ] && [ -x /usr/lib/x86_64-linux-gnu/wine/wine ]; then wine=/usr/lib/x86_64-linux-gnu/wine/wine; fi
+          test -n "$wine" || { echo "::error::no Wine loader after install"; exit 1; }
+          "$wine" --version
+          echo "WINE=$wine" >> "$GITHUB_ENV"
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: false
           persist-credentials: false
-
-      - name: Install MinGW-w64 and Wine
-        run: |
-          set -euo pipefail
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends ninja-build g++-mingw-w64-x86-64-posix wine wine64
-          x86_64-w64-mingw32-g++-posix --version | head -1
-          wine=$(command -v wine64 || command -v wine || true)
-          test -n "$wine" || { echo "::error::no Wine loader after install"; exit 1; }
-          "$wine" --version
-          echo "WINE=$wine" >> "$GITHUB_ENV"
 
       - name: Check out the pinned fork
         run: |

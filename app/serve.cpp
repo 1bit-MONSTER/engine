@@ -583,11 +583,27 @@ void refuse_removed_device(const std::string& device) {
         }
         return;
     }
-    if (device == "metal" || device == "apple" || device == "mps")
-        throw std::runtime_error("--device " + device + " is not in this build: no shipped 1bit enables ggml's Metal "
-                                 "backend (-DGGML_METAL=ON), and the roadmap that would (engine#3883) is blocked on "
-                                 "owning an Apple machine to gate it. On Apple silicon, Lemonade's MLX backend is "
-                                 "the path that exists today (docs/lemonade.md)");
+    // engine#3883 route 5 (P5): Metal is the same shape -- allowed when a ggml-metal module beside this binary
+    // (a macOS build with -DONEBIT_LLAMA_METAL_DL=ON) registered a device, refused with the missing fact otherwise.
+    // Runnable is not ranked: the default order sends nothing to it until its measured row clears the bar.
+    if (device == "apple" || device == "mps")
+        throw std::runtime_error("--device " + device + " is spelled --device metal (route 5, engine#3883)");
+    if (device == "metal") {
+        if (!ggml_metal_backend_available()) {
+            std::string where, why;
+            if (!ggml_metal_module_present(&where))
+                throw std::runtime_error("--device metal: no ggml-metal module beside this binary (a macOS build "
+                                         "with -DONEBIT_LLAMA_METAL_DL=ON, engine#3883 P5). On Apple silicon without "
+                                         "one, Lemonade's MLX backend serves (docs/lemonade.md)");
+            if (!onebit::onebit_llama_module_sane(where, &why))
+                throw std::runtime_error("--device metal: the ggml-metal module beside this binary " + why +
+                                         " -- a half-copied module faults the loader, so it is checked before it is "
+                                         "opened; reinstall it");
+            throw std::runtime_error("--device metal: the ggml-metal module is there but registered no device (no "
+                                     "Metal GPU on this box? `1bit llama-probe` prints the device roster)");
+        }
+        return;
+    }
     if (device == "ds4")
         throw std::runtime_error("--device ds4 was removed: DwarfStar ran antirez's CUDA kernels through a HIP shim plus "
                                  "hipBLAS, not our HIP kernels, and it is out of the shipped builds (owner 2026-11-01). "
@@ -2467,6 +2483,30 @@ Launch launch_for(const Options& o, const std::string& device, int child_port) {
         l.ready_path = "/health";
         return l;
     }
+    if (device == "metal") {
+        // P5 route 5 (engine#3883), the Vulkan/CUDA arrangement on macOS: ggml resolves backend modules from the
+        // EXECUTABLE's directory, so `libggml-metal.so` beside `1bit` (ggml's DL modules keep the .so name on
+        // macOS) is a module this binary opens and an external llama-server cannot. macOS has no /proc, so the
+        // binary is found through _NSGetExecutablePath (onebit_self_executable_path, the same helper the module
+        // check uses). `refuse_removed_device` has already proved a Metal device registered.
+        //
+        // Measured before it was written (12-29, Apple M4, Qwen3-0.6B Q8_0): `1bit llama-serve --ngl 999` loads the
+        // module and answers the known-answer suite 9/9, so this arm starts the code that produced the route's row.
+        std::string self;
+#if defined(__APPLE__)
+        self = onebit_self_executable_path().string();
+        if (self.empty()) throw std::runtime_error("--device metal: cannot find this binary (_NSGetExecutablePath)");
+#else
+        throw std::runtime_error("--device metal: the in-process Metal route is a macOS route (it starts this binary)");
+#endif
+        argv = {self, "llama-serve", "--model", o.model, "--host", "127.0.0.1", "--port", std::to_string(child_port),
+                "--ngl", "999", "--ctx", std::to_string(o.ctx_size > 0 ? o.ctx_size : 4096)};
+        if (!o.alias.empty()) argv.insert(argv.end(), {"--alias", o.alias});
+        if (o.reasoning_budget >= 0)
+            argv.insert(argv.end(), {"--reasoning-budget", std::to_string(o.reasoning_budget)});
+        l.ready_path = "/health";
+        return l;
+    }
     if (device == "hrx" || device == "cpu") {
         // --device cpu: llama-server with no GPU layers (what --device auto falls back to where
         // HRX has no route for a request, and in a build without HRX)
@@ -3645,8 +3685,8 @@ Launch rag_launch(const Options& o, const std::string& model, const char* role, 
 std::string route_device(loom::RouteKind k) {
     // The mapping lives in loom_route.h (loom::route_device_name) so the unit test can hold every RouteKind to the
     // device it launches: this switch had no Cuda case, so `--route-order cuda,cpu` printed `-> cuda` (the pick) and
-    // then launched `dev = "cpu"` (engine#3883 ledger 5.1). Metal answers "" (no Metal launch branch yet, P5): the
-    // caller warns and keeps the CPU rather than calling the route served.
+    // then launched `dev = "cpu"` (engine#3883 ledger 5.1). Metal answers "metal" since P5's launch arm (the
+    // in-process llama-serve on macOS); only Loom answers "", and it is its own backend.
     const char * dev = loom::route_device_name(k);
     return (dev != nullptr && *dev != '\0') ? std::string(dev) : "cpu";
 }
@@ -4074,7 +4114,8 @@ int print_backend(const Options& o, const Launch& l) {
     // --print-backend must be able to show it: it is the one place a route's child argv can be inspected without a
     // device, and a route that cannot be inspected is a route nobody can debug from a ticket.
     const bool llama = l.device.rfind("hrx", 0) == 0 || l.device.rfind("cpu", 0) == 0 ||
-                       l.device.rfind("vulkan", 0) == 0 || l.device.rfind("cuda", 0) == 0;
+                       l.device.rfind("vulkan", 0) == 0 || l.device.rfind("cuda", 0) == 0 ||
+                       l.device.rfind("metal", 0) == 0;
     if (!llama && !l.loom_worker) return serve_only("--device " + l.device + " is not a llama-server");
     std::vector<std::string> argv = l.argv;
     auto has = [&argv](const char* flag) { return std::find(argv.begin(), argv.end(), flag) != argv.end(); };
@@ -4084,8 +4125,9 @@ int print_backend(const Options& o, const Launch& l) {
     // A recipe's own --cache-reuse wins; recurrent models ignore it (llama.cpp checks can_shift).
     // ... but not for the in-process surface: llama-serve has no --cache-reuse, and handing it one would kill the
     // child at startup with its usage line. The vulkan arm's flags are the surface's own, by construction.
-    // cuda is the same in-process llama-serve surface as vulkan: llama-serve has no --cache-reuse either
-    if (!l.loom_worker && o.role.empty() && l.device.rfind("vulkan", 0) != 0 && l.device.rfind("cuda", 0) != 0 && !has("--cache-reuse"))
+    // cuda and metal are the same in-process llama-serve surface as vulkan: llama-serve has no --cache-reuse either
+    if (!l.loom_worker && o.role.empty() && l.device.rfind("vulkan", 0) != 0 && l.device.rfind("cuda", 0) != 0 &&
+        l.device.rfind("metal", 0) != 0 && !has("--cache-reuse"))
         argv.insert(argv.end(), {"--cache-reuse", "256"});
     json env = json::object();
     // A value the user set wins for the entries serve merely *offers* -- and the entries serve OWNS (`env_override`,
@@ -4745,6 +4787,12 @@ int serve_child(const Options& given) {
             facts.vulkan_earned = facts.vulkan_earned ||
                                   std::find(order.begin(), order.end(), loom::RouteKind::Vulkan) != order.end();
             facts.cuda_earned   = std::find(order.begin(), order.end(), loom::RouteKind::Cuda) != order.end();
+            // P5: an explicit order that names metal selects it; `--route-order auto` (the built-in order) does
+            // not, so the default ranking stays "not earned" until the route's row clears the bar.
+            std::string spec;
+            for (char c : o.route_order) if (!std::isspace(static_cast<unsigned char>(c))) spec += c;
+            facts.metal_earned  = spec != "auto" &&
+                                  std::find(order.begin(), order.end(), loom::RouteKind::Metal) != order.end();
             const loom::RouteDecision d = loom::pick_route(order, facts);
             std::fprintf(stderr, "1bit serve: route order %s -> %s\n", o.route_order.c_str(), d.why.c_str());
             route_chosen = d.kind;
@@ -4779,9 +4827,6 @@ int serve_child(const Options& given) {
                 }
             }
 #endif
-            if (route_chosen && *route_chosen == loom::RouteKind::Metal)
-                std::fprintf(stderr, "1bit serve: route chosen metal, but this build has no Metal serving path yet "
-                                     "(engine#3883 P5); serving on the CPU\n");
             backends.push_back(launch_for(o, dev, o.print_backend ? o.port : free_port()));
         }
     }

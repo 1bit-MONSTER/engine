@@ -205,12 +205,14 @@ else
     check "--device vulkan without the module names the build option, not a removal" \
           'refused "-DONEBIT_LLAMA_VULKAN_DL=ON" plain --device vulkan'
 fi
-# engine#3883: Metal is still the roadmap, not removed -- so the sentence must say "not in this build",
-# name the build flag, and point at the issue, instead of leaving an operator with a usage line.
-for dev in metal; do
-    check "--device $dev says it is not in this build" 'refused "--device $dev is not in this build" plain --device $dev'
-    check "  and names the build flag" 'refused "GGML_$(echo $dev | tr a-z A-Z)=ON" plain --device $dev'
-    check "  and the roadmap issue" 'refused "engine#3883" plain --device $dev'
+# engine#3883 P5: Metal is a route slot with a launch arm on macOS, refused unless a ggml-metal module beside the
+# binary registered a device. On this (Linux) install there is no module, so the refusal names the module build
+# flag and the issue instead of leaving an operator with a usage line; the old aliases name the spelling.
+check "--device metal says where the module is missing" 'refused "no ggml-metal module beside this binary" plain --device metal'
+check "  and names the module build flag" 'refused "ONEBIT_LLAMA_METAL_DL=ON" plain --device metal'
+check "  and the roadmap issue" 'refused "engine#3883" plain --device metal'
+for dev in apple mps; do
+    check "--device $dev names the spelling" 'refused "is spelled --device metal" plain --device $dev'
 done
 # P4 route 4: CUDA is a route slot now, refused unless a module beside the binary registered a device. On this
 # test's install there is no module, so the refusal names the module build flag, not "not in this build".

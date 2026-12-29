@@ -1416,7 +1416,7 @@ inline const char* route_kind_name(RouteKind k) {
 //   Vulkan -> "vulkan"  the fork's in-process llama-serve surface (its module beside the binary)
 //   Cuda   -> "cuda"    the same in-process surface for ggml-cuda (P4, engine#3883)
 //   Cpu    -> "cpu"
-//   Metal  -> ""        no Metal launch branch exists yet (P5); serve keeps the CPU and says so
+//   Metal  -> "metal"   the same in-process llama-serve surface for ggml-metal on macOS (P5, engine#3883)
 //   Loom   -> ""        the Loom route is its own backend, not a llama device
 inline const char* route_device_name(RouteKind k) {
     switch (k) {
@@ -1424,8 +1424,8 @@ inline const char* route_device_name(RouteKind k) {
         case RouteKind::Vulkan: return "vulkan";
         case RouteKind::Cuda:   return "cuda";
         case RouteKind::Cpu:    return "cpu";
+        case RouteKind::Metal:  return "metal";
         case RouteKind::Loom:   return "";
-        case RouteKind::Metal:  return "";
     }
     return "";
 }
@@ -1502,6 +1502,10 @@ struct RouteFacts {
     // The same "runnable is not ranked" rule for CUDA: explicit `--device cuda` is allowed when a device is
     // registered, while the default order sends nothing to it until a measured tok/s + same-top-1 row lands.
     bool cuda_earned = false;
+    // ... and for Metal (P5): explicit `--device metal` (or naming metal in an explicit --route-order) selects it
+    // when a device registered; the default order sends nothing to it until the measured same-top-1 row for the
+    // device family clears the >= 95 % bar (docs/loom-route.md "Metal").
+    bool metal_earned = false;
     bool cpu    = true;   // the fork's CPU path is always there
 };
 
@@ -1523,7 +1527,7 @@ inline bool route_available(RouteKind k, const RouteFacts& f) {
         case RouteKind::Hip:    return f.hip;
         case RouteKind::Vulkan: return f.vulkan && f.vulkan_earned;
         case RouteKind::Cuda:   return f.cuda && f.cuda_earned;
-        case RouteKind::Metal:  return f.metal;
+        case RouteKind::Metal:  return f.metal && f.metal_earned;
         case RouteKind::Cpu:    return f.cpu;
     }
     return false;
@@ -1563,7 +1567,9 @@ inline std::string route_unavailable_why(RouteKind k, const RouteFacts& f) {
             if (!f.metal)
                 return "the ggml-metal module is beside the binary but registered no device (truncated copy, or "
                        "no Metal device on this box)";
-            return "";
+            return f.metal_earned ? ""
+                                  : "the Metal route is not earned for default traffic yet (name it explicitly with "
+                                    "--device metal or --route-order metal,cpu to select it; engine#3883 P5)";
         case RouteKind::Cpu:    return "";
     }
     return "";
@@ -1582,6 +1588,7 @@ inline json available_json(const RouteFacts& facts) {
                 {"hip", facts.hip},
                 {"vulkan", facts.vulkan},
                 {"metal", facts.metal},
+                {"metal_earned", facts.metal_earned},
                 {"vulkan_earned", facts.vulkan_earned},
                 {"cuda", facts.cuda},
                 {"cuda_earned", facts.cuda_earned},

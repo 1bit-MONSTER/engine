@@ -43,6 +43,15 @@ CUDA (P4, route 4) has exactly the same shape, one slot later: `libggml-cuda.so`
 "no module" / "module there but registered no device" separately), and the default order keeps sending no traffic
 to it until its measured row lands.
 
+Metal (P5, route 5) is the same shape on macOS: a build with `-DONEBIT_LLAMA_METAL_DL=ON` puts `libggml-metal.so`
+beside `1bit`, `--device metal` (or `--route-order metal,cpu`) starts this binary as an in-process `llama-serve`
+child with every layer on the GPU (`_NSGetExecutablePath` finds the binary; macOS has no `/proc/self/exe`), and the
+default order -- `--route-order auto` included -- skips it as "not earned" until its row clears the bar. The row so
+far (Apple M4, macOS 27.3.1, fork 16f800115, 16 x 512-token chunks of the engine docs, same top-1 vs the CPU
+reference): Qwen3-0.6B Q8_0 **97.53 %** (mean KLD 0.0017), Qwen3-0.6B Q4_K_M requantized from that Q8_0 **93.55 %**
+(KLD 0.0107) -- under 95 %, so Metal stays unranked. Speed (llama-bench, tg128): 128.6 vs 106.3 tok/s CPU on Q8_0,
+180.9 vs 153.9 on Q4_K_M.
+
 `--route-order loom,hip,vulkan,cuda,cpu` restates the order (with `--device auto`), so one binary can measure one
 route against another; the order before it is unchanged when the flag is absent. Serve prints the winner and
 every route it skipped, with the reason, on one line:

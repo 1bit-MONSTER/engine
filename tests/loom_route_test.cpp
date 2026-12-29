@@ -1480,12 +1480,19 @@ int main() {
               d.why.find("metal: the ggml-metal module is beside the binary but registered no device") != std::string::npos &&
               d.why.find("no Metal backend on this box") == std::string::npos);
         f.metal_module = false;
-        // ... and a box that has one outranks the CPU, sitting after Vulkan in the order.
-        f.metal = true;
+        // P5: a registered Metal device is runnable, not ranked -- the default order skips it until it is earned
+        // (the operator names it, or its measured row clears the bar), the rule Vulkan and CUDA follow.
+        f.metal = true; f.metal_earned = false;
         d = onebit::loom::pick_route(onebit::loom::default_route_order(), f);
-        check("route order: a Metal device outranks the CPU and sits after Vulkan",
+        check("route order: a Metal device without a measured row is not earned for default traffic",
+              d.kind == onebit::loom::RouteKind::Cpu &&
+              d.why.find("metal: the Metal route is not earned") != std::string::npos);
+        // ... and an earned one outranks the CPU, sitting after Vulkan in the order.
+        f.metal_earned = true;
+        d = onebit::loom::pick_route(onebit::loom::default_route_order(), f);
+        check("route order: an earned Metal device outranks the CPU and sits after Vulkan",
               d.kind == onebit::loom::RouteKind::Metal && d.why.find("vulkan:") != std::string::npos);
-        f.metal = false;
+        f.metal = false; f.metal_earned = false;
         {
             // GET /v1/route: the decision as data, so a client does not parse the start-up sentence
             onebit::loom::RouteFacts f2;
@@ -1522,6 +1529,8 @@ int main() {
                           (missing.empty() ? std::string("none") : missing) + ")",
                       missing.empty() && !onebit::loom::default_route_order().empty());
                 check("route json: metal is reported as unavailable, not omitted", av["metal"] == false);
+                check("route json: metal_earned is reported next to metal", av.contains("metal_earned") &&
+                      av["metal_earned"] == false);
                 check("route json: a runnable Vulkan is not reported as earned",
                       av["vulkan"] == true && av["vulkan_earned"] == false);
                 fv.vulkan_earned = true;
@@ -1565,10 +1574,11 @@ int main() {
               std::string(onebit::loom::route_device_name(onebit::loom::RouteKind::Hip)) == "hrx" &&
               std::string(onebit::loom::route_device_name(onebit::loom::RouteKind::Vulkan)) == "vulkan" &&
               std::string(onebit::loom::route_device_name(onebit::loom::RouteKind::Cpu)) == "cpu");
-        check("route device: Metal has no launch device yet (P5) and Loom is not a llama device",
-              std::string(onebit::loom::route_device_name(onebit::loom::RouteKind::Metal)).empty() &&
+        check("route device: Metal launches the in-process metal surface (P5) and Loom is not a llama device",
+              std::string(onebit::loom::route_device_name(onebit::loom::RouteKind::Metal)) == "metal" &&
               std::string(onebit::loom::route_device_name(onebit::loom::RouteKind::Loom)).empty());
-        check("route device: every route that is not Loom/Metal names a device (no silent CPU fall-through)",
+        check("route device: every route that is not Loom names a device (no silent CPU fall-through)",
+              onebit::loom::route_device_name(onebit::loom::RouteKind::Metal)[0] != '\0' &&
               onebit::loom::route_device_name(onebit::loom::RouteKind::Cuda)[0] != '\0' &&
               onebit::loom::route_device_name(onebit::loom::RouteKind::Vulkan)[0] != '\0' &&
               onebit::loom::route_device_name(onebit::loom::RouteKind::Hip)[0] != '\0' &&

@@ -88,6 +88,8 @@ ext::bo::bo(const device&, size_t) { stub_called("ext::bo::bo"); }
 // (npu_rt_api.cpp), so a stub without it turns a real link failure into "undefined reference" in CI --
 // which is how the two targets below read for a day. The stub is the API surface the tests may use.
 ext::bo::bo(const device&, int, size_t, void*) { stub_called("ext::bo::bo(fd)"); }
+// npu-kernels#142: the process-owned user-pointer constructor, same link-coverage rule.
+ext::bo::bo(const device&, void*, size_t) { stub_called("ext::bo::bo(userptr)"); }
 
 // --- elf
 elf::elf() = default;

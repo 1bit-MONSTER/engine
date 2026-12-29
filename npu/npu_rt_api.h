@@ -83,6 +83,13 @@ public:
 
     void* map() const;
     template <typename T> T map() const { return static_cast<T>(map()); }
+    // Cache model (allocated SHARE BOs and ext::bo user pointers alike): host memory is not
+    // coherent with the NPU. After CPU writes, sync(TO_DEVICE, size, offset) every written byte
+    // range before the NPU reads or writes it; after NPU writes, sync(FROM_DEVICE, size, offset)
+    // every written range after the run completes and before a CPU or hipHostRegister GPU read.
+    // Syncs are exact cache-line ranges (64 B): every byte the caller touched must be covered, and
+    // a client that memsets a whole buffer before filling part of it must sync the whole buffer it
+    // dirtied (engine#1004). Both directions write back and invalidate; direction is XRT's.
     void sync(int direction);
     void sync(int direction, size_t size, size_t offset);
     size_t size() const;
@@ -113,6 +120,17 @@ public:
     // here ahead of it, and why the RT tree does not build without it: its npu_rt_api.cpp defines this
     // constructor and no header declared it.
     bo(const device& d, int dma_buf_fd, size_t size, void* host = nullptr);
+    // A process-owned user-pointer BO (npu-kernels#142): `host` is the caller's page-aligned
+    // memory and `size` a multiple of 4096. The pages are pinned in place and the NPU addresses
+    // them directly, with nothing copied, mapped or exported; `map()` is `host` and destruction
+    // never unmaps it. Pinned pages count against RLIMIT_MEMLOCK unless CAP_IPC_LOCK is held.
+    // The caller must sync written ranges TO_DEVICE before an NPU access and NPU-written ranges
+    // FROM_DEVICE before CPU or hipHostRegister GPU reads (bo::sync above).
+    //
+    // Like the dma-buf constructor, the implementation lives with the closed-source runtime
+    // (npu_rt_api.cpp in the RT tree), so this declaration is inert for builds that do not compile
+    // that file; it can land here ahead of the runtime pin.
+    bo(const device& d, void* host, size_t size);
 };
 }  // namespace ext
 

@@ -24,6 +24,9 @@ if(NOT CMAKE_CXX_COMPILER AND NOT DEFINED ENV{CXX})
   endif()
 endif()
 project(onebit_engine VERSION 0.0.1 LANGUAGES C CXX)
+if(APPLE)
+    enable_language(OBJC OBJCXX)  # engine#3883: ggml-metal's .m sources; without it they compile as C
+endif()
 if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "GNU" OR CMAKE_CXX_COMPILER_VERSION VERSION_LESS 16)
   message(FATAL_ERROR "The engine needs GCC 16 or newer for C++26 std::simd; found "
                       "${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION}. Install g++-16 or pass "
@@ -32,6 +35,11 @@ endif()
 
 set(CMAKE_CXX_STANDARD 26)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+# engine#3883 (P4 on hardware, 12-29): CMake derives CUDA's dialect from CXX's when CMAKE_CUDA_STANDARD is unset, and
+# nvcc has no C++26, so ggml-cuda failed to configure on the first real NVIDIA box. ggml-cuda is C++17 code.
+if(NOT DEFINED CMAKE_CUDA_STANDARD)
+    set(CMAKE_CUDA_STANDARD 17)
+endif()
 
 # Every string the build bakes in (asserts, log prefixes, __FILE__) has to name a path that exists in
 # the package, not on the machine that built it: the shipped binaries are gated on it
@@ -4135,10 +4143,12 @@ add_test(NAME model_get COMMAND sh ${CMAKE_SOURCE_DIR}/tests/model_get_test.sh)
 # engine#4168: which int8 dot-product tier this CPU actually wins on, at a MoE expert's shape. Standalone (no ggml, no
 # model, no device); the self-test checks every available tier bit-exact against a scalar reference and that the reported
 # choice is the fastest MEASURED one. 77 = no AVX2 here, which is a skip rather than a pass.
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64|amd64")  # x86 intrinsics (engine#3883: not on ARM64)
 add_executable(cpu_tier_bench tools/cpu_tier_bench.cpp)
 add_test(NAME cpu_tier_bench_self COMMAND cpu_tier_bench --self-test --dims 512x2048)
 set_tests_properties(cpu_tier_bench_self PROPERTIES SKIP_RETURN_CODE 77)
 add_dependencies(onebit cpu_tier_bench)
+endif()
 # engine#4058: `1bit models installed` reads <models>/models.json, the record `1bit-model-get` writes (which bucket this
 # machine carries, shipped vs fetched, and the repository/revision the bytes were verified against). No network, no
 # device: a fixture record in a temp dir, a malformed one, and a machine with none.

@@ -23,7 +23,11 @@
 
 #include <fcntl.h>
 #include <sys/stat.h>
+#if defined(__APPLE__)
+#include <sys/mount.h>
+#else
 #include <sys/vfs.h>
+#endif
 #include <cstdio>
 #include <filesystem>
 #include <fstream>

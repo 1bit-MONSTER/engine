@@ -171,12 +171,18 @@ build() {
         extra+=(-DONEBIT_NPU_PRIVATE="$W/npu-kernels" -DONEBIT_NPU_RELEASE=ON)
         say "NPU kernels $(git -C "$W/npu-kernels" rev-parse --short HEAD): $(ls "$BUILD/npu/kernels" | wc -l) sealed sets"
     fi
+    # engine#4980: the release carries the ggml-vulkan MODULE beside 1bit (ONEBIT_LLAMA_VULKAN_DL), so an Intel Arc box gets
+    # the Vulkan route #4991 earned with no extra install. It is a module, not a link: 1bit loads it from beside itself and
+    # an AMD box keeps Loom/HRX first (a Radeon Vulkan device is not earned). Same build as the HRX DL one: both already
+    # need GGML_BACKEND_DL ON and GGML_NATIVE OFF, so this adds a module and changes nothing else. The drop never carries
+    # libvulkan itself: the loader and the ICD are the distribution's (libvulkan1 / mesa-vulkan-drivers, package deps).
     # DwarfStar (--device ds4) is out of the tree entirely since 2026-11-02 (owner 2026-11-01): ONEBIT_DS4 is
     # gone from CMakeLists, and passing it is a configure error rather than a silently ignored option.
     cmake -S "$SRC" -B "$BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Release \
         -DONEBIT_HRX=ON -DONEBIT_GPU_PRIVATE="$W/gpu-kernels" \
         -DONEBIT_HF_TOKENIZERS=ON \
         -DONEBIT_NPU=ON -DONEBIT_NPU_RUNTIME=own -DONEBIT_NPU_RT_DIR="$npurt" -DONEBIT_PYXRT=ON \
+        -DONEBIT_LLAMA_VULKAN_DL=ON \
         -DONEBIT_SERVE_TEST_GGUF="$GGUF" "${extra[@]}" > "$LOGS/configure.log" 2>&1
     guard cmake --build "$BUILD" > "$LOGS/build.log" 2>&1
 }
@@ -365,6 +371,27 @@ package_checks() {  # package_checks <linux tarball>
     n=$(find "$t" \( -name 'libxrt*' -o -name 'libopenvino*' -o -name 'libonnxruntime*' \) | wc -l)
     [ "$n" = 0 ] || { echo "FAIL the tarball carries an external accelerator runtime"; bad=1; }
     [ $bad = 0 ] && echo "ok   runtime-deps: $(basename "$1") and $BUILD/1bit are self-contained"
+    # engine#4980: the ggml-vulkan module ships beside 1bit (the Intel Arc route), and it must LOAD from the unpacked
+    # tarball: tests/vulkan_module_smoke_test.sh asserts it is there, that 1bit does not link Vulkan itself, and that
+    # `1bit llama-probe` registers a Vulkan device through it. On the release box (Strix Halo, RADV) that device is the
+    # Radeon, which the route rule leaves unearned (app/loom_route.h vulkan_earned_for_device), so HRX stays first.
+    f=$(find "$t" -mindepth 2 -maxdepth 2 -name 1bit -type f | head -1)
+    local vk_out vk_rc=0
+    vk_out=$(bash "$SRC/tests/vulkan_module_smoke_test.sh" "$f" 2>&1) || vk_rc=$?
+    case "$vk_rc" in
+        0)  echo "ok   ggml-vulkan module loads from the tarball: $(printf '%s\n' "$vk_out" | sed -n 's/^ok   roster: *//p')"
+            if printf '%s\n' "$vk_out" | grep -q 'Intel(R) Arc'; then
+                echo "note this box's Vulkan device is an Intel Arc, so the Vulkan route is earned here"
+            else
+                echo "ok   that Vulkan device is not an Intel Arc, so --device auto does not rank it (HRX/Loom first)"
+            fi ;;
+        77) if [ -z "$(find "$t" -mindepth 2 -maxdepth 2 -name libggml-vulkan.so -type f -print -quit)" ]; then
+                echo "FAIL $(basename "$1") carries no libggml-vulkan.so beside 1bit (the release builds it: ONEBIT_LLAMA_VULKAN_DL)"; bad=1
+            else
+                echo "skip ggml-vulkan module load: $(printf '%s\n' "$vk_out" | head -1)"
+            fi ;;
+        *)  echo "FAIL the ggml-vulkan module does not load from $(basename "$1"):"; printf '%s\n' "$vk_out" | sed 's/^/     /'; bad=1 ;;
+    esac
     f=$(find "$t" -path '*/hrx/llama/bin/libggml-hrx.so*' -type f)   # no `| head -1`: see mkimage
     f=${f%%$'\n'*}
     n=0; [ -n "$f" ] && n=$(nm -D --defined-only "$f" | grep -c ggml_hrx_hip_addon_register || true)
@@ -843,7 +870,13 @@ preflight() {
                              2> "$LOGS/hrx-toolchain.log"); then :; else
                            echo "preflight: cannot fetch the pinned HRX toolchain (config/hrx-toolchain.config): see $LOGS/hrx-toolchain.log"; bad=1
                        fi ;;
-                esac ;;
+                esac
+                # engine#4980: the release builds the ggml-vulkan module (ONEBIT_LLAMA_VULKAN_DL=ON in build()), which
+                # compiles its shaders with glslc against the Vulkan headers; without either the build fails an hour in
+                command -v glslc > /dev/null ||
+                    { echo "preflight: glslc is not installed (the ggml-vulkan module's shader compiler): apt install glslc"; bad=1; }
+                [ -f /usr/include/vulkan/vulkan.h ] ||
+                    { echo "preflight: no Vulkan headers (/usr/include/vulkan/vulkan.h) for the ggml-vulkan module: apt install libvulkan-dev"; bad=1; } ;;
             package)
                 # scripts/package-linux.sh rewrites RPATHs with patchelf
                 command -v patchelf > /dev/null ||

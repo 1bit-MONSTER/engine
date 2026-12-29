@@ -41,9 +41,11 @@ license=('Apache-2.0' 'custom:1bit-Binary-License')
 # `openssl` to 4.x (December 2026) that package provides libcrypto.so=4-64 only - the 3.x libraries live in `openssl-3`.
 # Depending on 'openssl' installed cleanly and then failed to load ("libcrypto.so.3: cannot open shared object file",
 # scripts/pack-proof.sh's arch row). The soname is provided by whichever package carries it.
-depends=('glibc>=2.43' 'gcc-libs' 'libcrypto.so=3-64' 'libssl.so=3-64' 'zstd' 'pcre2')
+# vulkan-icd-loader: libvulkan.so.1, the one library the ggml-vulkan module beside 1bit NEEDs (engine#4980)
+depends=('glibc>=2.43' 'gcc-libs' 'libcrypto.so=3-64' 'libssl.so=3-64' 'zstd' 'pcre2' 'vulkan-icd-loader')
 # loom/loom-fetch (the Loom route's first-use card fetch) runs on the system python with its own pinned packages
-optdepends=('python>=3.12: loom-fetch, the Loom route fetching a gated card on first use')
+optdepends=('python>=3.12: loom-fetch, the Loom route fetching a gated card on first use'
+            'vulkan-intel: the Vulkan route on an Intel Arc GPU (Mesa ANV, the ICD the ggml-vulkan module loads)')
 # the payload is already stripped, so !strip keeps it byte-identical to the other two packages and
 # !debug stops makepkg from writing a debug package for binaries we do not ship symbols for
 options=('!strip' '!debug')

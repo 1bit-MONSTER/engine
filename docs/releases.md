@@ -468,7 +468,7 @@ rehearsal at `v7.3` and linux-next `next-20261022` (`#525`).
 
 | file | what |
 |---|---|
-| `lemonade-onebit-<tag>-linux-x86_64.tar.zst` | Lemonade (`lemond`, `lemonade`, its web app) from our fork with the onebit recipe, and the engine in `1bit/`: `1bit` and every backend it ships: **HRX** (and the CPU, from the same llama-server) and the NPU engine's runtime. DwarfStar is out of the tree since 2026-11-02 (HIP kernels only, owner decision 2026-11-01); no Vulkan or ROCm llama.cpp since RFC #213 stage 3 |
+| `lemonade-onebit-<tag>-linux-x86_64.tar.zst` | Lemonade (`lemond`, `lemonade`, its web app) from our fork with the onebit recipe, and the engine in `1bit/`: `1bit` and every backend it ships: **HRX** (and the CPU, from the same llama-server) and the NPU engine's runtime, plus the ggml-vulkan module beside `1bit` for an Intel Arc GPU (engine#4980; it loads through the distribution's Vulkan loader and Mesa driver). DwarfStar is out of the tree since 2026-11-02 (HIP kernels only, owner decision 2026-11-01); no separate Vulkan or ROCm llama-server since RFC #213 stage 3 |
 | `1bit-os-puppy.img.xz`, `SHA256SUMS` | **1bit OS image: [Hugging Face](https://huggingface.co/1bit-MONSTER/1bit-OS), not a GitHub release asset** — `1bit-os-puppy.img.xz` (about 2.2 GB compressed, 9,128,902,656 B written) with its `SHA256SUMS`, because a GitHub release asset is capped at 2 GiB. This GitHub release carries the notes, `changes.json` and the asset `SHA256SUMS`, and links there for the image; the Hugging Face repository is private until v2026.44 is published. 1bit OS is a Lemonade appliance with the engine inside as a bootable USB image ([os/README.md](../os/README.md)); the recipe builds a disk image containing an ESP plus the frugal-install files, so there is no standalone `.efi` for it. The `.efi`/`.img.zst` names belong to the earlier BusyBox `os/mini` candidates (c18-c20, see the gated-candidate table above), which is the CI/VM target now, not 1bit OS |
 | `changes.json`, `SHA256SUMS` | what moved upstream since the last release, as data; checksums |
 | `1bit-engine_<version>_amd64.deb` | **the engine on its own, as a native package**: `1bit`, its HRX llama.cpp build, the sealed NPU kernel sets, the HSA runtime it dlopens, the Loom tools in `loom/` (`loom-serve`, and `loom-fetch`, which runs on the system `python3` >= 3.12), and `lemonade-hrx`, the shim a stock Lemonade starts. Debian and Ubuntu (`apt-get install ./…deb`) |
@@ -482,8 +482,16 @@ native packages and the tarball are the same tree for a machine that installs Le
 (`scripts/pack-distro.sh` wraps one payload; only the packaging differs). The engine's build-tree
 tarball (`1bit-<tag>-linux-x86_64.tar.zst`) is still not published on its own. There is no Windows
 package (Lemonade has its own Windows build). On the GPU the engine
-is pure HRX (the llama.cpp route with HIP kernels today, moving to Loom per model): no Vulkan, ROCm backend, Metal, ZINC or CUDA. Lemonade serves those
-with its own backends.
+is HRX on an AMD GPU (the llama.cpp route with HIP kernels today, moving to Loom per model): no ROCm backend, Metal, ZINC or CUDA. Lemonade serves those
+with its own backends. The one other GPU route the package carries is the **ggml-vulkan module** beside `1bit`
+(`libggml-vulkan.so`, built with `-DONEBIT_LLAMA_VULKAN_DL=ON`, engine#4980): `--device auto` takes it on an Intel Arc GPU,
+the one Vulkan family with a measured row (#4991, `vulkan_earned_for_device`). On an AMD box the module registers the
+Radeon, which stays unearned, so Loom/HRX keep the GPU exactly as before. The package carries no Vulkan loader or
+driver: the .deb depends on `libvulkan1` and recommends `mesa-vulkan-drivers` (the .rpm's `libvulkan.so.1` comes from
+rpm's own dependency generator and it recommends `mesa-vulkan-drivers`; the Arch package depends on `vulkan-icd-loader`
+and lists `vulkan-intel` as optional). `scripts/package-linux.sh` refuses a build configured for the module that does
+not ship it, and any bundled loader or ICD (`pack_vulkan_module`); `scripts/weekly.sh`'s package checks load it from the
+unpacked tarball (`tests/vulkan_module_smoke_test.sh`).
 
 The image is hosted on **[Hugging Face](https://huggingface.co/1bit-MONSTER/1bit-OS)**, not among the
 release assets: GitHub caps one asset at 2 GiB, and the Puppy image is 9,128,902,656 B written,

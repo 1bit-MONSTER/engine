@@ -132,6 +132,8 @@ pack_unresolved_needed() {
 # packaging/arch/PKGBUILD's depends, so a soname cannot be allowed here without being declared there. The .rpm needs
 # no column: rpm's ELF dependency generator writes its Requires from the same NEEDED entries this reads.
 # libgcc_s has no line of its own in the .deb's Depends: libstdc++6 depends on libgcc-s1.
+# libvulkan.so.1 is the one NEEDED of the ggml-vulkan module (engine#4980): the Khronos loader is the distribution's, never
+# the package's, because it must find the distribution's ICDs (Mesa's ANV on an Intel Arc box).
 # Everything else a shipped ELF NEEDs has to be a file in the package.
 PACK_SYSTEM_DEPS='libc.so.6 libc6 glibc
 libm.so.6 libc6 glibc
@@ -145,7 +147,8 @@ libgomp.so.1 libgomp1 gcc-libs
 libssl.so.3 libssl3t64 libssl.so=3-64
 libcrypto.so.3 libssl3t64 libcrypto.so=3-64
 libpcre2-8.so.0 libpcre2-8-0 pcre2
-libzstd.so.1 libzstd1 zstd'
+libzstd.so.1 libzstd1 zstd
+libvulkan.so.1 libvulkan1 vulkan-icd-loader'
 PACK_SYSTEM_LIBS=${PACK_SYSTEM_LIBS-$(printf '%s\n' "$PACK_SYSTEM_DEPS" | awk '{print $1}' | tr '\n' ' ')}
 
 # pack_needed_closure <tree>: the package's own answer to "will this load on a machine that has only what the package
@@ -442,6 +445,26 @@ pack_build_rpaths() {
     find "$1" -type f -print0 | while IFS= read -r -d '' f; do
         pack_is_elf "$f" && readelf -d "$f" | grep -E 'R(UN)?PATH' | grep -E "$HOME|$2" | sed "s|^|$f: |"
     done || true
+}
+
+# pack_vulkan_module <stage> <build>: engine#4980's packing rule for the ggml-vulkan module, one line per problem (empty =
+# fine). A build configured with ONEBIT_LLAMA_VULKAN_DL must have its module at the stage root beside 1bit (where ggml's
+# loader looks), and that module must load through the system's Vulkan loader (NEEDED libvulkan.so.1). No tree may carry
+# a Vulkan loader or a Vulkan driver/ICD: those are the distribution's (libvulkan1, mesa-vulkan-drivers), and a bundled
+# one would hide the machine's own drivers. tests/pack_vulkan_module_test.sh pins each refusal.
+pack_vulkan_module() {
+    local stage=$1 build=$2 mod f bad=0
+    mod=$stage/libggml-vulkan.so
+    if grep -q '^ONEBIT_LLAMA_VULKAN_DL:BOOL=ON' "$build/CMakeCache.txt" 2> /dev/null && [ ! -f "$mod" ]; then
+        echo "libggml-vulkan.so is not beside 1bit, but $build was configured with ONEBIT_LLAMA_VULKAN_DL=ON"; bad=1
+    fi
+    if [ -f "$mod" ] && ! readelf -d "$mod" 2> /dev/null | grep -q 'NEEDED.*\[libvulkan\.so\.1\]'; then
+        echo "libggml-vulkan.so does not NEED libvulkan.so.1: not the loadable ggml-vulkan module"; bad=1
+    fi
+    while IFS= read -r -d '' f; do
+        echo "${f#"$stage"/} is a Vulkan loader or driver: the distribution provides those (libvulkan1, mesa-vulkan-drivers)"; bad=1
+    done < <(find "$stage" \( -name 'libvulkan.so*' -o -name 'libvulkan_*.so*' -o -path '*/vulkan/icd.d/*' \) -print0)
+    return $bad
 }
 
 pack_missing_libs() {

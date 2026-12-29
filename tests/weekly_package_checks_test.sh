@@ -170,5 +170,28 @@ printf '#!/bin/sh\nexit 1\n' > "$a/loom/loom-fetch"; run A
 has "$w/A.out" "FAIL loom/loom-fetch --version from the tarball with an empty environment" &&
     ok "a loom-fetch that does not run fails" || { no "a broken loom-fetch passed"; grep loom/ "$w/A.out"; }
 
+# engine#4980: the ggml-vulkan module row. The release ships libggml-vulkan.so beside 1bit, and package_checks loads it
+# from the unpacked tarball (tests/vulkan_module_smoke_test.sh). Here 1bit is a stub whose `llama-probe` prints a roster,
+# and VK_ICD_FILENAMES stands in for an installed ICD so the row does not depend on this machine's Vulkan drivers.
+vkpkg() {  # vkpkg <name> <roster line or ""> <module: yes|no>
+    local d=$w/$1; mkdir -p "$d"
+    printf '#!/bin/sh\nprintf "ggml devices (1)\\n%s\\n"\n' "$2" > "$d/1bit"; chmod +x "$d/1bit"
+    [ "$3" = yes ] && printf 'module\n' > "$d/libggml-vulkan.so"
+    VK_ICD_FILENAMES=/dev/null run "$1"
+}
+vkpkg VR '  Vulkan0: Radeon 8060S Graphics (RADV STRIX_HALO)' yes
+has "$w/VR.out" "ok   ggml-vulkan module loads from the tarball: Vulkan0: Radeon 8060S Graphics (RADV STRIX_HALO)" &&
+    has "$w/VR.out" "ok   that Vulkan device is not an Intel Arc, so --device auto does not rank it (HRX/Loom first)" &&
+    ok "a Radeon roster through the packed module: loads, and stays unranked" || { no "Vulkan row on a Radeon roster"; grep -i vulkan "$w/VR.out"; }
+vkpkg VI '  Vulkan0: Intel(R) Arc(tm) B580 Graphics (BMG G21)' yes
+has "$w/VI.out" "note this box's Vulkan device is an Intel Arc, so the Vulkan route is earned here" &&
+    ok "an Intel Arc roster through the packed module is reported as earned" || { no "Vulkan row on an Arc roster"; grep -i vulkan "$w/VI.out"; }
+vkpkg VN '' no
+has "$w/VN.out" "FAIL VN.tar carries no libggml-vulkan.so beside 1bit" &&
+    ok "a package without the module fails" || { no "a package without libggml-vulkan.so passed"; grep -i vulkan "$w/VN.out"; }
+vkpkg VS '  CPU: generic' yes
+has "$w/VS.out" "FAIL the ggml-vulkan module does not load from VS.tar" &&
+    ok "a module beside 1bit that registers no Vulkan device fails" || { no "a silent module passed"; grep -i vulkan "$w/VS.out"; }
+
 echo "weekly_package_checks_test: $pass passed, $failn failed"
 [ "$failn" = 0 ]

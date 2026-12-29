@@ -1477,6 +1477,20 @@ inline bool parse_route_order(const std::string& spec, std::vector<RouteKind>& o
     return true;
 }
 
+// Did the operator NAME this route in --route-order? Only an explicit list does: an empty, whitespace-only or "auto"
+// spec is the built-in order (parse_route_order above), which carries every route -- reading "it is in the parsed
+// order" as "named" would let `--route-order " "` or `auto` earn every unearned route (review on #4993).
+inline bool route_order_names(const std::string& spec, RouteKind k) {
+    std::string trimmed;
+    for (char c : spec) if (!std::isspace(static_cast<unsigned char>(c))) trimmed += c;
+    if (trimmed.empty() || trimmed == "auto") return false;
+    std::vector<RouteKind> order;
+    std::string err;
+    if (!parse_route_order(spec, order, err)) return false;
+    for (RouteKind seen : order) if (seen == k) return true;
+    return false;
+}
+
 // What this box can run, measured by the caller before the order is applied.
 struct RouteFacts {
     bool loom   = false;  // a usable Loom route matches the model (its card is installed or fetchable)

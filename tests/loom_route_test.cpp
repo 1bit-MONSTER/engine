@@ -1493,6 +1493,23 @@ int main() {
         check("route order: an earned Metal device outranks the CPU and sits after Vulkan",
               d.kind == onebit::loom::RouteKind::Metal && d.why.find("vulkan:") != std::string::npos);
         f.metal = false; f.metal_earned = false;
+        // Review on #4993: only an EXPLICIT order names a route. "", " " and "auto" are the built-in order, which
+        // carries every route, so they must name none -- `--route-order " "` used to earn an unearned Metal device.
+        {
+            using onebit::loom::RouteKind;
+            using onebit::loom::route_order_names;
+            bool none = true;
+            for (const char * spec : {"", " ", "  \t ", "auto", " auto "})
+                for (RouteKind k : {RouteKind::Vulkan, RouteKind::Cuda, RouteKind::Metal})
+                    none = none && !route_order_names(spec, k);
+            check("route order: an empty, whitespace-only or auto --route-order names no route", none);
+            check("route order: an explicit order names exactly its routes",
+                  route_order_names("metal,cpu", RouteKind::Metal) && route_order_names(" metal , cpu ", RouteKind::Metal) &&
+                  !route_order_names("metal,cpu", RouteKind::Cuda) && !route_order_names("metal,cpu", RouteKind::Vulkan) &&
+                  route_order_names("cuda,vulkan,cpu", RouteKind::Cuda) && route_order_names("cuda,vulkan,cpu", RouteKind::Vulkan));
+            check("route order: an order that does not parse names nothing",
+                  !route_order_names("metal", RouteKind::Metal) && !route_order_names("metal,metal,cpu", RouteKind::Metal));
+        }
         // P5 (12-29): the measured row earns Apple M-series by its device description, nothing else.
         check("route order: an Apple M-series Metal device is earned by its measured row",
               onebit::loom::metal_earned_for_device("Apple M4") &&

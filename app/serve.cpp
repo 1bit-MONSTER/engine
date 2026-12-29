@@ -4787,16 +4787,14 @@ int serve_child(const Options& given) {
             std::vector<loom::RouteKind> order;
             std::string route_err;
             if (!loom::parse_route_order(o.route_order, order, route_err)) throw std::runtime_error(route_err);
+            // Naming a route in an EXPLICIT order selects it; the built-in order (`auto`, empty or whitespace-only)
+            // names nothing, so there a route is ranked only where its device family earned it (above). Review on
+            // #4993: `--route-order " "` parsed as auto and used to earn every route in it.
             facts.vulkan_earned = facts.vulkan_earned ||
-                                  std::find(order.begin(), order.end(), loom::RouteKind::Vulkan) != order.end();
-            facts.cuda_earned   = std::find(order.begin(), order.end(), loom::RouteKind::Cuda) != order.end();
-            // P5: an explicit order that names metal selects it; `--route-order auto` (the built-in order) does
-            // not by itself -- there Metal is ranked only where its device family earned it (above).
-            std::string spec;
-            for (char c : o.route_order) if (!std::isspace(static_cast<unsigned char>(c))) spec += c;
+                                  loom::route_order_names(o.route_order, loom::RouteKind::Vulkan);
+            facts.cuda_earned   = loom::route_order_names(o.route_order, loom::RouteKind::Cuda);
             facts.metal_earned  = facts.metal_earned ||
-                                  (spec != "auto" &&
-                                   std::find(order.begin(), order.end(), loom::RouteKind::Metal) != order.end());
+                                  loom::route_order_names(o.route_order, loom::RouteKind::Metal);
             const loom::RouteDecision d = loom::pick_route(order, facts);
             std::fprintf(stderr, "1bit serve: route order %s -> %s\n", o.route_order.c_str(), d.why.c_str());
             route_chosen = d.kind;

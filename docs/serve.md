@@ -116,7 +116,7 @@ so it also works on its own with any OpenAI client.
 > device, the flag fails with the missing fact rather than a usage line. No shipped binary carries either module
 > yet. A route is ranked for default traffic (`--device auto`) only where its measured row clears the >= 95 %
 > same-top-1 bar ([loom-route.md](loom-route.md)): Metal is, for Apple M-series GPUs (95.44 % on Qwen3-8B Q4_K_M,
-> Apple M4); CUDA is not yet, so name it with `--device cuda`. `--device apple` and `--device mps` are refused with the spelling. On Apple silicon without a Metal
+> Apple M4), and CUDA is, for NVIDIA GPUs (95.96 % on the same file, RTX PRO 6000 Blackwell). `--device apple` and `--device mps` are refused with the spelling. On Apple silicon without a Metal
 > build, Lemonade's MLX backend is the path that exists ([lemonade.md](lemonade.md)).
 >
 > **1BP was retired 29 Nov 2026; models are GGUF or Loom packages.** A `.1bp` file is refused by name, so

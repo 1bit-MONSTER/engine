@@ -62,7 +62,7 @@
    },
    "cuda-nvidia": {
     "device": "gpu",
-    "state": "blocked"
+    "state": "default"
    }
   },
   "router": {

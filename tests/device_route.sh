@@ -41,6 +41,11 @@
 set -uo pipefail
 
 bin=${1:?usage: device_route.sh path/to/1bit}
+# The `--device auto` cases below check the CPU/HRX decision for fake GGUFs. On a box whose GPU earns an in-process
+# route (Intel Arc -> vulkan, engine#4980; NVIDIA -> cuda, engine#3883) auto would pick that GPU instead (measured on
+# sliger's Arc B580), so hide those devices; the explicit --device vulkan block re-shows Vulkan for its own checks.
+export CUDA_VISIBLE_DEVICES=
+export GGML_VK_VISIBLE_DEVICES=
 scratch=$(mktemp -d)
 trap 'kill -9 $pid 2>/dev/null; wait $pid 2>/dev/null; rm -rf "$scratch"' EXIT
 pid=
@@ -179,6 +184,7 @@ done
 # beside the binary gets past this check (the launch arm is the follow-up, so it stops at the .gguf gate), and a
 # build without one is told the option that makes it, not that the device is gone.
 if [ -e "$(dirname "$bin")/libggml-vulkan.so" ]; then
+    unset GGML_VK_VISIBLE_DEVICES   # this block is about the module's own device (hidden above for the auto cases)
     check "--device vulkan with the module present is not refused as removed" \
           '! refused "--device vulkan was removed" plain --device vulkan'
     # P3: and it must launch THIS binary's in-process surface, not an external llama-server (the module is resolved

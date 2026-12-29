@@ -82,6 +82,12 @@ chat() { curl -s "$api/v1/chat/completions" -H 'Content-Type: application/json' 
 
 # --- route chosen, by name ------------------------------------------------------------------------
 export FAKE_LOOM_LAST="$scratch/last.json"
+# These cases serve FAKE GGUFs through fake backends. On a box whose GPU earns an in-process route (Intel Arc ->
+# vulkan, engine#4980; NVIDIA -> cuda, engine#3883), `--device auto` would hand them to the in-process llama-serve,
+# which cannot load a fake file ("serve never became ready", measured on sliger's Arc B580 and an RTX PRO 6000).
+# Hide those devices so the fallback stays the fake llama-server these cases are about.
+export CUDA_VISIBLE_DEVICES=
+export GGML_VK_VISIBLE_DEVICES=
 if start "$scratch/name.log" -m "$scratch/plain.gguf" --loom-routes "$scratch/by-name.json" "${loom[@]}"; then
     check "the entry is named in the log" 'grep -q "loom route plain-by-name: .*plain.gguf -> loom-serve card $scratch/cards/q/model.json (model Org/Plain-Loom; gate test)" "$scratch/name.log"'
     check "the backend is loom-serve" 'grep -q "plain on loom (.*fake_loom_serve.py)" "$scratch/name.log"'

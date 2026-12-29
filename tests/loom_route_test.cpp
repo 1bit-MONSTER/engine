@@ -1514,6 +1514,30 @@ int main() {
         check("route order: an Apple M-series Metal device is earned by its measured row",
               onebit::loom::metal_earned_for_device("Apple M4") &&
               onebit::loom::metal_earned_for_device("Apple M2 Pro"));
+        // P4 (12-29): the measured row earns NVIDIA by its CUDA device description, nothing else.
+        check("route order: an NVIDIA CUDA device is earned by its measured row",
+              onebit::loom::cuda_earned_for_device("NVIDIA RTX PRO 6000 Blackwell Server Edition") &&
+              onebit::loom::cuda_earned_for_device("NVIDIA GeForce RTX 4090"));
+        check("route order: a non-NVIDIA CUDA description is not earned",
+              !onebit::loom::cuda_earned_for_device("") &&
+              !onebit::loom::cuda_earned_for_device("AMD Radeon 8060S Graphics (RADV GFX1151)") &&
+              !onebit::loom::cuda_earned_for_device("Intel(R) Arc(tm) B580 Graphics (BMG G21)"));
+        {
+            onebit::loom::RouteFacts fn;   // an NVIDIA box: no Loom card, no HRX device, an earned CUDA device
+            fn.cuda_module = true; fn.cuda = true;
+            fn.cuda_earned = onebit::loom::cuda_earned_for_device("NVIDIA RTX PRO 6000 Blackwell Server Edition");
+            check("route order: an NVIDIA box takes CUDA in the DEFAULT order, ahead of the CPU",
+                  onebit::loom::pick_route(onebit::loom::default_route_order(), fn).kind ==
+                      onebit::loom::RouteKind::Cuda);
+            fn.vulkan_module = true; fn.vulkan = true;   // the drop's Vulkan module also sees the NVIDIA card: unearned
+            check("route order: an unearned Vulkan device on the NVIDIA box does not take it from CUDA",
+                  onebit::loom::pick_route(onebit::loom::default_route_order(), fn).kind ==
+                      onebit::loom::RouteKind::Cuda);
+            fn.hip = true;
+            check("route order: HIP still ranks above an earned CUDA when it can run",
+                  onebit::loom::pick_route(onebit::loom::default_route_order(), fn).kind ==
+                      onebit::loom::RouteKind::Hip);
+        }
         check("route order: a non-Apple-M Metal description is not earned",
               !onebit::loom::metal_earned_for_device("") &&
               !onebit::loom::metal_earned_for_device("AMD Radeon Pro 5500M") &&

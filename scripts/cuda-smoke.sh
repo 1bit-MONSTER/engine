@@ -20,8 +20,9 @@
 # `-DONEBIT_LLAMA_CUDA_DL=ON`, OFF by default), the route slot after Vulkan (#4420:
 # `available.cuda`, `available.cuda_earned`, the three-way refusal, `--device cuda`)
 # and the compile-only CI row (#4328) are merged, but no NVIDIA box has ever run
-# it -- so `config/routes.json` keeps `cuda-nvidia` in state `blocked` and the
-# default order never sends traffic here (`cuda_earned` false).
+# it until 12-29: the RTX PRO 6000 Blackwell row (#3883 comment 8190805598, 95.96 %
+# same top-1 on Qwen3-8B Q4_K_M) earns the NVIDIA family, so `config/routes.json`
+# has `cuda-nvidia` in state `default` and `cuda_earned` is true for an NVIDIA device.
 #
 #   scripts/cuda-smoke.sh --engine /path/to/engine [--model q6k.gguf] [--build build] [--arch 120]
 #
@@ -36,7 +37,7 @@
 #   4  `ldd 1bit` names neither libggml-cuda nor libcudart/libcuda: the module is
 #      beside the binary, not linked into it (the whole point of GGML_BACKEND_DL)
 #   5  the route SEES the device: `/v1/route` reports `cuda: true` and
-#      `cuda_earned: false` (runnable is not ranked until the row exists), and
+#      `cuda_earned: true` (an NVIDIA device is earned by its measured row), and
 #      `--route-order cuda,cpu --print-backend` picks `-> cuda`
 #   6  THE MEASURED ROW -- only with --model: CPU golden via tools/kat.py, then the
 #      CUDA server against it (exact answer text and request seconds), with the
@@ -251,10 +252,10 @@ else:
 PYEOF
 )
         case "$loaded" in
-            true_not_earned) a5_ok=1
-                             pass "arm 5a: /v1/route says cuda is AVAILABLE and cuda_earned is false -- module loaded, device registered, not ranked until a row exists" ;;
             true_earned)     a5_ok=1
-                             fail "arm 5a: /v1/route says cuda_earned is true -- nothing measured this route yet, so the default order must not rank it (owner ruling: nothing ON by default until a measured row)" ;;
+                             pass "arm 5a: /v1/route says cuda is AVAILABLE and cuda_earned is true -- module loaded, an NVIDIA device registered and earned by its measured row (#3883)" ;;
+            true_not_earned) a5_ok=1
+                             fail "arm 5a: /v1/route says cuda_earned is false -- an NVIDIA device should be earned by the #3883 row (loom::cuda_earned_for_device matches \"NVIDIA\" in the device description); check the description serve logged" ;;
             false)           fail "arm 5a: /v1/route says cuda is NOT available -- the module is beside the binary but registered no device (nvidia-smi sees one: check the driver/kernel module and that $mod matches arch $arch); arm 5a cannot call the load proven" ;;
             absent)          a5_refused=1
                              refuse "arm 5a: /v1/route has no 'cuda' key at all -- the route map was built without it (a stale 1bit binary, older than #4420); arm 5a cannot read" ;;

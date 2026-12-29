@@ -4760,6 +4760,10 @@ int serve_child(const Options& given) {
             // Vulkan route measured 67.0. The default order already ranks HIP above Vulkan, so HRX keeps the GPU
             // whenever it registered a device; the roster is asked only once the Intel device is known, so an AMD
             // box (no earned Vulkan device) pays nothing for this and is decided exactly as before.
+            // Linux only: the module check reads /proc/self/exe for libggml-vulkan.so, and the Vulkan launch arm
+            // starts this binary as its child on Linux and throws elsewhere. A Windows build (none ships; #4953 is a
+            // CPU-only preview) needs ggml-vulkan.dll discovery and that launch ported before auto may pick it.
+#if defined(__linux__)
             if (!route_chosen && o.device == "auto" && facts.vulkan_earned) {
                 bool hrx_device = false;
                 if (dev == "hrx") {
@@ -4774,6 +4778,7 @@ int serve_child(const Options& given) {
                     dev = "vulkan";
                 }
             }
+#endif
             if (route_chosen && *route_chosen == loom::RouteKind::Metal)
                 std::fprintf(stderr, "1bit serve: route chosen metal, but this build has no Metal serving path yet "
                                      "(engine#3883 P5); serving on the CPU\n");

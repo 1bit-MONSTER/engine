@@ -686,7 +686,9 @@ for is the HSA runtime: `stage_package` resolves the pinned toolchain itself wit
    `scripts/pack-version.sh`: `rc-2026-11-07-c32` becomes `2026.45~c32` in the `.deb`, `.rpm` and
    tarball names and `2026.45c32` in the Arch one, which is the week of the release it is a candidate
    for and sorts after the previous release and before that one, so installing a candidate is an
-   upgrade (the property `tests/pack_version_test.sh` pins).
+   upgrade (the property `tests/pack_version_test.sh` pins). A test build's tag is mapped the same way:
+   `v2026.53-rc1` becomes `2026.53~rc1` (`2026.53rc1` for Arch), below `2026.53`, so the week's release
+   installs over its own test build.
 4. **release**: `tools/weekly_changes.py` lists, for every pin that moved since the last release,
    the upstream commits (authors, PRs) and releases in between; that becomes the release notes and
    `changes.json`, and `gh release create` publishes it all — **only with `WEEKLY_PUBLISH=1`**: naming the

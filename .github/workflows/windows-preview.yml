@@ -1,0 +1,94 @@
+# Copyright 2026 bong-water-water-bong
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# Windows x64 CPU preview (engine#3883, #4953): cross-compiles tools/windows-preview with MinGW-w64,
+# runs its CTests under Wine twice, and uploads 1bit-preview.exe as an artifact for a tester on a real
+# Windows machine. Nothing compiled is committed. Wine is a smoke test of the binary, not a substitute
+# for Windows: the platform report still has to say which one ran it (README).
+name: windows-preview
+
+on:
+  pull_request:
+    paths:
+      - tools/windows-preview/**
+      - app/gguf_meta.h
+      - third_party/llama.cpp
+      - .github/workflows/windows-preview.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows_preview:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: false
+          persist-credentials: false
+
+      - name: Install MinGW-w64 and Wine
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends ninja-build g++-mingw-w64-x86-64-posix wine wine64
+          x86_64-w64-mingw32-g++-posix --version | head -1
+          wine=$(command -v wine64 || command -v wine || true)
+          test -n "$wine" || { echo "::error::no Wine loader after install"; exit 1; }
+          "$wine" --version
+          echo "WINE=$wine" >> "$GITHUB_ENV"
+
+      - name: Check out the pinned fork
+        run: |
+          set -euo pipefail
+          git submodule sync -- third_party/llama.cpp
+          git -c protocol.version=2 submodule update --init --depth 1 third_party/llama.cpp
+          git submodule status -- third_party/llama.cpp
+
+      - name: Cross-compile 1bit-preview.exe
+        run: |
+          set -euo pipefail
+          cmake -S tools/windows-preview -B build-win -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_SYSTEM_NAME=Windows -DCMAKE_C_COMPILER=x86_64-w64-mingw32-gcc-posix \
+            -DCMAKE_CXX_COMPILER=x86_64-w64-mingw32-g++-posix \
+            -DCMAKE_RC_COMPILER=x86_64-w64-mingw32-windres \
+            -DCMAKE_CROSSCOMPILING_EMULATOR="$WINE"
+          cmake --build build-win --target 1bit-preview --parallel 4
+          file build-win/1bit-preview.exe
+          sha256sum build-win/1bit-preview.exe | tee build-win/1bit-preview.exe.sha256
+
+      - name: CTests under Wine, twice
+        env:
+          WINEPREFIX: ${{ runner.temp }}/wineprefix
+          WINEDEBUG: -all
+          WINEDLLOVERRIDES: mscoree,mshtml=
+        run: |
+          set -euo pipefail
+          for run in 1 2; do
+            echo "::group::ctest run $run"
+            ctest --test-dir build-win -j 3 --output-on-failure
+            echo "::endgroup::"
+          done
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: 1bit-preview-windows-x64
+          path: |
+            build-win/1bit-preview.exe
+            build-win/1bit-preview.exe.sha256
+          if-no-files-found: error
+          retention-days: 14

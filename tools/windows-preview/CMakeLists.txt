@@ -33,4 +33,7 @@ add_test(NAME preview_cpu COMMAND 1bit-preview --self-test)
 set_tests_properties(preview_cpu PROPERTIES PASS_REGULAR_EXPRESSION "PASS CPU dot product = 20")
 add_test(NAME preview_missing COMMAND 1bit-preview inspect "${CMAKE_CURRENT_BINARY_DIR}/missing-model.gguf")
 add_test(NAME preview_invalid_count COMMAND 1bit-preview generate missing.gguf test -1)
-set_tests_properties(preview_missing preview_invalid_count PROPERTIES WILL_FAIL TRUE)
+# Require the message of the rejecting code path, not only a non-zero exit: WILL_FAIL also
+# passed when the program never started (a missing DLL, a broken loader or emulator).
+set_tests_properties(preview_missing PROPERTIES PASS_REGULAR_EXPRESSION "Cannot read GGUF architecture\\.")
+set_tests_properties(preview_invalid_count PROPERTIES PASS_REGULAR_EXPRESSION "Token count must be 1 to 128\\.")

@@ -40,6 +40,8 @@ cmake -S tools/windows-preview -B build-win -G Ninja -DCMAKE_BUILD_TYPE=Release 
 cmake --build build-win --target 1bit-preview --parallel 4
 ```
 
+To run the CTests on Linux, add `-DCMAKE_CROSSCOMPILING_EMULATOR=wine64` (or `wine`) to the configure command, then run `ctest --test-dir build-win --output-on-failure`. Let the tests share one Wine prefix and one `wineserver`; a sandbox that kills its process group on exit takes the shared `wineserver` down with it, so tests running in parallel then fail at random. CI does this in [`windows-preview.yml`](../../.github/workflows/windows-preview.yml) and uploads `1bit-preview.exe` with its SHA-256 as the `1bit-preview-windows-x64` artifact.
+
 ## Test on Windows
 
 Run PowerShell in the directory containing the executable. Use a trusted local decoder-only model for the last three commands. Start with a simple ASCII path. The example prompt is a raw completion without a chat template.

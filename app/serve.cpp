@@ -526,7 +526,7 @@ static bool ggml_vulkan_backend_available(std::string * description = nullptr); 
 static bool ggml_cuda_module_present(std::string * where = nullptr);    // the same two questions for route 4 (P4)
 static bool ggml_cuda_backend_available();
 static bool ggml_metal_module_present(std::string * where = nullptr);   // and for route 5 (P5, engine#3883)
-static bool ggml_metal_backend_available();
+static bool ggml_metal_backend_available(std::string * description = nullptr);
 
 void refuse_removed_device(const std::string& device) {
     // RFC #213 (2026-10-01) removed the Vulkan route when the engine built no Vulkan llama.cpp. P3 reverses that for
@@ -2141,10 +2141,10 @@ static bool ggml_metal_module_present(std::string * where) {
     return false;
 }
 
-static bool ggml_metal_backend_available() {
+static bool ggml_metal_backend_available(std::string * description) {
     std::string where;
     if (!ggml_metal_module_present(&where)) return false;
-    return !onebit::onebit_llama_module_device(where, "MTL").empty();
+    return !onebit::onebit_llama_module_device(where, "MTL", description).empty();
 }
 
 // engine#3848 item 1 / P2: with ONEBIT_LLAMA_HRX_DL the HRX tree builds `ggml-hrx` as a ggml MODULE, so the
@@ -4777,8 +4777,11 @@ int serve_child(const Options& given) {
         // P5 (engine#3883 route 5): the Metal fact is measured the same way as P3/P4 -- the module beside the
         // binary, then whether it registered a device. `available.metal` in /v1/route reads this, and #4472's
         // arm 5a stops refusing once it can.
+        std::string metal_description;
         facts.metal_module  = ggml_metal_module_present();
-        facts.metal         = ggml_metal_backend_available();
+        facts.metal         = ggml_metal_backend_available(&metal_description);
+        // engine#3883 P5: Apple M-series is the family with a measured >= 95 % row (loom::metal_earned_for_device).
+        facts.metal_earned  = facts.metal && loom::metal_earned_for_device(metal_description);
         route_facts  = facts;
         if (!o.route_order.empty()) {
             std::vector<loom::RouteKind> order;
@@ -4788,11 +4791,12 @@ int serve_child(const Options& given) {
                                   std::find(order.begin(), order.end(), loom::RouteKind::Vulkan) != order.end();
             facts.cuda_earned   = std::find(order.begin(), order.end(), loom::RouteKind::Cuda) != order.end();
             // P5: an explicit order that names metal selects it; `--route-order auto` (the built-in order) does
-            // not, so the default ranking stays "not earned" until the route's row clears the bar.
+            // not by itself -- there Metal is ranked only where its device family earned it (above).
             std::string spec;
             for (char c : o.route_order) if (!std::isspace(static_cast<unsigned char>(c))) spec += c;
-            facts.metal_earned  = spec != "auto" &&
-                                  std::find(order.begin(), order.end(), loom::RouteKind::Metal) != order.end();
+            facts.metal_earned  = facts.metal_earned ||
+                                  (spec != "auto" &&
+                                   std::find(order.begin(), order.end(), loom::RouteKind::Metal) != order.end());
             const loom::RouteDecision d = loom::pick_route(order, facts);
             std::fprintf(stderr, "1bit serve: route order %s -> %s\n", o.route_order.c_str(), d.why.c_str());
             route_chosen = d.kind;
@@ -4825,6 +4829,16 @@ int serve_child(const Options& given) {
                                  dev == "hrx" ? "no HRX device registered" : "this build has no HRX server");
                     dev = "vulkan";
                 }
+            }
+#endif
+            // engine#3883 P5: the same for Metal on macOS -- an Apple M-series device is earned (95.44 % same top-1 on
+            // Qwen3-8B Q4_K_M), so `auto` serves a GGUF on it instead of the CPU. No HRX on Apple, so nothing ranks
+            // above it in a macOS build.
+#if defined(__APPLE__)
+            if (!route_chosen && o.device == "auto" && facts.metal_earned && dev == "cpu") {
+                std::fprintf(stderr, "1bit serve: device auto -> metal (%s: the Metal route is earned for Apple "
+                                     "M-series, engine#3883)\n", metal_description.c_str());
+                dev = "metal";
             }
 #endif
             backends.push_back(launch_for(o, dev, o.print_backend ? o.port : free_port()));

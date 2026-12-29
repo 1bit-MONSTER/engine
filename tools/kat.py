@@ -164,6 +164,12 @@ def bad_number(x):
 def compare(gold, cur):
     """First diverging token index and logprob deltas over the common prefix."""
     gt, ct = gold.get("tokens") or [], cur.get("tokens") or []
+    if not gt or not ct:
+        # 12-29 (#3883): a server that returns no logprobs (the in-process llama-serve route) gave two empty
+        # lists, which read as "identical streams, delta 0" -- and one empty side read as "diverges at token 0".
+        # Neither is a measurement: say so, and keep the text comparison that still holds.
+        return {"first_divergence": None, "max_lp_delta": 0.0, "mean_lp_delta": 0.0, "measured": False,
+                "missing": "golden" if not gt else "server", "same_text": gold["text"] == cur["text"]}
     first = None
     deltas = []
     for i, (g, c) in enumerate(zip(gt, ct)):
@@ -272,6 +278,8 @@ def run(a, golden=None):
                 # 12-15 AST); every other case against the repeat answer, as it did before --prime
                 d = compare(g, entry_run)
                 entry["drift"] = d
+                if d.get("measured") is False:
+                    warns.append(f"drift: not measured (no logprobs from the {d['missing']}); same_text={d['same_text']}")
                 if d["first_divergence"] is not None and d["first_divergence"] < a.min_divergence:
                     fails.append(f"drift: diverges from golden at token {d['first_divergence']}")
                 if d["max_lp_delta"] > a.max_lp_delta:
@@ -282,7 +290,9 @@ def run(a, golden=None):
         extra = ""
         if isinstance(entry.get("drift"), dict):
             dd = entry["drift"]
-            extra = f" drift: first_div={dd['first_divergence']} max_dlp={dd['max_lp_delta']:.4f}"
+            extra = (f" drift: NOT MEASURED (no logprobs from the {dd['missing']}) same_text={dd['same_text']}"
+                     if dd.get("measured") is False else
+                     f" drift: first_div={dd['first_divergence']} max_dlp={dd['max_lp_delta']:.4f}")
         rpt = ""
         if prime is not None and "error" not in runs[0] and str(entry['text']) != str(runs[0].get('text')):
             rpt = f" repeats={str(runs[0].get('text'))[:40]!r}"

@@ -34,6 +34,23 @@
 #include <fstream>
 #include <memory>
 #include <simd>
+// engine#3883: libstdc++ 16 defines std::simd only where __SSE2__ is (x86); on ARM64 (Apple, DGX Spark)
+// <simd> is empty. This stand-in has the same 16 lanes and the same lane-wise order, so the sums match.
+#if defined(__glibcxx_simd) || defined(__cpp_lib_simd)
+namespace laya_simd = std::simd;
+#else
+namespace laya_simd {
+template <class T, int N> struct vec {
+    T v[N];
+    vec() = default;
+    vec(T x) { for (auto& e : v) e = x; }
+    vec& operator+=(const vec& o) { for (int l = 0; l < N; ++l) v[l] += o.v[l]; return *this; }
+    friend vec operator*(vec a, const vec& b) { for (int l = 0; l < N; ++l) a.v[l] *= b.v[l]; return a; }
+};
+template <class V> V unchecked_load(const float* p, int) { V r; std::memcpy(r.v, p, sizeof r.v); return r; }
+template <class V> void unchecked_store(const V& a, float* t, int) { std::memcpy(t, a.v, sizeof a.v); }
+}  // namespace laya_simd
+#endif
 #include <string>
 #include <thread>
 #include <vector>
@@ -93,15 +110,15 @@ void parallel_ranges(int n, int t, F fn) {
 // clone lowers it to its own registers (one zmm, two ymm, or four xmm) with the same lane order.
 ONEBIT_LAYA_SIMD_CLONES
 void linear_cols(const float* in, const float* W, const float* bias, int m, int n, int k, float* out, int j0, int j1) {
-    using V = std::simd::vec<float, 16>;
+    using V = laya_simd::vec<float, 16>;
     constexpr int VL = 16;
     const int nv = n / VL * VL;
-    auto load = [](const float* p) { return std::simd::unchecked_load<V>(p, VL); };
+    auto load = [](const float* p) { return laya_simd::unchecked_load<V>(p, VL); };
     // Sum the lanes in order 0..15 onto s, as the scalar loop did: one store, then scalar adds
     // (reading a[l] lane by lane makes AVX2 and SSE shuffle each lane out of the register).
     auto add_lanes = [](float s, const V& a) {
         alignas(64) float t[VL];
-        std::simd::unchecked_store(a, t, VL);
+        laya_simd::unchecked_store(a, t, VL);
         for (int l = 0; l < VL; ++l) s += t[l];
         return s;
     };

@@ -115,7 +115,23 @@ void onebit_llama_load_out_of_tree_backends() {}
 std::string onebit_llama_module_device(const std::string & path, const char * needle) {
     if (needle == nullptr || *needle == '\0') return {};
     if (!onebit_llama_module_sane(path)) return {};
-    ggml_backend_reg_t reg = ggml_backend_load(path.c_str());
+    // engine#3883 (P4 on hardware, 12-29): opening one module into an EMPTY registry makes llama_backend_init()
+    // skip ggml_backend_load_all() later, so a GGML_BACKEND_DL build serves with no CPU backend ("make_cpu_buft_list:
+    // no CPU backend found"). Populate the registry the way llama.cpp would first, then ask it; open the file only
+    // when the loader did not already register a backend with this device.
+    if (ggml_backend_reg_count() == 0) ggml_backend_load_all();
+    ggml_backend_reg_t reg = nullptr;
+    for (size_t r = 0; r < ggml_backend_reg_count() && reg == nullptr; r++) {
+        ggml_backend_reg_t cand = ggml_backend_reg_get(r);
+        for (size_t i = 0; cand != nullptr && i < ggml_backend_reg_dev_count(cand); i++) {
+            ggml_backend_dev_t d = ggml_backend_reg_dev_get(cand, i);
+            const char * nm = d ? ggml_backend_dev_name(d) : nullptr;
+            const char * de = d ? ggml_backend_dev_description(d) : nullptr;
+            if ((nm != nullptr && std::strstr(nm, needle) != nullptr) ||
+                (de != nullptr && std::strstr(de, needle) != nullptr)) { reg = cand; break; }
+        }
+    }
+    if (reg == nullptr) reg = ggml_backend_load(path.c_str());
     if (reg == nullptr) return {};
     std::string found;
     for (size_t i = 0; i < ggml_backend_reg_dev_count(reg) && found.empty(); i++) {

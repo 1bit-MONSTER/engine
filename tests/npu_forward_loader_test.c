@@ -24,6 +24,9 @@
 // loads and its tensor data stays inside the file.  The loader is plain C, so
 // this runs without the NPU runtime.
 #define _POSIX_C_SOURCE 200809L  /* mkdtemp */
+#if defined(__APPLE__)
+#define _DARWIN_C_SOURCE  /* mkdtemp is hidden by _POSIX_C_SOURCE on Darwin (engine#3883) */
+#endif
 #include "model.h"
 
 #include <fcntl.h>

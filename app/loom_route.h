@@ -49,7 +49,17 @@
 
 #include <fcntl.h>
 #include <sys/stat.h>
+#if defined(__APPLE__)
+#include <sys/mount.h>  // statfs (engine#3883: macOS has no sys/vfs.h)
+#ifndef st_mtim
+#define st_mtim st_mtimespec  // Darwin spelling of the POSIX.1-2008 members
+#endif
+#ifndef st_ctim
+#define st_ctim st_ctimespec
+#endif
+#else
 #include <sys/vfs.h>
+#endif
 #include <unistd.h>
 
 namespace onebit::loom {

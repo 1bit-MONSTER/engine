@@ -30,6 +30,9 @@
  * layer.  Case 5 pins that: a spelling that only *contains* a known kind is refused, by name, like any other.
  */
 #define _POSIX_C_SOURCE 200809L  /* mkdtemp */
+#if defined(__APPLE__)
+#define _DARWIN_C_SOURCE  /* mkdtemp is hidden by _POSIX_C_SOURCE on Darwin (engine#3883) */
+#endif
 #include "q4nx_semantics.h"
 
 #include <fcntl.h>

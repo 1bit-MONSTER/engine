@@ -55,6 +55,9 @@
 #include <string>
 #include <vector>
 
+#if defined(__APPLE__)
+extern "C" char** environ;  // engine#3883: Darwin declares it nowhere in unistd.h
+#endif
 #if !defined(_WIN32)
 #include <fcntl.h>
 #include <signal.h>
@@ -95,7 +98,12 @@ inline Run run_provider(const std::vector<std::string>& argv, const std::vector<
     return r;
 #else
     int out[2] = {-1, -1};
+#if defined(__APPLE__)  // engine#3883: no pipe2 on Darwin
+    if (::pipe(out) != 0) return r;
+    ::fcntl(out[0], F_SETFD, FD_CLOEXEC); ::fcntl(out[1], F_SETFD, FD_CLOEXEC);
+#else
     if (::pipe2(out, O_CLOEXEC) != 0) return r;
+#endif
     std::vector<char*> args;
     for (const auto& a : argv) args.push_back(const_cast<char*>(a.c_str()));
     args.push_back(nullptr);
@@ -109,7 +117,12 @@ inline Run run_provider(const std::vector<std::string>& argv, const std::vector<
     if (pid < 0) { ::close(out[0]); ::close(out[1]); return r; }
     if (pid == 0) {
         ::dup2(out[1], 1);
+#if defined(__APPLE__)  // engine#3883: no execvpe on Darwin; the child owns its environ after fork
+        environ = envp.data();
+        ::execvp(args[0], args.data());
+#else
         ::execvpe(args[0], args.data(), envp.data());
+#endif
         ::_exit(127);
     }
     ::close(out[1]);

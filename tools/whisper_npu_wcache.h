@@ -46,6 +46,11 @@
 
 #include <dirent.h>
 #include <sys/stat.h>
+#if defined(__APPLE__)  // engine#3883: Darwin spells the POSIX.1-2008 timespec members st_*timespec
+#define st_atim st_atimespec
+#define st_mtim st_mtimespec
+#define st_ctim st_ctimespec
+#endif
 #include <unistd.h>
 
 #include <algorithm>

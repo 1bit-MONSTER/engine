@@ -103,6 +103,9 @@
 #include "llama_embed.h"      // engine#3848 PR 0: embedded fork llama-server on loopback
 #endif
 #endif
+#if !defined(ONEBIT_LLAMA_EMBED)
+using llama_embed_handle = std::uint64_t;  // engine#3883: the member type exists where the embed (Linux) does not
+#endif
 #include <sys/statvfs.h>  // `1bit models plan` measures the data partition instead of trusting a number in a flag
 #ifdef __APPLE__
 #include <mach-o/dyld.h>   // _NSGetExecutablePath for the Metal module question (P5, engine#3883)

@@ -202,7 +202,11 @@ void fill_rope(uint16_t* dst, int pos, float theta) {
         const float inv = theta == 1000000.0f ? kInvFreq1e6[j] : ::powf(theta, -2.0f * float(j) / 128.0f);
         const float phi = inv * fpos;  // float32 multiply
         float s, c;
+#if defined(__APPLE__)
+        ::__sincosf(phi, &s, &c);
+#else
         ::sincosf(phi, &s, &c);
+#endif
         dst[j] = f32_to_bf16(c);
         dst[64 + j] = f32_to_bf16(s);
     }

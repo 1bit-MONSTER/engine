@@ -1,0 +1,126 @@
+# Copyright 2026 bong-water-water-bong
+# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# Windows x64 CPU preview (engine#3883, #4953): cross-compiles tools/windows-preview with MinGW-w64,
+# runs its CTests under Wine twice, and uploads 1bit-preview.exe as an artifact for a tester on a real
+# Windows machine. Nothing compiled is committed. Wine is a smoke test of the binary, not a substitute
+# for Windows: the platform report still has to say which one ran it (README).
+name: windows-preview
+
+on:
+  pull_request:
+    paths:
+      - tools/windows-preview/**
+      - app/gguf_meta.h
+      - third_party/llama.cpp
+      - .github/workflows/windows-preview.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows_preview:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    # The same pinned image as ci.yml's build job: the fork's ggml-cpu needs MinGW-w64 >= 12 headers
+    # (THREAD_POWER_THROTTLING_STATE under _WIN32_WINNT >= 0x0602), and 24.04 ships 11. 26.04 gives
+    # MinGW-w64 13 with GCC 13 posix and Wine 10, the toolchain the PR was verified with on strixhalo.
+    container:
+      image: public.ecr.aws/docker/library/ubuntu:26.04@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db
+      options: --init --dns 1.1.1.1 --dns 8.8.8.8
+    steps:
+      - name: Install MinGW-w64, Wine and the checkout tools
+        run: |
+          set -u
+          azure_apt_opts() {
+            _d=$(mktemp -d); mkdir -p "$_d/parts"
+            _re='s#https?://(archive|security)\.ubuntu\.com#http://azure.archive.ubuntu.com#g'
+            if [ -f /etc/apt/sources.list ]; then sed -E "$_re" /etc/apt/sources.list > "$_d/sources.list"; else : > "$_d/sources.list"; fi
+            for _f in /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
+              [ -f "$_f" ] && sed -E "$_re" "$_f" > "$_d/parts/${_f##*/}"
+            done
+            echo "-o Dir::Etc::sourcelist=$_d/sources.list -o Dir::Etc::sourceparts=$_d/parts"
+          }
+          ok=0
+          for attempt in 1 2 3 4; do
+            aptopts=""
+            if [ "$attempt" -ge 3 ]; then aptopts=$(azure_apt_opts); echo "apt attempt $attempt: azure.archive.ubuntu.com"; fi
+            if apt-get $aptopts update &&
+               DEBIAN_FRONTEND=noninteractive apt-get $aptopts install -y --no-install-recommends ca-certificates git \
+                 file cmake ninja-build g++-mingw-w64-x86-64-posix wine wine64; then
+              ok=1; break
+            fi
+            echo "apt attempt $attempt failed (mirror 404 is a known transient, engine#1814); retrying in $((attempt * 15))s"
+            sleep $((attempt * 15))
+          done
+          if [ "$ok" != 1 ]; then echo "::error::apt-get update+install failed 4 times"; exit 1; fi
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          x86_64-w64-mingw32-g++-posix --version | head -1
+          # 26.04 ships wine-stable / wine64-stable (plain names only via alternatives) and the loader below.
+          wine=$(command -v wine64 || command -v wine || command -v wine64-stable || command -v wine-stable || true)
+          if [ -z "$wine" ] && [ -x /usr/lib/x86_64-linux-gnu/wine/wine ]; then wine=/usr/lib/x86_64-linux-gnu/wine/wine; fi
+          test -n "$wine" || { echo "::error::no Wine loader after install"; exit 1; }
+          "$wine" --version
+          echo "WINE=$wine" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: false
+          persist-credentials: false
+
+      - name: Check out the pinned fork
+        run: |
+          set -euo pipefail
+          git submodule sync -- third_party/llama.cpp
+          git -c protocol.version=2 submodule update --init --depth 1 third_party/llama.cpp
+          git submodule status -- third_party/llama.cpp
+
+      - name: Cross-compile 1bit-preview.exe
+        run: |
+          set -euo pipefail
+          cmake -S tools/windows-preview -B build-win -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_SYSTEM_NAME=Windows -DCMAKE_C_COMPILER=x86_64-w64-mingw32-gcc-posix \
+            -DCMAKE_CXX_COMPILER=x86_64-w64-mingw32-g++-posix \
+            -DCMAKE_RC_COMPILER=x86_64-w64-mingw32-windres \
+            -DCMAKE_CROSSCOMPILING_EMULATOR="$WINE"
+          cmake --build build-win --target 1bit-preview --parallel 4
+          file build-win/1bit-preview.exe
+          sha256sum build-win/1bit-preview.exe | tee build-win/1bit-preview.exe.sha256
+
+      - name: CTests under Wine, twice
+        env:
+          WINEDEBUG: -all
+          WINEDLLOVERRIDES: mscoree,mshtml=
+        run: |
+          set -euo pipefail
+          # Wine refuses a prefix whose parent the current user does not own. The job runs as root in the
+          # container, while runner.temp (/__w/_temp) belongs to the host's runner user, so make one here.
+          WINEPREFIX="$(mktemp -d)/wineprefix"
+          export WINEPREFIX
+          for run in 1 2; do
+            echo "::group::ctest run $run"
+            ctest --test-dir build-win -j 3 --output-on-failure
+            echo "::endgroup::"
+          done
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: 1bit-preview-windows-x64
+          path: |
+            build-win/1bit-preview.exe
+            build-win/1bit-preview.exe.sha256
+          if-no-files-found: error
+          retention-days: 14

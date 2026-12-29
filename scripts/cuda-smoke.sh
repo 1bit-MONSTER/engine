@@ -39,12 +39,13 @@
 #      `cuda_earned: false` (runnable is not ranked until the row exists), and
 #      `--route-order cuda,cpu --print-backend` picks `-> cuda`
 #   6  THE MEASURED ROW -- only with --model: CPU golden via tools/kat.py, then the
-#      CUDA server against it (same-top / drift / secs), plus decode tok/s from the
-#      recorded secs. Q6_K or above: the BPW ladder (~/briefs/BPW-SWEETSPOT.md)
+#      CUDA server against it (exact answer text and request seconds), with the
+#      CUDA model buffer and offloaded layer count from the serving child. Q6_K or above.
+#      The BPW ladder (~/briefs/BPW-SWEETSPOT.md)
 #      puts the quality knee at Q6_K (95.91 % same top-1); a Q4_K_M row would
 #      measure the quant, not the route
 #
-# Arms 1-5 need no model. Without --model arm 6 is reported SKIP, never PASS: a
+# Arms 1-4 need no model. Without --model arms 5 and 6 are incomplete, never PASS: a
 # smoke that silently omits the only arm that proves the row is worse than no smoke.
 # Exit: 0 all arms passed; 1 a failure; 2 inCOMPLETE (a skip or a refusal, so the
 # rented hour did not prove what this header claims).
@@ -55,7 +56,10 @@ engine=""
 model=""
 build="build"
 arch=""
-kat_args="--repeat 3 --prime"
+# In-process chat omits token logprobs. Compare exact answer text in arm 6d.
+# The 3600-word needle can exceed llama-serve's default 4096-token context.
+kat_args="--repeat 3 --prime --no-logprobs --needle-words 3600"
+kat_ctx=8192
 
 usage() {
     cat <<'USAGE'
@@ -290,18 +294,19 @@ PYEOF
         fail "arm 6: not observed -- the route did not see the device, so there is no CUDA row to measure"
     else
         quant=$(basename "$model" | grep -oiE '(IQ[0-9]_[A-Z]+|Q[0-9]_[KS]|Q[0-9]_[0-9]|BF16|F16|F32)' | tail -1 || true)
+        quant=${quant^^}
         case "$quant" in
             Q6_K|Q7_K|Q8_0|Q8_K|BF16|F16|F32)
                 pass "arm 6a: model quant $quant (Q6_K or above -- the BPW sweet spot: sub-4-bit loses >4 % top-1)" ;;
             *)
                 fail "arm 6a: model quant ${quant:-unknown} is below Q6_K -- the BPW ladder puts the knee at Q6_K (95.91 % same top-1); a low-bit row measures the quant, not the route" ;;
         esac
-        if [ ! -f "$engine/tools/kat.py" ]; then
+        if [ ! -f tools/kat.py ]; then
             fail "arm 6b: tools/kat.py is not in $engine -- cannot record the CPU golden"
         else
             port_cpu=$(( 20000 + RANDOM % 10000 ))
             port_cuda=$(( 30000 + RANDOM % 10000 ))
-            "$bin" serve -m "$model" --device cpu --ctx-size 8192 --port "$port_cpu" >"$scratch/cpu.log" 2>&1 &
+            "$bin" serve -m "$model" --device cpu --ctx-size "$kat_ctx" --port "$port_cpu" >"$scratch/cpu.log" 2>&1 &
             cpid=$!
             cup=0
             for _ in $(seq 1 900); do   # ready = answers a 1-token chat; /v1/route answers while the model still loads (503 to kat, 12-29)
@@ -316,7 +321,7 @@ PYEOF
                 pass "arm 6b: CPU golden recorded ($(grep -c '^ok' "$scratch/cpu-kat.txt" || true) cases)"
                 kill -9 "$cpid" 2>/dev/null || true
                 wait "$cpid" 2>/dev/null || true
-                "$bin" serve -m "$model" --device cuda --ctx-size 8192 --port "$port_cuda" >"$scratch/cuda.log" 2>&1 &
+                "$bin" serve -m "$model" --device cuda --ctx-size "$kat_ctx" --port "$port_cuda" >"$scratch/cuda.log" 2>&1 &
                 gpid=$!
                 gup=0
                 for _ in $(seq 1 900); do
@@ -328,24 +333,14 @@ PYEOF
                     fail "arm 6c: the CUDA server never answered (log: $scratch/cuda.log, tail follows)"
                     tail -20 "$scratch/cuda.log" >&2 || true
                 elif python3 tools/kat.py check --url "http://127.0.0.1:$port_cuda" $kat_args --golden "$scratch/cpu-golden.json" --out "$scratch/cuda-kat.json" >"$scratch/cuda-kat.txt" 2>&1; then
-                    if grep -q "NOT MEASURED" "$scratch/cuda-kat.txt"; then
-                        # 12-29: --device cuda serves through llama-serve, which returns no logprobs; kat then has
-                        # answers to check but no token stream to compare, and that is not agreement.
-                        skip "arm 6c: answers correct, but token agreement NOT MEASURED -- one side returned no logprobs ($(grep -c "same_text=True" "$scratch/cuda-kat.txt" || true) of $(grep -cE '^(ok|warn|FAIL) ' "$scratch/cuda-kat.txt" || true) cases have the CPU's exact text)"
+                    pass "arm 6c: CUDA KAT completed at context $kat_ctx"
+                    if ! kill -0 "$gpid" 2>/dev/null; then
+                        fail "arm 6d: CUDA server exited during the KAT"
+                    elif python3 tools/cuda_smoke_proof.py "$scratch" "$quant" "$model" "$bin" "$mod"; then
+                        pass "arm 6d: native CUDA model placement and exact CPU answer agreement"
                     else
-                        pass "arm 6c: CUDA agreed with the CPU golden -- $(tail -1 "$scratch/cuda-kat.txt" | cut -c1-80)"
+                        fail "arm 6d: placement or paired KAT evidence is incomplete"
                     fi
-                    # The measured row: the secs in the JSON are the tok/s evidence (prompt tokens / secs).
-                    python3 - "$scratch/cuda-kat.json" <<'PYEOF'
-import json, sys
-try:
-    d = json.load(open(sys.argv[1]))
-except Exception:
-    print("arm 6d: no readable CUDA kat json"); raise SystemExit
-for c in d.get("cases", [])[:3]:
-    s = c.get("secs") or []
-    print(f"row  {c.get('name')}: ptok={c.get('prompt_tokens')} secs={s} drift={c.get('drift')}")
-PYEOF
                 else
                     fail "arm 6c: CUDA did not agree with the CPU golden (log: $scratch/cuda-kat.txt, tail follows)"
                     tail -20 "$scratch/cuda-kat.txt" >&2 || true
@@ -376,4 +371,4 @@ if [ "$skips" -ne 0 ] || [ "$refuses" -ne 0 ]; then
     fi
     exit 2
 fi
-echo "cuda-smoke: ok -- quote arms 1-6 (GPU, driver, CUDA, gcc, arch, module size, the /v1/route facts, and the kat secs) on #3883; only then does config/routes.json move cuda-nvidia from blocked to measured"
+echo "cuda-smoke: ok -- retain arms 1-6 and cuda-evidence for #3883. Request seconds and exact answers do not establish decode tok/s or same-top-1."

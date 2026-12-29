@@ -67,6 +67,77 @@ if [ "$(uname -s)" != "Darwin" ]; then
     chk 1 "$ok" "and refuses the remaining arms instead of running them"
 fi
 
+# Replay the full script with a fake host and local commands. A Metal decision
+# can still produce a CPU plan while the P5 launch branch is missing.
+fixture=$(mktemp -d) || exit 1
+trap 'rm -rf "$fixture"' EXIT
+mkdir -p "$fixture/bin" "$fixture/build"
+touch "$fixture/CMakeLists.txt" "$fixture/model.gguf"
+echo fixture >"$fixture/build/libggml-metal.dylib"
+cat >"$fixture/bin/stub" <<'STUB'
+#!/bin/sh
+case "${0##*/}" in
+    uname) echo Darwin ;;
+    cmake) exit "${CMAKE_RC:-0}" ;;
+    file) echo "${MODULE_TYPE:-Mach-O}" ;;
+    otool) echo "${LINKED:-libSystem.B.dylib}" ;;
+    curl)
+        case "$*" in
+            */v1/route)  echo "$ROUTE" ;;
+            */v1/models) echo "$MODELS" ;;
+            *) exit 1 ;;
+        esac ;;
+    1bit)
+        [ -z "${GGML_BACKEND_PATH:-}" ] || exit 3
+        case "$*" in
+            *--print-backend*)
+                echo "1bit serve: route order metal,cpu -> $PICK" >&2
+                echo "$PLAN" ;;
+            *"--route-order metal,cpu"*) exec sleep 15 ;;
+            *) exit 1 ;;
+        esac ;;
+esac
+STUB
+chmod +x "$fixture/bin/stub"
+for cmd in uname file curl xcrun cmake otool sysctl sw_vers; do
+    ln -s stub "$fixture/bin/$cmd"
+done
+cp "$fixture/bin/stub" "$fixture/build/1bit"
+probe_plan() {
+    local route='{"available":{"metal":true},"requested":"metal,cpu","kind":"metal"}'
+    local models='{"data":[{"device":"metal"}]}'
+    out=$(PATH="$fixture/bin:$PATH" GGML_BACKEND_PATH=/stale PICK="$1" PLAN="$2" \
+        ROUTE="${6:-$route}" MODELS="${7:-$models}" bash "$script" --engine "$fixture" --model "$fixture/model.gguf" 2>&1)
+    chk "$3" "$?" "$4"
+    case "$out" in *"$5"*) ok=1 ;; *) ok=0 ;; esac
+    chk 1 "$ok" "smoke reports $5"
+}
+probe_plan metal '{"device":"cpu"}' 2 "selected Metal but planned CPU is incomplete" "REFUSE arm 5b:" "" '{"data":[{"device":"cpu"}]}'
+probe_plan metal '{"device":"metal"}' 0 "Metal decision and launch plan agree" "ok    arm 5b:"
+probe_plan metal '{"nested":{"device":"metal"}}' 1 "nested fields cannot prove the device" "FAIL  arm 5b:"
+probe_plan metal 'not JSON' 1 "an unreadable launch plan fails" "FAIL  arm 5b:"
+probe_plan cpu '{"device":"metal"}' 1 "a Metal plan cannot excuse a CPU decision" "FAIL  arm 5b:"
+
+probe_plan metal '{"device":"metal"}' 1 "live CPU contradicts Metal plan" "reported=cpu" "" '{"data":[{"device":"cpu"}]}'
+probe_plan metal '{"device":"metal"}' 1 "unknown device cannot pass" "reported=invalid" "" '{"data":[]}'
+probe_plan metal '{"device":"metal"}' 1 "unranked endpoint cannot pass" "FAIL  arm 5a:" '{"available":{"metal":true}}'
+probe_plan metal '{"device":"metal"}' 1 "a string is not a boolean" "FAIL  arm 5a:" '{"available":{"metal":"true"}}'
+probe_plan metal '{"device":"metal"}' 1 "device absent" "FAIL  arm 5a:" '{"available":{"metal":false}}'
+probe_plan metal '{"device":"metal"}' 2 "old binary cannot report metal" "REFUSE arm 5a:" '{"available":{}}'
+probe_plan metal '{"device":"metal","env":{"example":"PRIVATE_FIXTURE"}}' 0 "plan is parsed" "reported=metal"
+case "$out" in *PRIVATE_FIXTURE*) ok=0 ;; *) ok=1 ;; esac
+chk 1 "$ok" "the evidence block omits the full plan"
+CMAKE_RC=1 probe_plan metal '{"device":"metal"}' 1 "stale build cannot pass" "FAIL  arm 2:"
+LINKED=Metal.framework probe_plan metal '{"device":"metal"}' 1 "static Metal linkage fails" "FAIL  arm 4:"
+MODULE_TYPE=ELF probe_plan metal '{"device":"metal"}' 1 "non-Mach-O module fails" "FAIL  arm 3b:"
+out=$(PATH="$fixture/bin:$PATH" bash "$script" --engine "$fixture" 2>&1)
+chk 2 "$?" "without a model the smoke stays incomplete"
+mv "$fixture/build/libggml-metal.dylib" "$fixture/build/libggml-metal.so"
+probe_plan metal '{"device":"metal"}' 0 "Mach-O .so bundle beside 1bit" "ok    arm 3b:"
+mkdir "$fixture/build/stale"
+mv "$fixture/build/libggml-metal.so" "$fixture/build/stale/"
+probe_plan metal '{"device":"metal"}' 1 "unrelated dylib cannot pass" "FAIL  arm 3b:"
+
 # the macOS compile workflow stays disabled with its reason written down (no Apple runner can start here)
 grep -q 'if: \${{ false }}' "$wf" && ok=1 || ok=0
 chk 1 "$ok" "metal-compile.yml keeps its if: false disable"

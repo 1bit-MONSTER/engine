@@ -237,8 +237,11 @@ class Layer:
         q, k, v = np.split(y.reshape(-1, d), [nk, 2 * nk])
 
         def unit(a):
-            norm = np.sqrt(np.sum(a * a, axis=1, keepdims=True, dtype=np.float64)).astype(np.float32)
-            return (a / np.maximum(norm, self.eps))[np.arange(nv) % nk]
+            # Match build_gdn_l2_norm in llama.cpp and the engine's GDN step.
+            # Clamping the norm to eps overweights small queries and keys.
+            sq = np.sum(a * a, axis=1, keepdims=True, dtype=np.float64)
+            norm = np.sqrt(sq + self.eps).astype(np.float32)
+            return (a / norm)[np.arange(nv) % nk]
 
         q, k = unit(q), unit(k)
         if self.state is None:

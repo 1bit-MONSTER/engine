@@ -599,7 +599,11 @@ def _pack_i4(values, rows, cols, slot=None):
 
 
 def int4_checkpoint(dirpath, family="awq", group=64, g_idx=None, drop=None, extra=None, zeros_fn=None, serving=False):
-    """Qwen3 AWQ, GPTQ or dense control. Serving adds a final norm, distinct embeddings and full vocabulary."""
+    """Qwen3 AWQ, GPTQ or dense control. Serving adds a final norm and distinct embeddings."""
+    quantization = {}
+    if family != "dense":
+        quantization["quantization_config"] = {"quant_method": family, "bits": 4, "group_size": group,
+                                               "zero_point": True}
     tensors = []
 
     def add(name, shape, dtype, data):
@@ -663,7 +667,7 @@ def int4_checkpoint(dirpath, family="awq", group=64, g_idx=None, drop=None, extr
         add(*extra)
     write_safetensors(os.path.join(dirpath, "model.safetensors"), tensors)
 
-    vocab = {f"t{i}": i for i in range(I4V if serving else 8)}
+    vocab = {f"t{i}": i for i in range(8)}
     with open(os.path.join(dirpath, "tokenizer.json"), "w") as f:
         json.dump({"model": {"type": "BPE", "vocab": vocab, "merges": ["t0 t1"]},
                    "added_tokens": [{"id": 0, "content": "<|endoftext|>", "special": True}]}, f)
@@ -671,14 +675,10 @@ def int4_checkpoint(dirpath, family="awq", group=64, g_idx=None, drop=None, extr
         json.dump({"bos_token": "<|endoftext|>", "eos_token": "<|endoftext|>",
                    "add_bos_token": False, "chat_template": "{{ messages }}"}, f)
     with open(os.path.join(dirpath, "config.json"), "w") as f:
-        config = {"architectures": ["Qwen3ForCausalLM"], "num_hidden_layers": 1, "hidden_size": I4H,
+        json.dump({"architectures": ["Qwen3ForCausalLM"], "num_hidden_layers": 1, "hidden_size": I4H,
                    "num_attention_heads": I4HEADS, "num_key_value_heads": I4KV, "head_dim": I4HD,
                    "intermediate_size": I4FFN, "rms_norm_eps": 1e-05, "rope_theta": 10000.0,
-                   "max_position_embeddings": 64, "vocab_size": I4V}
-        if family != "dense":
-            config["quantization_config"] = {"quant_method": family, "bits": 4, "group_size": group,
-                                             "zero_point": True}
-        json.dump(config, f)
+                   "max_position_embeddings": 64, "vocab_size": I4V, **quantization}, f)
 
 
 def _pack_gptq(codes, in_n, out_n):

@@ -14,18 +14,17 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 """Exercise packed HF checkpoints through the real CPU route, including a warm cache."""
+import argparse
 import json
 import math
 import os
 from pathlib import Path
-import sys
 import tempfile
-
-from embed_server_test import Serve, post
-from hf2gguf_convert_test import int4_checkpoint
 
 
 def serve(binary, model, warm=False):
+    from embed_server_test import Serve, post
+
     server = Serve(binary, str(model), ["--ctx-size", "128"], str(model) + ".log")
     try:
         log = server.log_text()
@@ -51,6 +50,8 @@ def serve(binary, model, warm=False):
 
 
 def main(binary):
+    from hf2gguf_convert_test import int4_checkpoint
+
     with tempfile.TemporaryDirectory() as work:
         root = Path(work)
         os.environ["ONEBIT_Q4NX_CACHE"] = str(root / "cache")
@@ -70,4 +71,6 @@ def main(binary):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1])
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary", help="path to the 1bit executable with embedded server support")
+    main(parser.parse_args().binary)

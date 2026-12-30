@@ -5083,6 +5083,7 @@ if(ONEBIT_NPU_HOST AND NOT ONEBIT_NPU AND NOT WIN32 AND Python3_Interpreter_FOUN
     add_test(NAME qwen4_batch
              COMMAND $<TARGET_FILE:qwen4_batch_test>)
     set_tests_properties(qwen4_batch PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 900)
+    add_dependencies(onebit qwen4_host_step_test qwen4_hc_regression_test qwen4_batch_test)
     # direction B (tools/ci/ci_targets_check.py): ci.yml's --target list is a workflow file no lane can patch; the
     # documented hook is the one onebit_npu_forward_syntax uses.
     add_dependencies(onebit batch_check_state_test)

@@ -32,6 +32,7 @@ Where the bytes come from, and why it differs per type:
 
     python3 tests/golden/q4nx_dequant/make_golden.py     # rewrites the files next to this one
 """
+import argparse
 import os
 import sys
 
@@ -46,6 +47,7 @@ def _dtype_traits(gguf):
 
 
 def main():
+    argparse.ArgumentParser(description=__doc__).parse_args()
     sys.path.insert(0, os.path.join(HERE, "..", "..", "..", "third_party", "llama.cpp", "gguf-py"))
     import gguf
     from gguf.quants import quantize, dequantize

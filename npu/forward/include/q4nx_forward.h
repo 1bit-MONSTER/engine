@@ -324,6 +324,19 @@ private:
     bool host_gemm_ = false;
     // qwen4 experiment lane (Q4NX_QWEN4_EXPERIMENT=1): HC stream count, 0 off.
     int hc_ = 0;
+    // qwen4 HC host-float residual state (Q4NX_QWEN4_HC=1), one per open forward:
+    //   hc_cur_[l]  [hc*H] the streams entering layer l (the hc_init copies of the embedding for l=0)
+    //   hc_res_[l]  [hc*H] the residual the layer's HC mixers read (updated after attn and ffn)
+    // Per-layer HC weights decoded once at load, row-major [hc][H]/[R][hc*H]/[hc*H][R]/[hc][hc*H].
+    struct HcLayer { std::vector<float> norm, down, up, inject; HcLayer ffn; };
+    std::vector<HcLayer> hc_w_;
+    std::vector<std::vector<float>> hc_cur_;         // [l] the streams entering layer l ([hc*H])
+    std::vector<std::vector<float>> hc_inject_;      // [l] inject of the last attn mixer ([hc])
+    std::vector<float> hc_head_norm_, hc_head_down_, hc_head_up_;  // head mixer (output norm)
+    bool load_hc_weights();
+    bool hc_mix_layer(int l, const char* which, const std::vector<float>& res,
+                      std::vector<float>& mixed, std::vector<float>& inject);
+    bool step_impl_qwen4(int token, int pos, std::vector<float>& logits);
     // NPU_INFER_HOST_GEMM=i8 (engine#1808): the host arm accumulates int8 x int4 in EXACT int32, which is
     // the only arm a kernel family can be bit-exact against -- f32 cannot match an int8 device by
     // construction. It cannot see a wrong weight layout (the f32 arm covers that); it can see a wrong

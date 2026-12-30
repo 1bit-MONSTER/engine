@@ -46,14 +46,14 @@ class GGUF:
                     if keep:
                         return string()
                     f.seek(read("Q"), 1)
-                    return
+                    return None
                 if kind == 9:
                     subtype, n = read("I"), read("Q")
                     if keep:
                         return [value(subtype) for _ in range(n)]
                     for _ in range(n):
                         value(subtype, False)
-                    return
+                    return None
                 return read("BbHhIif?xxQqd"[kind])  # 8 and 9 handled above
 
             if f.read(4) != b"GGUF" or read("I") not in (2, 3):

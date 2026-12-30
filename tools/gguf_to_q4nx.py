@@ -75,7 +75,6 @@ from gguf.quants import dequantize
 
 from q4nx_pack import (COLS, GROUP, Q8, ROWS, TILE, bf16_bits, f16, from_bf16,  # noqa: F401
                        quantize_q4_1, quantize_q8, tiles, tiles_q8, untile, untile_q8)
-import ciru_c1
 
 
 # --- C1_G16 (ggml types 45/46): the CIRU trunk's 4-bit codebook rows ---
@@ -250,6 +249,8 @@ QWEN4 = {
     "nextn.hc_head_down": "nextn.hc_head.input_mix_weight_down",
     "nextn.hc_head_up": "nextn.hc_head.input_mix_weight_up",
 }
+BASE_LAYER = LAYER.copy()
+BASE_TOP = TOP.copy()
 LAYER.update(QWEN4)
 TOP["output_hc_norm"] = "model.output_hyper_connection.hc_norm"
 TOP["output_hc_down"] = "model.output_hyper_connection.input_mix_weight_down"
@@ -258,17 +259,19 @@ TOP["per_layer_token_embd"] = "model.per_layer_token_embd"
 ROUTER = {"ffn_gate_inp", "ffn_gate_inp_shexp"}
 
 
-def hf_name(name):
+def hf_name(name, arch=None):
+    # Direct callers use the full name table. Qwen3.5 uses a separate converter.
+    layers, top = (BASE_LAYER, BASE_TOP) if arch == "qwen35" else (LAYER, TOP)
     base, _, suffix = name.rpartition(".")
     if base.startswith("blk."):
         bits = base.split(".", 2)
         # blk.N.ssm_a has no suffix, so its base is "blk.N": that is an unnamed tensor too, not a crash
-        if len(bits) < 3 or bits[2] not in LAYER:
+        if len(bits) < 3 or bits[2] not in layers:
             raise SystemExit(f"no Q4NX name for {name}")
-        return f"model.layers.{bits[1]}.{LAYER[bits[2]]}.{suffix}"
-    if base not in TOP:
+        return f"model.layers.{bits[1]}.{layers[bits[2]]}.{suffix}"
+    if base not in top:
         raise SystemExit(f"no Q4NX name for {name}")
-    return f"{TOP[base]}.{suffix}"
+    return f"{top[base]}.{suffix}"
 
 
 # Where a GGUF this converter cannot name goes instead.
@@ -309,18 +312,18 @@ def refuse_unnamed(r):
     message then reads like one missing table row when the whole layer family is missing.
     """
     kinds = {}
+    arch = field(r, "general.architecture")
     for t in r.tensors:
         if t.name.endswith((".c1_rows", ".c1_table")):
             continue
         try:
-            hf_name(t.name)
+            hf_name(t.name, arch)
         except SystemExit:
             kind = re.sub(r"^blk\.\d+\.", "blk.N.", t.name)
             kinds.setdefault(kind, [0, t.name])[0] += 1
     if not kinds:
         return
     first = next(iter(kinds.values()))[1]
-    arch = field(r, "general.architecture")
     listing = ", ".join(f"{k} x{n}" for k, (n, _) in kinds.items())
     hint = OTHER_CONVERTER.get(str(arch))
     raise SystemExit(

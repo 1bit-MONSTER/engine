@@ -98,8 +98,6 @@ def q8_gguf_tensor(path, name):
 
 def pack(model, ple, out=None):
     out = out or model + ".ple"
-    with open(ple, "rb") as pf:
-        hdr_in = None
     raw, dims = q8_gguf_tensor(ple, "per_layer_token_embd.weight")
     if dims[0] != 128:
         raise SystemExit(f"unexpected table dims {dims} (row width must be 128)")

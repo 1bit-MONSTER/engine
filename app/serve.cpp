@@ -96,7 +96,6 @@
 #include "pm.h"
 #include "laya_checkpoint.h"
 #include "loom_route.h"
-#include <sys/statvfs.h>  // `1bit models plan` measures the data partition instead of trusting a number in a flag
 #include "loom_community.h"  // untested community Loom cards behind --allow-untested (engine#3840)
 #include "models_plan.h"     // what goes on the stick and whether it fits (engine#3868, part 2)
 #include "loom_community_default.h"  // generated from registry/loom-community.json
@@ -5528,22 +5527,22 @@ int run_models(int argc, char** argv) {
         // The partition is measured, not assumed (engine#3868 acceptance 1: "the plan is computed against real free
         // space"). A caller that knows better - an image build about to create the partition - passes the numbers.
         if (!data_given || !used_given) {
-            struct statvfs st = {};
-            const std::string probe = models_dir.empty() ? "/" : models_dir;
-            if (::statvfs(probe.c_str(), &st) != 0) {
-                // the models dir may not exist yet on a fresh stick: measure its parent instead of refusing
-                std::string parent = probe;
-                while (parent.size() > 1 && parent.back() != '/') parent.pop_back();
-                if (!parent.empty() && parent != probe && ::statvfs(parent.c_str(), &st) == 0) {
-                    // fall through with the parent's numbers
-                } else {
-                    std::fprintf(stderr, "1bit models plan: cannot measure %s; pass --data-mb and --used-mb\n", probe.c_str());
-                    return 1;
-                }
+            const std::filesystem::path probe = models_dir.empty() ? "/" : models_dir;
+            std::error_code ec;
+            auto space = std::filesystem::space(probe, ec);
+            if (ec) {
+                // A fresh installation may not have created the models directory yet.
+                auto parent = probe;
+                while (!parent.has_filename() && parent != parent.root_path()) parent = parent.parent_path();
+                parent = parent.parent_path();
+                space = std::filesystem::space(parent.empty() ? "." : parent, ec);
             }
-            const uint64_t unit = uint64_t(st.f_frsize ? st.f_frsize : st.f_bsize);
-            const uint64_t total_mb = unit ? (uint64_t(st.f_blocks) * unit) / loom::kMiB : 0;
-            const uint64_t avail_mb = unit ? (uint64_t(st.f_bavail) * unit) / loom::kMiB : 0;
+            if (ec || space.capacity == uintmax_t(-1) || space.available == uintmax_t(-1)) {
+                std::fprintf(stderr, "1bit models plan: cannot measure %s; pass --data-mb and --used-mb\n", probe.string().c_str());
+                return 1;
+            }
+            const uint64_t total_mb = space.capacity / loom::kMiB;
+            const uint64_t avail_mb = space.available / loom::kMiB;
             if (!data_given) data_mb = total_mb;
             if (!used_given) used_mb = total_mb > avail_mb ? total_mb - avail_mb : 0;
         }

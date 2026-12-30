@@ -546,74 +546,73 @@ def pack(args):
     table, off, done = {}, 0, 0
     out_path = os.path.join(args.out, "model.q4nx")
     tmp_path = out_path + ".tmp"
-    body = open(tmp_path, "wb")
-    body.write(b"\0" * 16)          # 8-byte header length + at least 8 bytes of header, patched at the end
+    with open(tmp_path, "wb") as body:
+        body.write(b"\0" * 16)          # 8-byte header length + at least 8 bytes of header, patched at the end
 
-    def emit(name, data, dtype, shape):
-        nonlocal off
-        # write each tensor as it is produced: a 20 GB pack must not need 20 GB of RAM
-        arr = np.asarray(data)
-        pad = (-off) % 64
-        if pad:
-            body.write(b"\0" * pad)
-            off += pad
-        table[name] = {"dtype": dtype, "shape": list(shape), "data_offsets": [off, off + arr.nbytes]}
-        body.write(arr.tobytes())
-        off += arr.nbytes
+        def emit(name, data, dtype, shape):
+            nonlocal off
+            # write each tensor as it is produced: a 20 GB pack must not need 20 GB of RAM
+            arr = np.asarray(data)
+            pad = (-off) % 64
+            if pad:
+                body.write(b"\0" * pad)
+                off += pad
+            table[name] = {"dtype": dtype, "shape": list(shape), "data_offsets": [off, off + arr.nbytes]}
+            body.write(arr.tobytes())
+            off += arr.nbytes
 
-    for src, dst, kind, full, g in plan(NL, FAI):
-        dims = GB.tensors[src][0]
-        N = int(dims[1]) if len(dims) > 1 else 1
-        K = int(dims[0])
-        if kind == "c1":
-            d = c1_tiles(GB, src)
-            emit(dst, d, "I8", d.shape)
-        elif kind == "tiles":
-            codes, scale, zero = GB.q4(src)
-            idx = reorder_idx(g, full, N, hd_g, hd_a)
-            if idx is not None:
-                codes, scale, zero = row_gather(codes, scale, zero, idx)
-            elif g == "ssm_out" and REORDER:
-                # ssm_out is [H][value_dim]: the value-head blocks are COLUMNS here, and the
-                # forward reads its input in HF head order (src = h / rep), so the columns are
-                # gathered with head_perm the way qwen35_to_q4nx.py does.
-                codes, scale, zero = col_gather(codes, scale, zero, hd_g, 0)
-            d = tile_q4_1(codes, scale, zero)
-            emit(dst, d, "I8", d.shape)
-        elif kind == "q8":
-            w = GB.f32(src).reshape(N, K)
-            pad = np.zeros(((N + ROWS - 1) // ROWS * ROWS, K), np.float32)
-            pad[:N] = w[head_perm()] if REORDER else w
-            d = tile_q8(pad)
-            emit(dst, d, "I8", d.shape)
-        elif kind == "conv1d":
-            ck, cd = int(dims[0]), int(dims[1])
-            m = GB.f32(src).reshape(cd, ck).T.copy()
-            if REORDER:
-                m = m[:, np.concatenate([np.arange(2 * NKH * hd_g),
-                                         perm_cols(NVH, hd_g, 2 * NKH * hd_g)])]
-            emit(dst, bf16_bits(m.reshape(-1)), "BF16", [m.size])
-        elif kind == "f32":
-            v = GB.f32(src)
-            emit(dst, (v[head_perm()] if REORDER else v).astype("<f4"), "F32", [v.size])
-        elif kind == "ple_table":
-            # the n-gram table: store as F32 (the forward reads F32/BF16); read via GB.f32
-            v = GB.f32(src)
-            emit(dst, np.asarray(v, dtype="<f4"), "F32", [int(np.prod(v.shape)) if v.ndim else 1])
-        elif kind == "i64":
-            v = GB.i64(src)
-            emit(dst, np.asarray(v, dtype="<i8"), "I64", [int(v.size)])
-        else:
-            v = GB.f32(src)
-            emit(dst, bf16_bits(v), "BF16", [v.size])
-        done += 1
-        if done % 100 == 0:
-            print(f"  {done} tensors, {off / 1e9:.2f} GB", flush=True)
+        for src, dst, kind, full, g in plan(NL, FAI):
+            dims = GB.tensors[src][0]
+            N = int(dims[1]) if len(dims) > 1 else 1
+            K = int(dims[0])
+            if kind == "c1":
+                d = c1_tiles(GB, src)
+                emit(dst, d, "I8", d.shape)
+            elif kind == "tiles":
+                codes, scale, zero = GB.q4(src)
+                idx = reorder_idx(g, full, N, hd_g, hd_a)
+                if idx is not None:
+                    codes, scale, zero = row_gather(codes, scale, zero, idx)
+                elif g == "ssm_out" and REORDER:
+                    # ssm_out is [H][value_dim]: the value-head blocks are COLUMNS here, and the
+                    # forward reads its input in HF head order (src = h / rep), so the columns are
+                    # gathered with head_perm the way qwen35_to_q4nx.py does.
+                    codes, scale, zero = col_gather(codes, scale, zero, hd_g, 0)
+                d = tile_q4_1(codes, scale, zero)
+                emit(dst, d, "I8", d.shape)
+            elif kind == "q8":
+                w = GB.f32(src).reshape(N, K)
+                pad = np.zeros(((N + ROWS - 1) // ROWS * ROWS, K), np.float32)
+                pad[:N] = w[head_perm()] if REORDER else w
+                d = tile_q8(pad)
+                emit(dst, d, "I8", d.shape)
+            elif kind == "conv1d":
+                ck, cd = int(dims[0]), int(dims[1])
+                m = GB.f32(src).reshape(cd, ck).T.copy()
+                if REORDER:
+                    m = m[:, np.concatenate([np.arange(2 * NKH * hd_g),
+                                             perm_cols(NVH, hd_g, 2 * NKH * hd_g)])]
+                emit(dst, bf16_bits(m.reshape(-1)), "BF16", [m.size])
+            elif kind == "f32":
+                v = GB.f32(src)
+                emit(dst, (v[head_perm()] if REORDER else v).astype("<f4"), "F32", [v.size])
+            elif kind == "ple_table":
+                # the n-gram table: store as F32 (the forward reads F32/BF16); read via GB.f32
+                v = GB.f32(src)
+                emit(dst, np.asarray(v, dtype="<f4"), "F32", [int(np.prod(v.shape)) if v.ndim else 1])
+            elif kind == "i64":
+                v = GB.i64(src)
+                emit(dst, np.asarray(v, dtype="<i8"), "I64", [int(v.size)])
+            else:
+                v = GB.f32(src)
+                emit(dst, bf16_bits(v), "BF16", [v.size])
+            done += 1
+            if done % 100 == 0:
+                print(f"  {done} tensors, {off / 1e9:.2f} GB", flush=True)
 
-    table["__metadata__"] = {"format": "q4nx", "source": os.path.basename(GB.path),
-                             "converter": "qwen4exp_to_q4nx.py",
-                             "partial": True, "skipped": sorted(SKIPPED)}
-    body.close()
+        table["__metadata__"] = {"format": "q4nx", "source": os.path.basename(GB.path),
+                                 "converter": "qwen4exp_to_q4nx.py",
+                                 "partial": True, "skipped": sorted(SKIPPED)}
     header = json.dumps(table, separators=(",", ":")).encode()
     header += b" " * ((-len(header)) % 64)
     # The body starts at file offset 16 in the temp file; the final header may be longer than 8

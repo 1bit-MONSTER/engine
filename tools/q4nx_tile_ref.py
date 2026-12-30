@@ -103,7 +103,8 @@ KINDS = {"q4_1": (q4_1, 5120), "q4k": (q4k, 4736), "q8": (q8, 8704), "q4s": (q4s
 
 def read_tile(path, kind):
     fn, size = KINDS[kind]
-    raw = open(path, "rb").read()
+    with open(path, "rb") as f:
+        raw = f.read()
     if len(raw) != size:
         raise ValueError(f"{path}: {len(raw)} B, expected {size} B for a {kind} tile")
     return fn(raw)

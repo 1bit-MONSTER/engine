@@ -23,7 +23,6 @@ gguf.quants where an oracle exists.
 """
 import os
 import re
-import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SRC = os.path.join(HERE, "..", "third_party", "llama.cpp", "ggml", "src", "ggml-common.h")
@@ -45,7 +44,8 @@ HEADER = """// Copyright 2026 bong-water-water-bong
 """
 
 def main():
-    src = open(SRC).read()
+    with open(SRC) as f:
+        src = f.read()
     start = src.index("GGML_TABLE_BEGIN(uint8_t, kmask_iq2xs, 8)")
     iq1s = src.index("GGML_TABLE_BEGIN(uint64_t, iq1s_grid, NGRID_IQ1S)")
     end = src.index("\n", src.index("GGML_TABLE_END()", iq1s)) + 1

@@ -1869,6 +1869,8 @@ add_python_test(tool_selftest_amdxdna_tdr_report ${CMAKE_SOURCE_DIR}/tools/amdxd
 # value-head permutation), and a pack + verify of a small qwen35 GGUF the test writes itself, with the three inputs it
 # has to refuse. numpy only: no gguf package, no model, no device.
 add_python_test(tool_selftest_qwen35_to_q4nx ${CMAKE_SOURCE_DIR}/tools/qwen35_to_q4nx.py selftest)
+add_python_test(tool_selftest_qwen4_c1 ${CMAKE_SOURCE_DIR}/tools/qwen4_c1_dequant.py --self-test)
+add_python_test(tool_selftest_qwen4exp_to_q4nx ${CMAKE_SOURCE_DIR}/tools/qwen4exp_to_q4nx.py selftest)
 # tools/patchstack/: manifest validator, tree-proof verifier and replay for the nightly canary.
 # The unittest file creates tiny temporary git repositories; no network, no device, no fork checkout.
 add_python_test(patchstack_self ${CMAKE_SOURCE_DIR}/tools/patchstack/tests/test_patchstack.py)

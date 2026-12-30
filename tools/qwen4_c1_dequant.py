@@ -102,7 +102,9 @@ def check_expert(raw, rows, table, decoded):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("gguf", nargs="?")
+    inputs = parser.add_mutually_exclusive_group()
+    inputs.add_argument("gguf", nargs="?")
+    inputs.add_argument("--self-test", action="store_true", help="run the synthetic round-trip checks only")
     parser.add_argument("--tensor", default="blk.0.ffn_gate_exps.weight")
     args = parser.parse_args()
     selftest()

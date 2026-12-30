@@ -694,6 +694,7 @@ for is the HSA runtime: `stage_package` resolves the pinned toolchain itself wit
    `changes.json`, and `gh release create` publishes it all — **only with `WEEKLY_PUBLISH=1`**: naming the
    `release` stage writes the notes and `SHA256SUMS` and then refuses, because a bare `weekly.sh` runs every
    stage and nothing about typing `release` says "and put it on the internet".
+   Tags ending in `-rc<N>` publish as GitHub pre-releases and leave the latest stable release in place.
 
 `WEEKLY_DRY_RUN=1` merges and publishes nothing; stages can be run one at a time
 (`scripts/weekly.sh ~/.cache/1bit-weekly build test`). Publishing takes both: `WEEKLY_PUBLISH=1`. The two

@@ -538,6 +538,8 @@ for cls, mid in (
     # Liwet's router and nanoGPT's GPT is not GPT-2 under another name.
     ("IndonesianChatLM", "fadhilahkhairogi/Liwet-400M-A188M-id-chat"),
     ("GPT", "learner-subodh/Delivery-Rider-Assistant-SLM"),
+    # engine #4985. The Rootformer adapter requires its own session state on top of Qwen4.
+    ("Qwen4RootformerAdapterV3", "enver/rootformer-qwen4-35b-a3b"),
     # DeepseekV41ForCausalLM used to be here (issue #522, reviewed report-only, "needs real
     # support: engram + candidate blocks"). Since pin 5e6388a5a it is *mapped* - the fork ships
     # the deepseek41 architecture - so it is asserted below as covered, not as report-only.

@@ -49,7 +49,7 @@ and the files we re-hosted are the old ones. This tool closes that gap (docs/mod
 
 Exit codes: 0 nothing moved (or the requested output was printed), 1 a pin moved or the requested
 --pr-body repo did not move, 2 usage or --check could read no pin at all, 3 --self-test failed,
-4 --bump needs a human (the repo or a tracked file is gone upstream).
+4 --bump needs review (missing repo or file, or a shipped Loom route loses its pin).
 
 The workflow reads 4 as "skip this repo and say so", and any other non-zero as an unread upstream:
 a bump that did not happen because the Hub was down is not a clean day either.
@@ -851,6 +851,21 @@ def self_test() -> int:
         expect("--bump moved the commit", load(path)["pins"]["fake/moved"]["commit"], "new")
         expect("--bump took upstream's oid", load(path)["pins"]["fake/moved"]["files"]["tpl.gguf"]["oid"][:4] is not None, True)
 
+        # A changed GGUF can invalidate the exact bytes a shipped route was tested on.
+        fixture = os.path.join(d, "route-pins.json")
+        routes = os.path.join(d, "routes.json")
+        with open(routes, "w", encoding="utf-8") as fp:
+            json.dump({"routes": [{"id": "fixture", "match": {
+                "gguf_sha256": "a" * 64, "gguf_size": len(gguf)}}]}, fp)
+        before = {"pins": {"fake/moved": stale}}
+        save(fixture, before)
+        args = ["--bump", "fake/moved", "--pins", fixture]
+        expect("changing a routed GGUF requires review", main(args, routes_path=routes), 4)
+        expect("a refused bump leaves pins intact", load(fixture), before)
+        before["pins"]["fake/mirror"] = stale
+        save(fixture, before)
+        expect("identical bytes still pinned by a mirror", main(args, routes_path=routes), 0)
+
         # a repository the Hub answers 404 for is the answer, not a failed read: a delete, a rename and a
         # privatisation must not pass as a quiet day
         def fake_head_404(repo):
@@ -905,7 +920,7 @@ def self_test() -> int:
     return 3 if failures else 0
 
 
-def main(argv: list[str]) -> int:
+def main(argv: list[str], *, routes_path: str | None = None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--check", action="store_true")
     ap.add_argument("--pr-body", metavar="REPO")
@@ -975,7 +990,17 @@ def main(argv: list[str]) -> int:
                   + ", ".join(missing) + " — decide, then edit the pin", file=sys.stderr)
             return 4
         tpls = {p: remote_template(a.bump, now, p) for p in pin["files"]}
-        doc["pins"][a.bump] = entry(a.bump, sorted(pin["files"]), pin["used_for"], templates=tpls)
+        from loom_cards import check_routes
+        routes = load(routes_path or os.path.join(ROOT, "config", "loom-routes.json"))
+        # Custom --pins files may contain only a subset of the catalogue.
+        existing = set(check_routes(routes, doc["pins"]))
+        doc["pins"][a.bump] = entry(a.bump, sorted(pin["files"]), pin["used_for"],
+                                    templates=tpls, commit=now)
+        broken = set(check_routes(routes, doc["pins"])) - existing
+        if broken:
+            for error in sorted(broken):
+                print(f"pin_watch: {a.bump}: {error}. Requalify the route before updating.", file=sys.stderr)
+            return 4
         save(a.pins, doc)
         print(f"pin_watch: {a.bump} pinned at {doc['pins'][a.bump]['commit'][:8]}")
         return 0

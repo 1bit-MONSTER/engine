@@ -56,15 +56,18 @@ def load_base(path: str) -> dict:
     """Read a llama-perplexity --kl-divergence-base `_logits_` file.
 
     Returns {"n_ctx", "n_vocab", "n_chunk", "tokens" (n_chunk lists of n_ctx ids),
-             "rows" (n_chunk lists of (scale, min_log_prob, codes tuple))}."""
+             "rows" (n_chunk lists of (scale, min_log_prob, uint16 codes))}."""
+    import numpy as np
     if not os.path.isfile(path):
         raise Bad(f"{path}: not a file")
     with open(path, "rb") as f:
         magic = f.read(8)
         if magic != b"_logits_":
             raise Bad(f"{path}: not a --kl-divergence-base file (magic {magic!r}, expected b'_logits_')")
-        (n_ctx,) = struct.unpack("<I", f.read(4))
-        n_vocab, n_chunk = struct.unpack("<ii", f.read(8))
+        header = f.read(12)
+        if len(header) != 12:
+            raise Bad(f"{path}: truncated header")
+        n_ctx, n_vocab, n_chunk = struct.unpack("<Iii", header)
         if n_ctx < 4 or n_vocab <= 0 or n_chunk <= 0:
             raise Bad(f"{path}: bad header n_ctx={n_ctx} n_vocab={n_vocab} n_chunk={n_chunk}")
         raw_tokens = f.read(4 * n_ctx * n_chunk)
@@ -81,7 +84,11 @@ def load_base(path: str) -> dict:
                 if len(entry) != 2 * nv:
                     raise Bad(f"{path}: truncated base log-probs in chunk {c}")
                 scale, min_lp = struct.unpack("<ff", entry[:8])
-                codes = struct.unpack(f"<{n_vocab}H", entry[8:8 + 2 * n_vocab])
+                if not math.isfinite(scale) or not math.isfinite(min_lp):
+                    raise Bad(f"{path}: non-finite base parameters in chunk {c}")
+                # A 16 x 512 Qwen4 base has over a billion codes. Keep their
+                # packed representation instead of allocating Python integers.
+                codes = np.frombuffer(entry, dtype="<u2", count=n_vocab, offset=8)
                 chunk_rows.append((scale, min_lp, codes))
             rows.append(chunk_rows)
     return {"n_ctx": n_ctx, "n_vocab": n_vocab, "n_chunk": n_chunk,
@@ -89,7 +96,8 @@ def load_base(path: str) -> dict:
             "rows": rows}
 
 
-def load_row(path: str, n_vocab: int) -> list[float]:
+def load_row(path: str, n_vocab: int):
+    import numpy as np
     if not os.path.isfile(path):
         raise Bad(f"{path}: missing row logits")
     with open(path, "rb") as f:
@@ -99,10 +107,13 @@ def load_row(path: str, n_vocab: int) -> list[float]:
     n = len(raw) // 4
     if n < n_vocab:
         raise Bad(f"{path}: {n} floats, fewer than the reference vocabulary {n_vocab}")
-    return list(struct.unpack(f"<{n}f", raw[:4 * n_vocab]))
+    row = np.frombuffer(raw, dtype="<f4", count=n_vocab)
+    if not np.isfinite(row).all():
+        raise Bad(f"{path}: non-finite logit inside the reference vocabulary")
+    return row
 
 
-def score_position(logits: list[float], scale: float, min_lp: float, codes) -> tuple[float, bool]:
+def score_position(logits, scale: float, min_lp: float, codes) -> tuple[float, bool]:
     """One position: (KL(base||model), same_top). Identical arithmetic to llama-perplexity's
     log_softmax()/kl_divergence() for the base-probability side (float32 p_base = expf(logp_base),
     p_base > -16f cutoff, double sum)."""
@@ -227,6 +238,20 @@ def self_test() -> int:
         check(r["positions"] == n_pos, f"score counts {n_pos} positions")
         check(r["same_top_pct"] == 100.0, "identical distributions -> same-top-1 100 %")
         check(abs(r["mean_kld"]) < 1e-2, "identical distributions -> mean KLD ~ 0 (base is quantised, so a hair either side)")
+        # A padded head can expose more output lanes than the tokenizer.
+        # Ignore the extra columns even when they would win argmax.
+        row_path = os.path.join(cdir, "row_4.bin")
+        with open(row_path, "ab") as f:
+            f.write(struct.pack("<ff", 1000, float("nan")))
+        check(score(base, [cdir]) == r, "vocabulary padding does not affect any metric")
+        for value in (float("nan"), float("inf"), -float("inf")):
+            with open(row_path, "wb") as f:
+                f.write(struct.pack(f"<{n_vocab}f", value, *logits[1:]))
+            try:
+                score(base, [cdir])
+                check(False, f"invalid logit {value} accepted")
+            except Bad as e:
+                check("non-finite" in str(e), f"invalid logit {value} rejected")
         # wrong argmax: make token 2 the model's top; same-top drops to 0
         for k in range(n_pos):
             p = n_ctx // 2 + k
@@ -246,6 +271,21 @@ def self_test() -> int:
             check(False, "short row refused")
         except Bad as e:
             check("fewer than the reference vocabulary" in str(e), "a short row is refused with its reason")
+        with open(base_path, "r+b") as f:
+            f.seek(20 + 4 * n_ctx)
+            f.write(struct.pack("<f", float("nan")))
+        try:
+            load_base(base_path)
+            check(False, "invalid base parameters accepted")
+        except Bad as e:
+            check("non-finite" in str(e), "invalid base parameters rejected")
+        with open(base_path, "wb") as f:
+            f.write(b"_logits_")
+        try:
+            load_base(base_path)
+            check(False, "short header accepted")
+        except Bad as e:
+            check("truncated header" in str(e), "short header rejected")
     print(f"{ok} passed, {fail} failed")
     return 1 if fail else 0
 

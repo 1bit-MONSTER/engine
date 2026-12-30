@@ -29,7 +29,7 @@ only worth having if it fires, so this drives it the way a reviewer would want i
   4. a status this tool never writes (a typo, a hand edit) is rc 2, cannot tell, not a pass;
   5. a missing baseline is rc 2 -- a gate that cannot look must not look green;
   6. `--check` does not touch the network (it runs behind a dead proxy and still answers);
-  7. the 81 `loom` + `llamacpp-hrx` entries are all resolved to a file, and the per-recipe counts are the
+  7. the 160 `loom` + `llamacpp-hrx` entries are all resolved to a file, and the per-recipe counts are the
      catalogue's -- a claim about Lemonade that would otherwise drift silently;
   8. every measured below-bar catalogue row (Qwen3-1.7B-NPU, Qwen4-35B, Qwen3.8-Flash-Next-Halogen,
      Qwen3.6-35B-A3B-Strata, ZAYA1-8B, nomic-embed-text-v1, jina-reranker-v1-tiny-en, and the
@@ -113,7 +113,26 @@ def main():
     check_that(set(entries) <= set(base.get("entries") or {}),
                "arm 1: the baseline covers every recorded entry")
 
-    # arm 7: the claim the owner asked about -- the 85 loom + llamacpp-hrx entries, and their counts
+    # resolve_entry copies the source recipe. A partial refresh can otherwise leave
+    # two different routes for the same model even when the baseline is green.
+    drift = sorted(k for k in entries.keys() | models.keys()
+                   if k not in entries or k not in models
+                   or entries[k].get("recipe") != (models[k].get("recipe") or ""))
+    check_that(not drift, f"arm 1: source models and resolved recipes agree (drift: {drift[:5]})")
+
+    # An internally consistent snapshot can still promote a parked model. Check
+    # the parked set independently of the HRX count, which misses swaps.
+    parked = {k for k, v in models.items() if v.get("hrx_status") == "refused (parked)"}
+    check_that(parked == {"Gemma-4-31B-it-MTP-GGUF", "gpt-oss-120b-mxfp-GGUF"},
+               f"arm 1: both refusals at cd4ff3f9 are recorded (found {sorted(parked)})")
+    check_that(all(models[k].get("hrx_reason") and models[k]["recipe"] == "llamacpp" for k in parked),
+               "arm 1: parked models retain their reason and stay off HRX")
+    for k in ("Cogito-v2-llama-109B-MoE-GGUF", "Cogito-v2-llama-109B-MoE-1bit"):
+        row = models.get(k, {})
+        check_that(row.get("labels") == ["chat"] and not row.get("mmproj"),
+                   f"arm 1: {k} is text-only without a projector")
+
+    # arm 7: every supported Loom or HRX entry resolves to a file
     loom = [k for k, v in entries.items() if v.get("recipe") == "loom"]
     hrx = [k for k, v in entries.items() if v.get("recipe") == "llamacpp-hrx"]
     # 52 -> 53 at the ddd944da refresh (engine#3811): + Qwen4-35B-A3B-Loom, nothing removed
@@ -121,7 +140,8 @@ def main():
     check_that(len(loom) == 56, f"arm 7: the snapshot holds 56 loom entries (found {len(loom)})")
     # 29 -> 102 at the aeeea1fc47c7 refresh (fork v2026.51.5): the fork catalogue now carries 102 llamacpp-hrx rows
     # 102 -> 103 at the 861b88bf750c refresh (#4617): Qwen2.5-VL-7B-Instruct-GGUF returned to llamacpp-hrx
-    check_that(len(hrx) == 103, f"arm 7: the snapshot holds 103 llamacpp-hrx entries (found {len(hrx)})")
+    # cd4ff3f9 adds three Qwen HRX routes and parks two refused models.
+    check_that(len(hrx) == 104, f"arm 7: the snapshot holds 104 llamacpp-hrx entries (found {len(hrx)})")
     unresolved = [k for k in loom + hrx if not entries[k].get("file") and entries[k].get("status") == "supported"]
     check_that(not unresolved, f"arm 7: every supported loom/hrx entry names the file it was read from "
                                f"(unresolved: {unresolved[:3]})")

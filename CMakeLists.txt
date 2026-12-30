@@ -609,6 +609,8 @@ if(ONEBIT_LLAMA_INPROC)
         target_compile_definitions(onebit PRIVATE ONEBIT_LLAMA_HRX_DL=1)
     endif()
     message(STATUS "ONEBIT_LLAMA_INPROC=ON — llama/ggml (CPU) linked into 1bit; HRX is not (engine#3848)")
+else()
+    target_sources(onebit PRIVATE app/module_file.cpp app/llama_backends_disabled.cpp)
 endif()
 
 # engine#3848 item 1 and engine#3864 build against ONE ggml, and it has to be the fork's.
@@ -2127,6 +2129,7 @@ add_test(NAME hw_gate_both_reap COMMAND bash ${CMAKE_SOURCE_DIR}/tests/hw_gate_b
 
 
 # The real scripts/ci-runner-health.sh and weekly.sh's preflight_runner_units() against a stub systemctl; no systemd.
+add_test(NAME weekly_release_channel COMMAND bash ${CMAKE_SOURCE_DIR}/tests/weekly_release_channel_test.sh)
 add_test(NAME weekly_runner_preflight COMMAND ${CMAKE_SOURCE_DIR}/tests/weekly_runner_preflight_test.sh)
 # engine#3287: three package_checks rows (NPU set count, AIE kernels vs the host-ELF rule, private names as whole words)
 # on miniature tarballs; git + python3, no compiler, device or network
@@ -2214,6 +2217,12 @@ target_include_directories(reasoning_budget_field_test PRIVATE app)
 target_link_libraries(reasoning_budget_field_test PRIVATE nlohmann_json::nlohmann_json)
 add_test(NAME reasoning_budget_field COMMAND reasoning_budget_field_test)
 add_dependencies(onebit reasoning_budget_field_test)
+
+add_executable(repetition_penalty_field_test tests/repetition_penalty_field_test.cpp)
+target_include_directories(repetition_penalty_field_test PRIVATE app)
+target_link_libraries(repetition_penalty_field_test PRIVATE nlohmann_json::nlohmann_json)
+add_test(NAME repetition_penalty_field COMMAND repetition_penalty_field_test)
+add_dependencies(onebit repetition_penalty_field_test)
 # The token-level reasoning-budget state machine for the NPU routes (app/reasoning_budget.h), mirroring the
 # vendored llama.cpp sampler's common/reasoning-budget.cpp decisions: forced closing-think-tag tokens.
 add_executable(reasoning_budget_test tests/reasoning_budget_test.cpp)

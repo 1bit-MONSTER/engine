@@ -30,6 +30,7 @@
 #include "think_split.h"
 #include "reasoning_budget.h"        // reasoning_budget_tokens, honoured on chat completions (forced close tag)
 #include "reasoning_budget_field.h"  // the request-field parsing and its 400s
+#include "repetition_penalty_field.h"
 #include "think_template.h"  // engine#2135: what enable_thinking can mean, read off the pack's template
 
 #include "generate.h"
@@ -215,6 +216,13 @@ void handle_generate(Engine& e, const httplib::Request& req, httplib::Response& 
         res.set_content(R"({"error":{"message":"request body is not JSON"}})", "application/json");
         return;
     }
+    const auto penalty = parse_repetition_penalty(body, e.default_penalty);
+    if (!penalty) {
+        res.status = 400;
+        res.set_content(R"({"error":{"message":"repetition_penalty must be a positive finite number"}})",
+                        "application/json");
+        return;
+    }
     // engine#3193: a private route's session generates its own tokens and cannot carry a tool grammar, so a
     // request with `tools`/`tool_choice` used to be answered as prose -- silently the wrong shape, where the
     // per-op forward emits a real tool_calls. Refused rather than ignored, like the over-context case below.
@@ -310,7 +318,7 @@ void handle_generate(Engine& e, const httplib::Request& req, httplib::Response& 
     }
     npu::GenerateOptions opt;
     opt.max_tokens = body.value("max_completion_tokens", body.value("max_tokens", 1024));
-    opt.repetition_penalty = body.value("repetition_penalty", e.default_penalty);
+    opt.repetition_penalty = *penalty;
     const bool stream = body.value("stream", false);
     // stream_options.include_usage: a last chunk with no choices carries the usage, as OpenAI's.
     const bool stream_usage = stream && body.contains("stream_options") && body["stream_options"].is_object() &&

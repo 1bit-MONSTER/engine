@@ -119,7 +119,6 @@ def pack(model, ple, out=None):
     hdr["model.per_layer_token_embd.weight"] = new_entry
     header = json.dumps(hdr, separators=(",", ":")).encode()
     header += b" " * ((-len(header)) % 64)
-    new_base = 8 + len(header)
 
     with open(out, "wb") as w, open(model, "rb") as r:
         w.write(struct.pack("<Q", len(header)))

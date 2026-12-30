@@ -50,7 +50,7 @@ bool Q4nxNpuForward::step_impl_qwen4(int token, int pos, std::vector<float>& log
     if (const char* dd = getenv("NPU_INFER_DUMP_DIR")) {
         char path[4096];
         std::snprintf(path, sizeof path, "%s/embed_t%d.f32", dd, pos);
-        if (FILE* f = std::fopen(path, "wb")) { std::fwrite(x.data(), 4, H, f); std::fclose(f); }
+        onebit::npu::write_residual_dump(path, x.data(), H, nullptr);
     }
     std::vector<float> res((size_t)NC * H);
     for (int s = 0; s < NC; s++)
@@ -67,14 +67,14 @@ bool Q4nxNpuForward::step_impl_qwen4(int token, int pos, std::vector<float>& log
         if (const char* dd = getenv("NPU_INFER_DUMP_DIR")) {
             char path[4096];
             std::snprintf(path, sizeof path, "%s/L%d_in_t%d.f32", dd, l, pos);
-            if (FILE* f = std::fopen(path, "wb")) { std::fwrite(res.data(), 4, res.size(), f); std::fclose(f); }
+            onebit::npu::write_residual_dump(path, res.data(), res.size(), nullptr);
         }
         // PLE: the n-gram hash embedding is added to the streams before the layer's attn mixer.
         if (!ple_add(l, token, pos, res)) return false;
         if (const char* dd = getenv("NPU_INFER_DUMP_DIR")) {
             char path[4096];
             std::snprintf(path, sizeof path, "%s/L%d_ple_t%d.f32", dd, l, pos);
-            if (FILE* f = std::fopen(path, "wb")) { std::fwrite(res.data(), 4, res.size(), f); std::fclose(f); }
+            onebit::npu::write_residual_dump(path, res.data(), res.size(), nullptr);
         }
 
         // ---- attention sub-layer ----
@@ -88,11 +88,11 @@ bool Q4nxNpuForward::step_impl_qwen4(int token, int pos, std::vector<float>& log
         if (const char* dd = getenv("NPU_INFER_DUMP_DIR")) {
             char path[4096];
             std::snprintf(path, sizeof path, "%s/L%d_mixed_a_t%d.f32", dd, l, pos);
-            if (FILE* f = std::fopen(path, "wb")) { std::fwrite(mixed.data(), 4, H, f); std::fclose(f); }
+            onebit::npu::write_residual_dump(path, mixed.data(), H, nullptr);
             std::snprintf(path, sizeof path, "%s/L%d_o_a_t%d.f32", dd, l, pos);
-            if (FILE* f = std::fopen(path, "wb")) { std::fwrite(o.data(), 4, H, f); std::fclose(f); }
+            onebit::npu::write_residual_dump(path, o.data(), H, nullptr);
             std::snprintf(path, sizeof path, "%s/L%d_inj_a_t%d.f32", dd, l, pos);
-            if (FILE* f = std::fopen(path, "wb")) { std::fwrite(inject.data(), 4, NC, f); std::fclose(f); }
+            onebit::npu::write_residual_dump(path, inject.data(), NC, nullptr);
         }
         q4nx::hc_combine(res.data(), NC, H, o.data(), inject.data());
 
@@ -131,9 +131,9 @@ bool Q4nxNpuForward::step_impl_qwen4(int token, int pos, std::vector<float>& log
             q4nx_stream_mean(res, NC, H, mean);
             char path[4096];
             std::snprintf(path, sizeof path, "%s/layer_%02d_out_t%d.f32", dd, l, pos);
-            if (FILE* f = std::fopen(path, "wb")) { std::fwrite(mean.data(), 4, H, f); std::fclose(f); }
+            onebit::npu::write_residual_dump(path, mean.data(), H, nullptr);
             std::snprintf(path, sizeof path, "%s/layer_%02d_hc_t%d.f32", dd, l, pos);
-            if (FILE* f = std::fopen(path, "wb")) { std::fwrite(res.data(), 4, (size_t)NC * H, f); std::fclose(f); }
+            onebit::npu::write_residual_dump(path, res.data(), (size_t)NC * H, nullptr);
         }
 
         if (getenv("NPU_INFER_NANCHECK")) {
@@ -160,9 +160,9 @@ bool Q4nxNpuForward::step_impl_qwen4(int token, int pos, std::vector<float>& log
     if (const char* dd = getenv("NPU_INFER_DUMP_DIR")) {
         char path[4096];
         std::snprintf(path, sizeof path, "%s/head_in_t%d.f32", dd, pos);
-        if (FILE* f = std::fopen(path, "wb")) { std::fwrite(x.data(), 4, H, f); std::fclose(f); }
+        onebit::npu::write_residual_dump(path, x.data(), H, nullptr);
         std::snprintf(path, sizeof path, "%s/logits_t%d.f32", dd, pos);
-        if (FILE* f = std::fopen(path, "wb")) { std::fwrite(logits.data(), 4, logits.size(), f); std::fclose(f); }
+        onebit::npu::write_residual_dump(path, logits.data(), logits.size(), nullptr);
     }
     return true;
 }

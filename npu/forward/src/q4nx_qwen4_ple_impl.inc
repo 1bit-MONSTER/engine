@@ -58,7 +58,7 @@ bool Q4nxNpuForward::load_ple_weights() {
         err_ = "Qwen4: invalid PLE configuration";
         return false;
     }
-    const size_t heads = (base.ngram - 1) * base.heads;
+    const size_t heads = static_cast<size_t>(base.ngram - 1) * base.heads;
     const size_t H = base.H, E = base.embed_dim;
 
     // These GGUF metadata arrays are not in Q4nxSemantic. Never round the

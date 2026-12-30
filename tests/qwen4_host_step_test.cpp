@@ -21,6 +21,7 @@
 // Prints, per token, the argmax and the top-3 logits, and the first residual's L2 norm, so a
 // reference dump (tools/qwen4_ref_dump.py logits.npy) can be compared by eye or a script.
 #include "q4nx_forward.h"
+#include "residual-dump.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -78,7 +79,7 @@ int main(int argc, char** argv) {
             if (!g.empty()) {
                 char path[4096];
                 std::snprintf(path, sizeof path, "%s/ple_gate_t%zu.f32", gd, i);
-                if (FILE* f = std::fopen(path, "wb")) { std::fwrite(g.data(), 4, g.size(), f); std::fclose(f); }
+                onebit::npu::write_residual_dump(path, g.data(), g.size(), nullptr);
             }
         }
         std::fflush(stdout);

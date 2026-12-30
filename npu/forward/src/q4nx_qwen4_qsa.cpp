@@ -28,7 +28,7 @@ static void norm_rope(const QsaState& s, float* x, const std::vector<float>& wei
     assert(weight.empty() || weight.size() == static_cast<size_t>(s.idx_dim));
     double sum = 0;
     for (int i = 0; i < s.idx_dim; ++i) {
-        sum += x[i] * x[i];
+        sum += static_cast<double>(x[i]) * x[i];
     }
     const float inv = 1.0f / std::sqrt(static_cast<float>(sum / s.idx_dim) + s.eps);
     for (int i = 0; i < s.idx_dim; ++i) {

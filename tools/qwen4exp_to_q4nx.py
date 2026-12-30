@@ -333,7 +333,6 @@ KIND = {"ssm_a": "f32", "ssm_dt": "f32", "ssm_conv1d": "conv1d", "ssm_alpha": "q
 def plan(nl, fai):
     """Every qwen4exp GGUF tensor -> its Q4NX name, or skipped with a reason (see skip())."""
     out = []
-    q4_moe = any(k == "blk.0.ffn_gate_inp.weight" or k == "blk.0.ffn_gate_exps.weight" for k in GB.tensors)
     for l in range(nl):
         full = (l % fai) == (fai - 1)
         fam = dict(COMMON)
@@ -629,7 +628,6 @@ def pack(args):
         f.seek(0, 2)
         size = f.tell()
         # slide the body [16, size) to [8 + len(header), ...) one chunk at a time, from the end
-        dst_base = 8 + len(header)
         chunk = 64 * 1024 * 1024
         pos = size
         while pos > 16:

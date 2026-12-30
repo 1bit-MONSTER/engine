@@ -30,6 +30,7 @@
  */
 #define _POSIX_C_SOURCE 200809L  /* mkdtemp */
 #include "q4nx_semantics.h"
+#include "file_create.h"
 
 #include <fcntl.h>
 #include <stdio.h>
@@ -51,7 +52,7 @@ static char* write_tmp_config(const char* text) {
     if (!dir) return NULL;
     static char path[512];
     snprintf(path, sizeof(path), "%s/config.json", dir);
-    FILE* f = fopen(path, "w");
+    FILE* f = onebit_fopen_private_wb(path);
     if (!f) return NULL;
     fputs(text, f);
     fclose(f);

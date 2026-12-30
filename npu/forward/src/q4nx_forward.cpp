@@ -3085,13 +3085,13 @@ bool Q4nxNpuForward::gdn_layer(int l, const std::vector<float>& xn,
     if (const char* dd = getenv("NPU_INFER_DUMP_DIR")) {
         char path[4096];
         std::snprintf(path, sizeof path, "%s/L%d_gdn_z.f32", dd, l);
-        if (FILE* f = std::fopen(path, "wb")) { std::fwrite(z.data(), 4, VD, f); std::fclose(f); }
+        onebit::npu::write_residual_dump(path, z.data(), VD, nullptr);
         std::snprintf(path, sizeof path, "%s/L%d_gdn_core.f32", dd, l);
-        if (FILE* f = std::fopen(path, "wb")) { std::fwrite(core.data(), 4, core.size(), f); std::fclose(f); }
+        onebit::npu::write_residual_dump(path, core.data(), core.size(), nullptr);
         std::snprintf(path, sizeof path, "%s/L%d_gdn_co.f32", dd, l);
-        if (FILE* f = std::fopen(path, "wb")) { std::fwrite(co.data(), 4, CD, f); std::fclose(f); }
+        onebit::npu::write_residual_dump(path, co.data(), CD, nullptr);
         std::snprintf(path, sizeof path, "%s/L%d_gdn_qkv.f32", dd, l);
-        if (FILE* f = std::fopen(path, "wb")) { std::fwrite(qkv.data(), 4, CD, f); std::fclose(f); }
+        onebit::npu::write_residual_dump(path, qkv.data(), CD, nullptr);
     }
     {
         const Q4nxDesignGeom* g = &designs_[i_o];

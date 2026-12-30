@@ -67,7 +67,6 @@ def write_model(path, k=512, rows=256, experts=2, ttype=46, n_embd=512, vocab=28
     import numpy as np
 
     n_ff = rows
-    row_bytes = k // 2 + k // 16
     weight = bytes([0x21]) * (k // 2) + bytes([5]) * (k // 16)
     scales = np.zeros((rows, experts), dtype=np.float16)
     for e in range(experts):

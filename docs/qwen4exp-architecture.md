@@ -271,8 +271,11 @@ SSM state, the PLE conv history being yet another row (`get_p_l(il)`).
 - C1_G16 quantised routed experts: types 45 (K=2048: gate/up) and 46 (K=512: down), each row
   with an F16 scale (`*.c1_rows`) and a 256-entry (d,m) codebook per expert (`*.c1_table`)
   (see `tools/ciru_c1.py`).
-- Q4NX/NPU: **not supported yet** — no qwen4exp name map (`npu/q4nx_names.cpp`) and no qwen4
-  MoE model type/kernels in the NPU route (`docs/npu.md:2887`, :2931).
+- Q4NX/NPU: **supported (host-GEMM lane; NPU device kernels not yet)** — the qwen4exp name map
+  is in `npu/q4nx_names.cpp` and the forward has the qwen4_moe model type (`q4nx_semantics.c`
+  `is_qwen4`), the HC/QSA/PLE blocks and the packer `tools/qwen4exp_to_q4nx.py`; see section 12
+  and the measured matrix in section 13.  No qwen4 NPU kernel family exists yet, so the lane
+  runs host GEMM (`NPU_INFER_HOST_GEMM=1`).
 
 ## 12. Porting it to the NPU route (Q4NX) — plan, measured 2026-12-29
 
@@ -295,8 +298,10 @@ SSM state, the PLE conv history being yet another row (`get_p_l(il)`).
   1021 of 1261 tensors with 1021 distinct Q4NX names (the plan in §9: HC mixers, merged
   attn_qkv_gate / ssm_beta_alpha, indexer.*, ple_*, MoE experts/router) and reports the 240
   unpacks (the 40 experts' C1 types 45/46 + their `c1_rows`/`c1_table` companions), selftest
-  passes.  **It has not been run over the 20+ GB weights yet** — the forward's C1 kernel is missing,
-  so a packed container would load no experts.
+  passes.  **Run over the 20+ GB CIRU IU4 weights on 2026-12-30**: the C1_G16 experts are
+  decoded with `tools/qwen4_c1_dequant.py` and requantised to Q4_1 tiles (tools/qwen4_c1_format.md),
+  so a packed container does carry the 256 experts; the host-GEMM lane loads 1022 tensors
+  and serves (section 13).
 
 What the forward already has, from reading `npu/forward/src/q4nx_forward.cpp` (7601 lines) and
 `npu/forward/src/q4nx_semantics.c`:

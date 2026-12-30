@@ -385,23 +385,30 @@ tokens, then the `1bit serve --device npu` route on the same prompt.
 
 ## 13. Capability matrix — measured 2026-12-30 (CIRU IU4 q4nx_hc8, host GEMM)
 
-Lane = `qwen4_host_step_test` / `qwen4_batch_test` on `/home/bcloud/models/ciru-iu4/q4nx_hc8`
-(HC lane now default; `Q4NX_QWEN4_HC=0` refuses).  Ref = `tools/qwen4_ref_dump.py` on
-`Qwen4-35B-A3B-CIRU-STRIX-IU4-v1.0.gguf` (same weights, numpy f32; deterministic: 3 runs of the
-same token list differ by 0.0).
+The HC8 fixture uses the CIRU IU4 trunk with host GEMM. Qwen4 has HC mixers in place
+of the input layer norm used to detect the Qwen3.5 gain convention. The packed Q/K
+weights already contain the offset. Probing the unused zero buffer used to add one
+again. On a 16-token UD control, using the stored gains improved the mean logit
+cosine against HF from 0.9580 to 0.9777. The two final predictions changed from
+17 and 19 to 18 and 19, matching HF.
 
-| gate | lane | ref | verdict |
-|---|---|---|---|
-| tokens 1,2,3,4: argmax | 198, **965**, 4, 5 | 198, **16**, 4, 5 | 3/4 top-1; token 1 top-3 set {16,220,965} in both (11.65/11.40/11.24 ref) — Q4 noise tie |
-| logits cosine at those 4 | 0.9923 / 0.9830 / 0.9651 / 0.9529 | — | all >= 0.95 |
-| 40-layer stream-mean cosine | min 0.9911 (all 40 >= 0.989) | — | pass |
-| M=16 prefill vs per-token loop | bit-identical, 0/248320 differ | — | pass |
-| greedy 30 from prefix 1,2,3,4 | 198, 965, 4, 5, **6**, 363, 2, 9, 10, 4838, 1665, 15, ... | 198, 16, 4, 5, **1**, 46474, 4 | **diverges** at pos 1 (tie) and pos 4 (6 vs 1) — greedy-64 not a pass |
+| HC8 measurement | Engine | GGUF float reference |
+|---|---|---|
+| Top IDs for inputs 1, 2, 3, 4 | 198, 220, 4, 5 | 198, 16, 4, 5 |
+| Logit cosine at each position | 0.99234, 0.98357, 0.96078, 0.95816 | Reference |
+| Minimum layer cosine for token 0, 40 layers | 0.99456 | Reference |
 
-The greedy divergence at pos 4 is the honest state: token-level match is 3/4 on the pinned
-prompt and the chain is not token-for-token identical to the reference beyond a tie.  The
-reference's token 1 stack is a 0.4 % tie, so greedy top-1 is not a reliable gate here; the
-logits-cosine floor (>= 0.95) is the gate the regression pins.
+The second position changed from 965 to 220 on HC8. Its leading logits are
+11.7131 for 220, 11.6857 for 965 and 11.6255 for 16. Two independent HC8
+runs produced identical logit files. The regression checks this quantized output
+and preserves the separate GGUF reference, layer thresholds and gate tolerances.
+
+Run `tools/qwen4_ref_dump.py` with `--tokens 1,2,3,4` on the CIRU GGUF.
+Set `ONEBIT_TEST_Q4NX` to the HC8 directory, `ONEBIT_TEST_QWEN4_HC_REF_DIR` to the
+reference dump and `ONEBIT_TEST_QWEN4_HC_REF_LOGITS` to its `logits.npy` file.
+With these inputs `qwen4_hc_regression` passed all 56 checks. The four-input
+test does not establish greedy 64-token equivalence. The device and HF sequences
+differ on the fourth generated token.
 
 ## 14. Layer-major text prefill
 

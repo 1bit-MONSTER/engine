@@ -290,11 +290,10 @@ int q4nx_semantics_from_config(const char* json_path, const char* model_dir,
     s->rmsnorm_offset = (is_gemma && !is_gemma4 && !is_gemma3) ? 1 : 0;
     /* qwen3_5 ships both conventions under the same model_type, so the forward resolves it from the
      * layer-0 input_layernorm weight it loads (a config-only answer would be a guess). */
-    /* Qwen4's RMSNorm is the plain w form (HF Qwen4RMSNorm has no -1), and its attention layers
-     * carry q_norm/k_norm exactly as qwen3_5 does; treat it as qwen35's alias for every
-     * convention that is a name, and probe nothing. */
-    const int is_qwen35_family = is_qwen35 || (s->qwen4 != 0);
-    s->rmsnorm_offset_probe = (is_qwen35_family && !is_gemma) ? 1 : 0;
+    /* Qwen4 has HC mixers instead of input_layernorm. Its GGUF-derived
+     * Q/K gains already include the offset. Probing the unused zero-filled
+     * input norm would add one a second time in every attention layer. */
+    s->rmsnorm_offset_probe = (is_qwen35 && !s->qwen4 && !is_gemma) ? 1 : 0;
     /* engine#1786: a gemma3 pack whose projections are unquantised BF16 is a copy of the HF checkpoint, norms
      * included (Embedding-Gemma-300M-NPU2: every norm equals unsloth/embeddinggemma-300m's to bf16 rounding), so it
      * carries HF's raw w, not the converted 1 + w. The forward decides from layer 0's q_proj dtype. */

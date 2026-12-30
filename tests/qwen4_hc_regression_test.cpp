@@ -156,13 +156,13 @@ int main() {
     for (int t = 0; t < 4; t++) {
         CHECK(!logits[t].empty(), "token %d logits captured", t);
     }
-    // argmax per position (Q4 lane pin: 198, 965, 4, 5; the GGUF reference's token-1 argmax is
-    // 16, with 965/220 inside a 0.4% gap -- read the fixture note)
-    static const int want_argmax[4] = {198, 965, 4, 5};
+    // Pin the quantized lane separately from the GGUF reference. At the
+    // second input token the top three are within 0.09 logit on HC8.
     for (int t = 0; t < 4; t++) {
         if (logits[t].empty()) continue;
         int am = (int)(std::max_element(logits[t].begin(), logits[t].end()) - logits[t].begin());
-        CHECK(am == want_argmax[t], "argmax token %d: got %d want %d", t, am, want_argmax[t]);
+        const double want = field("argmax", (size_t)t);
+        CHECK(am == want, "argmax token %d: got %d want %.0f", t, am, want);
     }
     // final logits cosine vs the reference dump (if the flat reference is present beside the fixture)
     const char* ref_logits = std::getenv("ONEBIT_TEST_QWEN4_HC_REF_LOGITS");

@@ -104,6 +104,7 @@ int main(void) {
         CHECK(rc == 0, "the qwen4 config parses");
         CHECK(s.qwen4 == 1, "qwen4 is recognised from model_type qwen4_moe");
         CHECK(s.qk_norm == 1, "qwen4 carries q/k norms (qk_norm set)");
+        CHECK(!s.rmsnorm_offset_probe && !s.rmsnorm_offset, "Qwen4 uses packed Q/K gains without probing a missing input norm");
         CHECK(s.hc_count == 4 && s.hc_lowrank == 256, "hc_count / hc_lowrank read from text_config");
         CHECK(s.indexer_budget == 2048 && s.indexer_compress_ratio == 4, "indexer budget / compress_ratio read");
         CHECK(s.indexer_head_dim == 128 && s.indexer_n_heads == 4 && s.indexer_kv_heads == 1,
@@ -120,6 +121,13 @@ int main(void) {
               "rope_parameters mrope sections read from inside text_config");
         CHECK(s.rope_theta == 1e7f && s.rotary_dim == 64, "rope theta / partial rotary read from text_config");
         CHECK(s.unknown_layer_type[0] == 0, "no unknown layer kind");
+    }
+    {
+        const char* p = write_tmp_config("{\"model_type\":\"qwen3_5\",\"hidden_size\":64,\"num_hidden_layers\":1}");
+        if (!p) { printf("cannot write temp config\n"); return 2; }
+        Q4nxSemantics s;
+        CHECK(q4nx_semantics_from_config(p, NULL, &s) == 0 && s.rmsnorm_offset_probe,
+              "Qwen3.5 still detects the input normalization convention from weights");
     }
     {
         const char* p = write_tmp_config(PLAIN_CFG);

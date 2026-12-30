@@ -8,7 +8,7 @@
  ],
  "argmax": [
   198,
-  965,
+  220,
   4,
   5
  ],
@@ -67,7 +67,7 @@
   0.1951
  ],
  "fle_ple_gate_note": "reference signed-sqrt gate of stream 1 at layer 1 (PLE layer), per token; engine reproduces within Q4 noise",
- "argmax_note": "reference argmax (198,16,4,5) vs Q4 lane (198,965,4,5): token 1 top-3 is {965,220,16} in the Q4 lane and {16,220,965} in the reference (0.4% gap inside Q4 noise). Pinned to what the lane must not drift past; the reference numbers stay in logits_ref_argmax.",
+ "argmax_note": "HC8 uses the packed Q/K gains directly. At token 1 its top three logits are 220 (11.7131), 965 (11.6857), 16 (11.6255). GGUF and HF select 16. The logit and layer cosine thresholds are unchanged.",
  "logits_ref_argmax": [
   198,
   16,

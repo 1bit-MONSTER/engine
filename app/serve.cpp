@@ -5267,11 +5267,13 @@ int serve_child(const Options& given) {
             std::lock_guard<std::mutex> lock(wedged_mu);
             if (!wedged.empty()) return fail("backend wedged: " + wedged);
         }
+#if defined(ONEBIT_LLAMA_INPROC)
         // P2 default (owner 12-13 16:00): when the model is THIS process there is no child to probe, and "ok" has to
         // mean the model is loaded -- the rule #4388 gave `1bit llama-serve`, and the reason it exists: a supervisor
         // must not get 200 from a server that answers 503 on every request.
         for (const auto& b : backends)
             if (b.inproc && !onebit_llama_inproc_ready()) return fail("in-process model is not loaded");
+#endif
         std::vector<std::pair<int, std::string>> probes;  // port, health route
         {
             // a laya backend starting holds start_mu for as long as it loads: do not wait on it
@@ -5613,6 +5615,7 @@ int serve_child(const Options& given) {
         }
         const bool req_stream = request_is_stream(q.body);
         const auto t_req = std::chrono::steady_clock::now();
+#if defined(ONEBIT_LLAMA_INPROC)
         if (backends[pick].inproc) {
             // P2 default (owner 12-13 16:00): the same handlers `1bit llama-serve` registers, so the two entry points
             // cannot answer differently -- one implementation, two callers.
@@ -5633,6 +5636,7 @@ int serve_child(const Options& given) {
             log_request_line(q.path, backends[pick], r, t_in, "in-process", request_is_stream(q.body));
             return;
         }
+#endif
         if (backends[pick].loom) {
             // loom-serve serves chat completions only (hrx-loom 0.1.0 has no text-completion endpoint)
             if (q.path != "/v1/chat/completions") {
@@ -6039,6 +6043,7 @@ int serve_child(const Options& given) {
                              id.c_str(), dis.c_str());
             }
 #endif
+#if defined(ONEBIT_LLAMA_INPROC)
             if (b.inproc) {
                 // P2 default: the model lives in this process. `ngl` follows the device the route chose: 999 asks the
                 // loader for every layer the backend takes, which is what the child's `-ngl 99` did.
@@ -6108,6 +6113,7 @@ int serve_child(const Options& given) {
                 children.push_back(start_child(fb, line_for(k)));
                 continue;
             }
+#endif
             children.push_back(start_child(b, line_for(k)));
             // engine#3848 multi-instance RAG: load embedded servers one at a time. The fork's fit step
             // replaces the process-global log callback while it measures memory (common_fit_log_scope),

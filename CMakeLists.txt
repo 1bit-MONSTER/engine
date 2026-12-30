@@ -5078,6 +5078,11 @@ if(ONEBIT_NPU_HOST AND NOT ONEBIT_NPU AND NOT WIN32 AND Python3_Interpreter_FOUN
                      ONEBIT_TEST_QWEN4_HC_FIXTURE=${CMAKE_SOURCE_DIR}/tests/fixtures/qwen4_hc_regression.json
                      $<TARGET_FILE:qwen4_hc_regression_test>)
     set_tests_properties(qwen4_hc_regression PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
+    add_executable(qwen4_batch_test tests/qwen4_batch_test.cpp)
+    target_link_libraries(qwen4_batch_test PRIVATE onebit_npu_forward_ci)
+    add_test(NAME qwen4_batch
+             COMMAND $<TARGET_FILE:qwen4_batch_test>)
+    set_tests_properties(qwen4_batch PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 900)
     # direction B (tools/ci/ci_targets_check.py): ci.yml's --target list is a workflow file no lane can patch; the
     # documented hook is the one onebit_npu_forward_syntax uses.
     add_dependencies(onebit batch_check_state_test)

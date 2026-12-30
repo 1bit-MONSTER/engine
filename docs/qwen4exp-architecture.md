@@ -382,3 +382,27 @@ container) ~95 GiB of Q8_0 rows; the root filesystem has 223 G free, so the firs
 container should go on another disk. Correctness gate: token-for-token against the hrx
 `qwen4exp` path (or the HF model) on a known-answer prompt, per-block: greedy match over 64
 tokens, then the `1bit serve --device npu` route on the same prompt.
+
+## 13. Capability matrix — measured 2026-12-30 (CIRU IU4 q4nx_hc8, host GEMM)
+
+Lane = `qwen4_host_step_test` / `qwen4_batch_test` on `/home/bcloud/models/ciru-iu4/q4nx_hc8`
+(HC lane now default; `Q4NX_QWEN4_HC=0` refuses).  Ref = `tools/qwen4_ref_dump.py` on
+`Qwen4-35B-A3B-CIRU-STRIX-IU4-v1.0.gguf` (same weights, numpy f32; deterministic: 3 runs of the
+same token list differ by 0.0).
+
+| gate | lane | ref | verdict |
+|---|---|---|---|
+| tokens 1,2,3,4: argmax | 198, **965**, 4, 5 | 198, **16**, 4, 5 | 3/4 top-1; token 1 top-3 set {16,220,965} in both (11.65/11.40/11.24 ref) — Q4 noise tie |
+| logits cosine at those 4 | 0.9923 / 0.9830 / 0.9651 / 0.9529 | — | all >= 0.95 |
+| 40-layer stream-mean cosine | min 0.9911 (all 40 >= 0.989) | — | pass |
+| M=16 prefill vs per-token loop | bit-identical, 0/248320 differ | — | pass |
+| greedy 30 from prefix 1,2,3,4 | 198, 965, 4, 5, **6**, 363, 2, 9, 10, 4838, 1665, 15, ... | 198, 16, 4, 5, **1**, 46474, 4 | **diverges** at pos 1 (tie) and pos 4 (6 vs 1) — greedy-64 not a pass |
+
+The greedy divergence at pos 4 is the honest state: token-level match is 3/4 on the pinned
+prompt and the chain is not token-for-token identical to the reference beyond a tie.  The
+reference's token 1 stack is a 0.4 % tie, so greedy top-1 is not a reliable gate here; the
+logits-cosine floor (>= 0.95) is the gate the regression pins.
+
+Open: greedy 64 on the HF snapshot column (no HF runner on the box: the 33-safetensors snapshot
+is there but the lane has no torch/HF path), UD-Q4_K_XL pack (no packer run for a non-CIRU
+GGUF yet), FastFlowLM NPU2 pack (not on box), MTP/loop adapter (not in this port).

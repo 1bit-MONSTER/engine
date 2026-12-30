@@ -1320,6 +1320,11 @@ if(ONEBIT_LLAMA_INPROC)
                      $<TARGET_FILE:onebit> $<TARGET_FILE:llama-server>)
         endif()
         if(TEST embed_server)
+            # #3858: exercise conversion, caching and inference in the embedded CPU server.
+            add_test(NAME hf_quant_serve COMMAND ${Python3_EXECUTABLE}
+                     ${CMAKE_SOURCE_DIR}/tests/hf_quant_serve_test.py $<TARGET_FILE:onebit>)
+            set_tests_properties(hf_quant_serve PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300
+                ENVIRONMENT "PYTHONPATH=${CMAKE_SOURCE_DIR}/third_party/llama.cpp/gguf-py")
             set_tests_properties(embed_server PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
             set_tests_properties(embed_server PROPERTIES
                 ENVIRONMENT "PYTHONPATH=${CMAKE_SOURCE_DIR}/third_party/llama.cpp/gguf-py")

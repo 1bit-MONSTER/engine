@@ -2210,6 +2210,12 @@ target_include_directories(reasoning_budget_field_test PRIVATE app)
 target_link_libraries(reasoning_budget_field_test PRIVATE nlohmann_json::nlohmann_json)
 add_test(NAME reasoning_budget_field COMMAND reasoning_budget_field_test)
 add_dependencies(onebit reasoning_budget_field_test)
+
+add_executable(repetition_penalty_field_test tests/repetition_penalty_field_test.cpp)
+target_include_directories(repetition_penalty_field_test PRIVATE app)
+target_link_libraries(repetition_penalty_field_test PRIVATE nlohmann_json::nlohmann_json)
+add_test(NAME repetition_penalty_field COMMAND repetition_penalty_field_test)
+add_dependencies(onebit repetition_penalty_field_test)
 # The token-level reasoning-budget state machine for the NPU routes (app/reasoning_budget.h), mirroring the
 # vendored llama.cpp sampler's common/reasoning-budget.cpp decisions: forced closing-think-tag tokens.
 add_executable(reasoning_budget_test tests/reasoning_budget_test.cpp)

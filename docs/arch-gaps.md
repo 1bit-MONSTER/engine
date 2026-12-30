@@ -2311,3 +2311,19 @@ carries it.
 
 Recorded as reviewed, `watch: "report"`; revisit when a pin includes either upstream PR or a backend ports the
 converter.
+
+## Rootformer v26 for Qwen4 (engine#4985, 2026-12-30)
+
+The [published config](https://huggingface.co/enver/rootformer-qwen4-35b-a3b/blob/d56b431652a0ca00223002660695dc8e7add36cd/config.json)
+declares `Qwen4RootformerAdapterV3` with model type `rootformer_qwen4_adapter`. The
+114,912,176 adapter parameters load alongside a separate frozen `Qwen/Qwen4-35B-A3B`
+checkpoint at revision `c93e56b88723`. Mapping the adapter to the base model would
+skip the learned Arabic behavior.
+
+The [model card](https://huggingface.co/enver/rootformer-qwen4-35b-a3b/blob/d56b431652a0ca00223002660695dc8e7add36cd/README.md)
+describes a causal session mask that activates on the first Arabic script and stays
+active for subsequent tokens, including English. Support requires loading the adapter,
+applying its attention, Gated DeltaNet and MoE changes, and preserving that mask
+across prefill and decode. Verify a mixed-language continuation and a fresh session
+with the mask reset before enabling a route. The census keeps this class visible
+with `watch: "report"`.

@@ -142,9 +142,11 @@ int main(int argc, char ** argv) {
         std::vector<uint8_t> in(64, 0);
         q4nx::Encoded        got;
         std::string          err;
-        check(!q4nx::encode_tensor(6, in.data(), in.size(), 32, 32, q4nx::Kind::tiles, q4nx::kTile, got, err),
+        // I8 (24) is a float-free type this repack never decodes: the refusal arm for a type the
+        // decoder does not know. (Q5_0 = 6 used to be the example; it is decoded since all quants.)
+        check(!q4nx::encode_tensor(24, in.data(), in.size(), 32, 32, q4nx::Kind::tiles, q4nx::kTile, got, err),
               "an undecodable type is refused");
-        check(err.find("ggml type 6") != std::string::npos, "the refusal names the type (" + err + ")");
+        check(err.find("ggml type 24") != std::string::npos, "the refusal names the type (" + err + ")");
         check(!q4nx::encode_tensor(q4nx::kTypeQ4_K, in.data(), in.size(), 32, 256, q4nx::Kind::tiles,
                                    q4nx::kTile, got, err),
               "a byte count that is not the geometry's is refused");

@@ -220,11 +220,56 @@ static void wide_family_arms() {
     std::printf("  narrow family: 10 arms (complete or not, which launch takes it)\n");
 }
 
+/* engine#1808's integer arm has golden fixtures for K=128/N=4 and a float comparison around the group boundary;
+ * a boundary error is an off-by-one generator (one element on the wrong side of k = 128 changes the answer by a
+ * code's worth), so these arms pin it with INTEGERS where nothing rounds. All codes are 1, so every multiplier is
+ * 1.0f and each group's answer is exactly the signed sum of its activations. Deliberately NOT a -128 at the
+ * boundary: roundf(-128) clamps to -127 in q4nx_host_gemm_i8_from_f32 (a deliberate int8 clamp, not a boundary
+ * error), so the arms use -5 and +11, which the clamp does not touch. */
+static void i8_group_boundary_arms() {
+    const int K = 256, N = 1, groups = 2;
+    std::vector<int8_t> codes(K * N, 1);
+    std::vector<float> d(groups, 1.0f), out(N, 0.0f);
+    /* Test A: -5 at the LAST element of group 0, 127 ones elsewhere. Group 0 = 126 - 5 = 121, group 1 = 128. */
+    std::vector<int8_t> a(K, 1);
+    a[127] = -5;
+    q4nx_host_gemm_i8_grouped(a.data(), K, codes.data(), d.data(), groups, N, 1.0f, out.data());
+    /* Group 0: 127 elements are 1 and element 127 is -5 = 122; group 1: 128 ones = 128; total = 250. */
+    check(out[0] == 250.0f, "grouped: -5 at k=127 belongs to group 0 (122 + 128 = 250)");
+    /* Test B: the same -5 one element later (k=128, the first element of group 1). Group 0 = 128, group 1 =
+     * 127 - 5 = 122. The total is still 250 -- but the GROUP BREAKDOWN is what moved, and with a multiplier of
+     * 2.0f on group 1 that difference is visible where a flat sum would hide it. */
+    a[127] = 1;
+    a[128] = -5;
+    d[1] = 2.0f;
+    q4nx_host_gemm_i8_grouped(a.data(), K, codes.data(), d.data(), groups, N, 1.0f, out.data());
+    check(out[0] == 128.0f + 2.0f * 122.0f, "grouped: the multiplier is applied per 128-K group, not once at the end");
+    d[1] = 1.0f;
+    /* Test C: K = 130 (a short last group). Every code 1, every activation 1, so the answer is the element count:
+     * 130, not 128 and not 256. */
+    const int K2 = 130;
+    std::vector<int8_t> a2(K2, 1), c2(K2 * N, 1);
+    std::vector<float> d2(2, 1.0f), o2(N, 0.0f);
+    q4nx_host_gemm_i8_grouped(a2.data(), K2, c2.data(), d2.data(), 2, N, 1.0f, o2.data());
+    check(o2[0] == 130.0f, "grouped: a short last group (K=130) sums all 130 elements, not 128");
+    /* Test D: from_f32 quantises the weight with amax/7 (int4 range), not amax/127 (int8). B all 1.0 -> q=7;
+     * A all 1.0 -> aq=127; 127 * 7 * 128 = 113792 exactly. The int8-scale bug would give 127 * 127 * 128. */
+    {
+        const int K3 = 128;
+        std::vector<float> A(K3, 1.0f), B((size_t)K3, 1.0f);
+        int32_t out32[1] = {0};
+        q4nx_host_gemm_i8_from_f32(A.data(), K3, 1, K3, 1, B.data(), out32);
+        check(out32[0] == 113792, "from-f32: the weight uses the int4 scale (127*7*128 = 113792, not 127*127*128)");
+    }
+    std::printf("  i8 boundary: 4 arms (128-K boundary, per-group multiplier, short group, int4 not int8 scale)\n");
+}
+
 int main(int argc, char** argv) {
     batch_width_arms();
     batch_split_arms();
     wide_family_arms();
     quant_int4_arms();
+    i8_group_boundary_arms();
     for (int G : {8, 9, 16}) {
         for (int n : {G, 3 * G}) {  // whole groups: a ragged tail is not a permutation
             // Tile i holds the value i in its first word; after the reorder every

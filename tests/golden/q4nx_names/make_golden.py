@@ -36,15 +36,27 @@ LAYER = [
     "attn_output", "ffn_gate", "ffn_up", "ffn_down",
     "ffn_gate_inp", "ffn_gate_inp_shexp", "ffn_gate_exps", "ffn_up_exps", "ffn_down_exps",
     "ffn_gate_shexp", "ffn_up_shexp", "ffn_down_shexp",
+    # qwen4exp (2026-12-29): HC mixers, merged GDN families, QSA indexer, PLE, the MTP block's
+    # nextn.* parts. `ssm_a` and `ssm_dt` are NOT here: their base carries a dot (two parts) and
+    # the converter refuses them (see REFUSED below).
+    "hc_attn_norm", "hc_attn_up", "hc_attn_down_inject",
+    "hc_ffn_norm", "hc_ffn_up", "hc_ffn_down_inject",
+    "attn_qkv_gate", "ssm_conv1d", "ssm_out", "ssm_beta_alpha", "ssm_norm",
+    "indexer.q_proj", "indexer.k_proj", "indexer.q_norm", "indexer.k_norm",
+    "ple_key", "ple_value", "ple_norm_key", "ple_norm_query", "ple_norm_conv", "ple_conv1d",
+    "nextn.eh_proj", "nextn.enorm", "nextn.hnorm",
+    "nextn.hc_head_norm", "nextn.hc_head_down", "nextn.hc_head_up",
 ]
-TOP = ["token_embd", "output_norm", "output"]
+TOP = ["token_embd", "output_norm", "output", "output_hc_norm", "output_hc_down", "output_hc_up",
+       "per_layer_token_embd"]
 LAYERS = [0, 1, 12, 27]
 SUFFIXES = ["weight", "bias"]
 
 # Names the converter must refuse, each for a different reason, and each a shape that has been seen in
 # a real file or is one typo away from one.
 REFUSED = [
-    "blk.0.ssm_a.weight",        # a part that is not in the table (llama.cpp's conv/gate weights are .ssm_*)
+    "blk.0.ssm_a.weight",        # base `blk.0.ssm_a` is two parts -> unnamed (llama.cpp's ssm_a has no suffix)
+    "blk.0.ssm_dt.bias",         # base `blk.0.ssm_dt` is two parts -> unnamed, as in the converter
     "blk.0.ssm_a",               # the no-suffix quirk: base "blk.0" is two parts, so this is UNNAMED
     "blk.0.unk.weight",          # a part that is not in the table
     "blk.0.attn_q.weight.extra",  # the LAST dot is the suffix, so the part is "attn_q.weight"

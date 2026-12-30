@@ -128,19 +128,75 @@ int main(int argc, char ** argv) {
     }
     check(types >= 8, "the golden covers every type this module claims (" + std::to_string(types) + ")");
 
-    // The refusals: a type that is not decoded (Q5_0 = 6, Q2_K = 10), a byte count that is not whole
-    // blocks, and a type the layout map does not know. Each must name what is wrong.
+    // C1_G16 (types 45/46): row + table + r, oracle = tools/ciru_c1.py dequant_row (independent
+    // decoder), both widths.
+    {
+        struct C1Case { const char * name; uint32_t type; uint64_t k; };
+        const C1Case cases[] = {{"c1_g16_k512", q4nx::kTypeC1_G16_K512, 512},
+                                {"c1_g16_k2048", q4nx::kTypeC1_G16_K2048, 2048}};
+        for (const C1Case & c : cases) {
+            const std::string base = dir + "/" + c.name;
+            std::vector<uint8_t> row, tab, rraw, want_raw;
+            const bool got_files = read_file(base + ".row.bin", row) && read_file(base + ".table.f16", tab) &&
+                                   read_file(base + ".r.f16", rraw) && read_file(base + ".f32.bin", want_raw);
+            check(got_files, std::string(c.name) + ": fixture files present");
+            if (!got_files) continue;
+            std::vector<float> table_f(256 * 2);
+            for (int i = 0; i < 256 * 2; ++i) {
+                uint16_t h = static_cast<uint16_t>(tab[i * 2] | (tab[i * 2 + 1] << 8));
+                float f;
+                // reuse the decoder's f16 path by dequantising is overkill; small direct f16 decode
+                unsigned sign = (h >> 15) & 1, exp = (h >> 10) & 0x1f, man = h & 0x3ff;
+                if (exp == 0) f = std::ldexp(static_cast<float>(man), -24);
+                else if (exp == 31) f = man ? NAN : INFINITY;
+                else f = std::ldexp(1.0f + static_cast<float>(man) / 1024.0f, static_cast<int>(exp) - 15);
+                table_f[i] = sign ? -f : f;
+            }
+            uint16_t rh = static_cast<uint16_t>(rraw[0] | (rraw[1] << 8));
+            unsigned rs = (rh >> 15) & 1, re = (rh >> 10) & 0x1f, rm = rh & 0x3ff;
+            float r = re == 0 ? std::ldexp(static_cast<float>(rm), -24)
+                              : std::ldexp(1.0f + static_cast<float>(rm) / 1024.0f, static_cast<int>(re) - 15);
+            if (rs) r = -r;
+            std::vector<float> got;
+            std::string err;
+            const bool ok = q4nx::dequantize_c1_g16_row(c.type, row.data(), row.size(), c.k, r, table_f.data(), got, err);
+            check(ok, std::string(c.name) + ": row dequantizes (" + err + ")");
+            if (!ok) continue;
+            std::vector<float> want(want_raw.size() / 4);
+            std::memcpy(want.data(), want_raw.data(), want.size() * 4);
+            check(got.size() == want.size(), std::string(c.name) + ": " + std::to_string(want.size()) + " values");
+            size_t diff = 0;
+            for (size_t i = 0; i < got.size() && i < want.size(); ++i)
+                if (std::memcmp(&got[i], &want[i], 4) != 0) ++diff;
+            check(diff == 0, std::string(c.name) + ": every value matches tools/ciru_c1.py bit for bit (" +
+                                 (diff == 0 ? std::string("identical") : std::to_string(diff) + " differ") + ")");
+        }
+    }
+
+    // The refusals: a type that is not decoded (I8 = 24, a non-float type this repack never
+    // stores), a byte count that is not whole blocks, and a type the layout map does not know.
+    // Each must name what is wrong.
     {
         std::vector<float> got;
         std::string        err;
-        check(!q4nx::dequantize(6, nullptr, 0, 32, got, err), "Q5_0 is refused");
-        check(err.find("ggml type 6") != std::string::npos, "the refusal names the type number (" + err + ")");
+        check(!q4nx::dequantize(24, nullptr, 0, 32, got, err), "I8 (type 24) is refused");
+        check(err.find("ggml type 24") != std::string::npos, "the refusal names the type number (" + err + ")");
+        check(!q4nx::dequantize(q4nx::kTypeQ5_0, nullptr, 0, 32, got, err), "a zero-byte Q5_0 block is refused");
+        check(err.find("22-byte blocks") != std::string::npos, "the refusal names the block size (" + err + ")");
         std::vector<uint8_t> short_blocks(10, 0);
         check(!q4nx::dequantize(q4nx::kTypeQ4_0, short_blocks.data(), short_blocks.size(), 32, got, err),
               "a short block array is refused");
         check(err.find("18-byte blocks") != std::string::npos, "the refusal names the block size (" + err + ")");
         check(!q4nx::dequantize(q4nx::kTypeQ4_K, short_blocks.data(), short_blocks.size(), 200, got, err),
               "an element count that is not whole 256-value blocks is refused");
+        {
+            // C1_G16 is not self-describing (needs .c1_rows/.c1_table): the refusal says so.
+            uint64_t be = 0, bb = 0;
+            check(!q4nx::dequantize(q4nx::kTypeC1_G16_K512, nullptr, 0, 512, got, err),
+                  "C1_G16_K512 is refused as not self-describing");
+            check(err.find("c1_rows") != std::string::npos, "the refusal names the companion tensors (" + err + ")");
+            (void) be; (void) bb;
+        }
         uint64_t be = 0, bb = 0;
         check(q4nx::dequant_layout(q4nx::kTypeQ4_K, be, bb, err) && be == 256 && bb == 144,
               "Q4_K is 256 values in 144 bytes");

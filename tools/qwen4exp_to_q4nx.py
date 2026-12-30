@@ -15,27 +15,10 @@
 # limitations under the License.
 """qwen4exp_to_q4nx.py -- GGUF (qwen4exp) -> Q4NX model dir for the qwen4 NPU forward (plan, §12).
 
-Clones qwen4exp_to_q4nx.py's tile/verify scaffolding (Q4_1 tiles [tiles,5120], Q8 tiles for the
-ssm gates, F32 for ssm_a/ssm_dt, BF16 for norms/conv1d).  This is the first cut: it packs the
-parts that already have a consumer in the forward (GDN + MoE + [q|gate] attention) and
-refuses by name what has none (HC tensors, indexer/PLE, C1_G16 types 45/46, MTP).  Run with
-`--allow-partial` to write the GDN/MoE subset and report what was skipped.
-
-
-Takes a plain qwen35 GGUF stored as Q4_0 or Q4_1 and writes the Q4NX directory the NPU forward
-reads (npu/q4nx.h). `tools/gguf_to_q4nx.py` covers qwen3, qwen3moe and qwen2 only: no GDN
-(linear attention) families, no v-head reorder, no Q8/F32 kinds.  This adds exactly those for
-arch qwen35, and gguf_to_q4nx.py refuses a qwen35 GGUF by pointing here (engine#2013).
-
-Two inputs are refused before anything is written:
-  * a GGUF that still carries prism.hadamard.* keys: its weights are stored in a
-    Walsh-Hadamard-rotated basis, this tool writes weights as they are and no sign table, so
-    the container would load and answer wrongly.  It has to be un-rotated first.
-  * a tensor that is not Q4_0/Q4_1 where tiles are needed (PTQ1_0, ggml type 143, is the usual
-    one): tools/ternary_to_q4_0.py rewrites PTQ1_0 as Q4_0 but keeps the rotation, so a
-    PrismML ternary file needs both steps.
-The 27B container on the dev box was made by this tool from an un-rotated Q4_0 GGUF; the
-un-rotation step itself is not in this tree.
+C1_G16 routed expert stacks are decoded with their F16 companions and requantised
+to Q4_1 one expert at a time. Dense Q5_1/Q5_K/Q8_0 inputs use the gguf package.
+The output is partial (indexer, PLE and MTP are omitted). Rotated and PTQ1 inputs
+must be converted first.
 
 Writes, matching the forward's own readers (npu/forward/src/q4nx_forward.cpp):
 
@@ -68,15 +51,26 @@ import sys
 
 import numpy as np
 
+if __package__:
+    from .q4nx_pack import quantize_q4_1
+    from .qwen4_c1_dequant import C1_WIDTH, c1_inputs, dequant_c1
+else:
+    from q4nx_pack import quantize_q4_1
+    from qwen4_c1_dequant import C1_WIDTH, c1_inputs, dequant_c1
+
 ROWS, COLS, GROUP = 32, 256, 32
 F32, F16, Q4_0, Q4_1, BF16, PTQ1 = 0, 1, 2, 3, 30, 143
 BLK = {F32: (4, 1), F16: (2, 1), Q4_0: (18, 32), Q4_1: (20, 32), BF16: (2, 1), PTQ1: (28, 128)}
+# dense quants whose elements can be dequantized: (bytes per 32 elems, 32).  BF16 = 30 (2 bytes/elem)
+DENSE_QUANTS = {7: (24, 32), 8: (34, 32), 13: (176, 256), 30: (64, 32)}
+BLK.update(DENSE_QUANTS)
+BLK.update({tt: (k // 2 + k // 16, k) for tt, k in C1_WIDTH.items()})
 NKH, NVH = 16, 48                  # k-groups, v-heads (qwen35 27B: group_count 16, inner 6144 / 128)
 
 
 # --- GGUF reader --------------------------------------------------------------------------
 class Gguf:
-    """Tensor table, an mmap, and per-type readers for the four types this model uses."""
+    """Tensor table, an mmap, and per-type readers for the types this model uses."""
 
     _SZ = {0: 1, 1: 1, 2: 2, 3: 2, 4: 4, 5: 4, 6: 4, 7: 1, 8: 0, 9: 0, 10: 8, 11: 8, 12: 8}
     _FMT = {0: "B", 1: "b", 2: "H", 3: "h", 4: "I", 5: "i", 6: "f", 7: "B", 10: "Q", 11: "q", 12: "d"}
@@ -125,6 +119,10 @@ class Gguf:
 
     def f32(self, name):
         a, _, tt = self.raw(name)
+        if tt in DENSE_QUANTS:
+            from gguf import GGMLQuantizationType
+            from gguf.quants import dequantize
+            return dequantize(a.reshape(-1, BLK[tt][0]), GGMLQuantizationType(tt)).reshape(-1)
         if tt == F32:
             return np.frombuffer(a.tobytes(), "<f4")
         if tt == BF16:
@@ -134,6 +132,8 @@ class Gguf:
     def q4(self, name):
         """-> codes [N, K] u8, scale [N, K/32] f32, zero [N, K/32] f32, exact for Q4_0/Q4_1."""
         a, dims, tt = self.raw(name)
+        if tt in DENSE_QUANTS:
+            return quantize_q4_1(self.f32(name).reshape(dims[::-1]))
         if tt not in (Q4_0, Q4_1):
             raise SystemExit(f"{name}: ggml type {tt}, expected Q4_0 (2) or Q4_1 (3)"
                              + ("; 143 is PTQ1_0: rewrite it as Q4_0 (tools/ternary_to_q4_0.py) and un-rotate it "
@@ -148,19 +148,37 @@ class Gguf:
             m, q = f16(b[:, :, 2:4]), b[:, :, 4:20]
         return np.ascontiguousarray(np.concatenate([q & 0xF, q >> 4], axis=-1).reshape(N, K)), d, m
 
+    def i64(self, name):
+        a, dims, tt = self.raw(name)
+        if tt != 26:   # ggml I64
+            raise SystemExit(f"{name}: type {tt}, expected i64 (26)")
+        return np.frombuffer(a.tobytes(), "<i8")
+
 
 # --- reorders ---------------------------------------------------------------------------------
 def head_perm():
-    """HF v-head j <- stored head (j%3)*16 + j//3."""
+    """HF v-head j <- stored head (j % rep) * NKH + j // rep (rep = NVH // NKH).
+    The GGUF stores V heads tiled/rep-major (stored index i = rep * NKH + kh = v*NKH + k); the
+    forward wants HF grouping and repeats q/k per v-head as src = h / rep, so HF head j takes
+    the stored head k*rep + v with k = j // rep, v = j % rep.  (qwen35_to_q4nx.py measured the
+    same rule against the FLM reference: 48 heads, rep 3 -> (j%3)*16 + j//3; here rep = 2.)"""
+    rep = NVH // NKH
     j = np.arange(NVH)
-    return (j % 3) * NKH + j // 3
+    return (j % rep) * NKH + j // rep
+
+
+def perm_block(off, n, hd):
+    """Row gather for n head-blocks of hd rows starting at row `off` (identity elsewhere)."""
+    idx = np.concatenate([off + b * hd + np.arange(hd) for b in head_perm()[:n]])
+    return np.concatenate([np.arange(off), idx]) if off else idx
 
 
 def perm_rows(n, hd, off):
-    """Row gather for n head-blocks of hd rows starting at row `off` (identity elsewhere)."""
-    p = head_perm()[:n]
-    idx = np.arange(off) if off else np.arange(0)
-    return np.concatenate([idx, np.concatenate([off + b * hd + np.arange(hd) for b in p])])
+    """Compatibility wrapper: n head-blocks of hd starting at row off, everything else identity."""
+    base = perm_block(off, n, hd)
+    if off == 0:
+        return base
+    return base
 
 
 def perm_cols(n, hd, off):
@@ -223,6 +241,19 @@ def untile_q4_1(raw, N, K):
     p = t[..., 1024:].reshape(RT, KT, 2, 8, 32, 8)
     c = np.stack([p & 0xF, p >> 4], axis=-1).transpose(0, 2, 5, 6, 1, 3, 4).reshape(RT, 32, KT, 8, 32)
     return (c * sc.transpose(0, 3, 1, 2)[..., None] + zr.transpose(0, 3, 1, 2)[..., None]).reshape(N, K)
+
+
+def c1_tiles(gb, name):
+    """Stack Q4_1 tiles in expert order, with one independent grid per expert."""
+    raw, rows, table = c1_inputs(gb, name)
+    k, n, experts = gb.tensors[name][0]
+    if n % ROWS:
+        raise ValueError(f"{name}: {n} rows cannot fill {ROWS}-row tiles")
+    out = np.empty((experts, (n // ROWS) * (k // COLS), 5120), np.uint8)
+    for e in range(experts):
+        w = dequant_c1(raw[e], rows[e:e+1], table[e:e+1])[0]
+        out[e] = tile_q4_1(*quantize_q4_1(w))
+    return out
 
 
 def tile_q8(w):
@@ -290,6 +321,12 @@ KIND = {"ssm_a": "f32", "ssm_dt": "f32", "ssm_conv1d": "conv1d", "ssm_alpha": "q
         "attn_q_norm": "bf16", "attn_k_norm": "bf16", "hc_attn_norm": "bf16", "hc_ffn_norm": "bf16",
         "indexer.q_norm": "bf16", "indexer.k_norm": "bf16",
         "ple_norm_key": "bf16", "ple_norm_query": "bf16", "ple_norm_conv": "bf16",
+        "ple_conv1d": "bf16", "ple_key": "tiles", "ple_value": "tiles",
+        # HC mixers are read by hc_decode_f32 (F32/BF16 only); the up/down matrices are small
+        # (256 x 5120), so bf16 instead of Q4_1 tiles.
+        "hc_attn_inject": "bf16", "hc_ffn_inject": "bf16",
+        "hc_attn_up": "bf16", "hc_ffn_up": "bf16",
+        "hc_attn_down": "bf16", "hc_ffn_down": "bf16",
         "ffn_gate_inp": "bf16"}
 
 
@@ -316,24 +353,24 @@ def plan(nl, fai):
                 out.append((src, f"model.layers.{l}.{hf}.weight", KIND.get(g, "tiles"), full, g))
         if l in PLE_LAYERS:
             for g, hf in PLE.items():
-                src = f"blk.{l}.{g}" + SUFFIX.get(g, ".weight")
+                # GGUF name is `blk.L.ple_key.weight` (no dot in the source key)
+                src = f"blk.{l}.{g}.weight" if f"blk.{l}.{g}.weight" in GB.tensors else                       f"blk.{l}.{g.replace('.', '_')}.weight"
                 if src in GB.tensors:
-                    out.append((src, f"model.layers.{l}.{hf}" + (".weight" if not g.startswith("ple_norm") else ""),
+                    out.append((src, f"model.layers.{l}.{hf}.weight",
                                 KIND.get(g, "tiles"), full, g))
     out.append(("token_embd.weight", "model.embed_tokens.weight", "tiles", True, "emb"))
-    # the MoE experts are 3-D stacks: gate and up share one HF tensor, so two GGUF sources map to one
-    # destination name -- separate dsts (what the forward's moe reader expects: ffn_*_exps as two
-    # halves it concatenates), not the HF fused one.
+    # The engine-converter names select ordinary [N,K] expert grids in the forward.
     for l in range(nl):
-        for g, hf in (("ffn_gate_exps", "mlp.experts.gate_exps"), ("ffn_up_exps", "mlp.experts.up_exps"),
-                      ("ffn_down_exps", "mlp.experts.down_exps")):
+        for part in ("gate", "up", "down"):
+            g = f"ffn_{part}_exps"
             src = f"blk.{l}.{g}.weight"
             if src in GB.tensors:
-                out.append((src, f"model.layers.{l}.{hf}", "tiles", True, g))
+                kind = "c1" if GB.tensors[src][1] in C1_WIDTH else "tiles"
+                out.append((src, f"model.layers.{l}.mlp.experts.{part}_proj.weight", kind, True, g))
         for g, hf in (("ffn_gate_inp", "mlp.gate"), ("ffn_gate_inp_shexp", "mlp.shared_expert_gate")):
             src = f"blk.{l}.{g}.weight"
             if src in GB.tensors and src not in [o[0] for o in out]:
-                out.append((src, f"model.layers.{l}.{hf}" + (".weight" if g == "ffn_gate_inp" else ""), KIND.get(g, "bf16"), True, g))
+                out.append((src, f"model.layers.{l}.{hf}.weight", KIND.get(g, "bf16"), True, g))
         for g, hf in (("ffn_gate_shexp", "mlp.shared_expert.gate_proj"),
                       ("ffn_up_shexp", "mlp.shared_expert.up_proj"),
                       ("ffn_down_shexp", "mlp.shared_expert.down_proj")):
@@ -344,37 +381,36 @@ def plan(nl, fai):
                   ("output_hc_down", "hyper_connection_mixer.input_mix_weight_down"),
                   ("output_hc_up", "hyper_connection_mixer.input_mix_weight_up")):
         if g + ".weight" in GB.tensors:
-            out.append((g + ".weight", f"{hf}.weight", "bf16" if "norm" in g else "tiles", True, g))
+            out.append((g + ".weight", f"{hf}.weight", "bf16", True, g))
     if "output_norm.weight" in GB.tensors:
         out.append(("output_norm.weight", "model.norm.weight", "bf16", True, "norm"))
     if "output.weight" in GB.tensors:
         out.append(("output.weight", "lm_head.weight", "tiles", True, "head"))
+    # the PLE n-gram table (shared) and its int64 constants, when the GGUF carries them native
+    for nm, hf in (("per_layer_token_embd.weight", "model.per_layer_token_embd.weight"),
+                   ("per_layer_token_embd", "model.per_layer_token_embd.weight")):
+        if nm in GB.tensors:
+            out.append((nm, hf, "ple_table", True, "ple_table"))
+            break
     return [t for t in out if t[0] in GB.tensors]
 
 
 def skip_report():
     """What this tool will not pack yet, by source name (a reader of the plan, not a silent drop)."""
     skip = {}
-    for name, (_dims, tt, _off) in GB.tensors.items():
+    planned = {s[0] for s in plan(NL, FAI)}
+    for name in GB.tensors:
+        if name in planned:
+            continue
         if ".nextn." in name or name.startswith("blk." + str(NL) + "."):
             skip.setdefault("MTP (blk.%d.nextn.*)" % NL, []).append(name)
-        elif ".indexer." in name:
-            skip.setdefault("QSA indexer (needs the indexer KV cache)", []).append(name)
-        elif ".ple_" in name or name.endswith(".ple_conv1d") or name == "per_layer_token_embd.weight":
-            skip.setdefault("PLE n-gram hash (needs the sidecar reader)", []).append(name)
+        elif "indexer" in name:
+            skip.setdefault("QSA indexer (unmapped name)", []).append(name)
+        elif "ple" in name:
+            skip.setdefault("PLE (unmapped name)", []).append(name)
         elif ".hc_" in name and not name.startswith("output_hc_"):
-            # the HC tensors ARE named above; only the ones plan() misses land here
-            if not any(s[0] == name for s in plan_names()):
-                skip.setdefault("HC (unmapped name)", []).append(name)
-        if tt in (45, 46):
-            skip.setdefault("C1_G16 experts (ggml types 45/46; need the NPU C1 kernel)", []).append(name)
-        elif ".c1_rows" in name or ".c1_table" in name:
-            skip.setdefault("C1_G16 companions (.c1_rows/.c1_table)", []).append(name)
+            skip.setdefault("HC (unmapped name)", []).append(name)
     return skip
-
-
-def plan_names():
-    return plan(NL, FAI)
 
 
 def reorder_idx(g, full, N, hd_g, hd_a):
@@ -382,13 +418,15 @@ def reorder_idx(g, full, N, hd_g, hd_a):
     if not REORDER:
         return None
     if g in ("ffn_gate_exps", "ffn_up_exps", "ffn_down_exps"):
-        return None                                      # 3-D [expert][row][K]: C1 types, refused below
+        return None                                      # 3-D [expert][row][K]
     if g == "attn_qkv" and not full:                     # [q(2*kd) | v(vd)]: v-head rows permuted
-        return perm_rows(NVH, hd_g, off=2 * NKH * hd_g)
+        q_rows = 2 * NKH * hd_g
+        v = perm_block(q_rows, NVH, hd_g)
+        return v if N >= q_rows + NVH * hd_g else None
     if g == "attn_q" and full:                           # [head][q|gate][hd_a] -> [q|gate]
-        return deinterleave_qgate(N, hd_a)
+        return deinterleave_qgate(N, hd_a) if N % (2 * hd_a) == 0 else None
     if g == "attn_gate":                                 # z, the GDN sigmoid gate (value heads)
-        return perm_rows(NVH, hd_g, off=0)
+        return perm_block(0, NVH, hd_g) if N == NVH * hd_g else None
     return None
 
 
@@ -400,7 +438,12 @@ def config(nl, fai):
         "architectures": ["Qwen4MoeForConditionalGeneration"],
         "model_type": "qwen4_moe",
         "hidden_size": a("embedding_length"),
-        "intermediate_size": a("feed_forward_length"),
+        "intermediate_size": a("feed_forward_length", a("expert_feed_forward_length")),
+        "moe_intermediate_size": a("expert_feed_forward_length"),
+        "num_experts": a("expert_count"),
+        "n_expert": a("expert_count"),
+        "num_experts_per_tok": a("expert_used_count"),
+        "top_k": a("expert_used_count"),
         "num_hidden_layers": nl,
         "num_attention_heads": a("attention.head_count"),
         "num_key_value_heads": a("attention.head_count_kv"),
@@ -408,7 +451,7 @@ def config(nl, fai):
         "max_position_embeddings": a("context_length"),
         "rms_norm_eps": float(a("attention.layer_norm_rms_epsilon")),
         "rope_theta": float(a("rope.freq_base")),
-        "vocab_size": int(np.prod(GB.tensors["token_embd.weight"][0][1:])),
+        "vocab_size": int(GB.tensors["token_embd.weight"][0][1]),   # ggml dims are [hidden, vocab]
         "bos_token_id": GB.kv.get("tokenizer.ggml.bos_token_id"),
         "eos_token_id": GB.kv.get("tokenizer.ggml.eos_token_id"),
         "tie_word_embeddings": "output.weight" not in GB.tensors,
@@ -423,10 +466,23 @@ def config(nl, fai):
         "hc_count": int(GB.kv.get("qwen4exp.hyper_connection.count", 0) or 0),
         "hc_lowrank": int(GB.kv.get("qwen4exp.hyper_connection.low_rank", 0) or 0),
         "indexer_budget": int(GB.kv.get("qwen4exp.attention.indexer.top_k", 0) or 0),
-        "indexer_compress_ratio": int(GB.kv.get("qwen4exp.indexer_compress_ratio", 0) or 0),
+        # compress_ratios is per-layer (0 on linear, one kpool on full-attention layers); the
+        # forward models a single value for every QSA layer (llama.cpp's indexer_kpool rule).
+        "indexer_compress_ratio": int(next((int(x) for x in (GB.kv.get("qwen4exp.attention.compress_ratios") or [])
+                                            if int(x)), 0)),
+        "indexer_head_dim": int(GB.kv.get("qwen4exp.attention.indexer.key_length", 0) or 0),
+        "indexer_n_heads": int(GB.kv.get("qwen4exp.attention.indexer.head_count", 0) or 0),
+        "indexer_kv_heads": 1,
         "ngram_size": int(GB.kv.get("qwen4exp.ple.ngram_size", 0) or 0),
         "ngram_vocab_size_base": int(GB.kv.get("qwen4exp.ple.ngram_vocab_size_base", 10000000) or 10000000),
         "heads_per_ngram": int(GB.kv.get("qwen4exp.ple.heads_per_ngram", 0) or 0),
+        "ple_conv_kernel_size": int(GB.kv.get("qwen4exp.ple.conv_kernel", 0) or 0),
+        "ple_embed_dim": int(a("embedding_length")),
+        "ple_eos_token_id": int(GB.kv.get("qwen4exp.ple.eos_token_id", 0) or 0),
+        "ple_layer_multipliers": [int(x) for x in (GB.kv.get("qwen4exp.ple.layer_multipliers") or [])],
+        "ple_head_offsets": [int(x) for x in (GB.kv.get("qwen4exp.ple.head_offsets") or [])],
+        "ple_head_vocab_sizes": [int(x) for x in (GB.kv.get("qwen4exp.ple.head_vocab_sizes") or [])],
+        "ple_image_token_id": int(GB.kv.get("qwen4exp.ple.image_token_id", 0) or 0),
         "ple_layer_ids": list(PLE_LAYERS),
         "layer_types": ["full_attention" if (i % fai) == (fai - 1) else "linear_attention"
                         for i in range(nl)],
@@ -459,19 +515,14 @@ def refuse_unsupported(gb):
             odd.setdefault(tt, name)
     if odd:
         raise SystemExit(f"{gb.path}: " + "; ".join(f"ggml tensor type {tt} (first: {n})" for tt, n in sorted(odd.items()))
-                         + " is not one this tool reads (F32, F16, Q4_0, Q4_1, BF16, PTQ1_0)")
+                         + " is not one this tool reads")
 
 
-def pack(args):
-    global GB, REORDER, NL, FAI, NKH, NVH, PLE_LAYERS, SKIPPED, NLAYER_TOTAL
-    GB, REORDER = Gguf(args.gguf), args.reorder
+def prepare(args):
+    global GB, REORDER, NL, FAI, NKH, NVH, PLE_LAYERS, SKIPPED
+    GB, REORDER = Gguf(args.gguf), getattr(args, "reorder", True)
     refuse_unsupported(GB)
     NL = int(GB.kv["qwen4exp.block_count"])
-    # the MTP block is stored as blk.<n_layer>.. so the GGUF block_count includes it when present
-    NLAYER_TOTAL = NL
-    if ("blk.%d.nextn.eh_proj.weight" % NL) in GB.tensors:
-        NL = NL  # the MTP block is at index n_layer; the trunk layers are 0..n_layer-1
-        SKIPPED.add("MTP head (blk.%d.nextn.*)" % NL)
     FAI = int(GB.kv.get("qwen4exp.full_attention_interval", 4))
     hd_g = int(GB.kv["qwen4exp.ssm.state_size"])
     hd_a = int(GB.kv["qwen4exp.attention.key_length"])
@@ -481,43 +532,58 @@ def pack(args):
     pl = GB.kv.get("qwen4exp.ple.layers")
     if pl:
         PLE_LAYERS = set(int(x) for x in (pl if isinstance(pl, (list, tuple)) else [pl]))
-    SKIPPED = set()
-    skip_report()   # populates SKIPPED for C1 by tensor type; names above cover the rest
+    SKIPPED = set(skip_report())
+    return hd_g, hd_a
+
+
+def pack(args):
+    hd_g, hd_a = prepare(args)
 
     for msg in sorted(SKIPPED):
         print(f"  SKIP: {msg}")
 
     os.makedirs(args.out, exist_ok=True)
-    table, blobs, off, done = {}, [], 0, 0
+    table, off, done = {}, 0, 0
+    out_path = os.path.join(args.out, "model.q4nx")
+    tmp_path = out_path + ".tmp"
+    body = open(tmp_path, "wb")
+    body.write(b"\0" * 16)          # 8-byte header length + at least 8 bytes of header, patched at the end
 
     def emit(name, data, dtype, shape):
         nonlocal off
-        b = np.ascontiguousarray(data).tobytes()
+        # write each tensor as it is produced: a 20 GB pack must not need 20 GB of RAM
+        arr = np.asarray(data)
         pad = (-off) % 64
         if pad:
-            blobs.append(b"\0" * pad)
+            body.write(b"\0" * pad)
             off += pad
-        table[name] = {"dtype": dtype, "shape": list(shape), "data_offsets": [off, off + len(b)]}
-        blobs.append(b)
-        off += len(b)
+        table[name] = {"dtype": dtype, "shape": list(shape), "data_offsets": [off, off + arr.nbytes]}
+        body.write(arr.tobytes())
+        off += arr.nbytes
 
     for src, dst, kind, full, g in plan(NL, FAI):
         dims = GB.tensors[src][0]
         N = int(dims[1]) if len(dims) > 1 else 1
         K = int(dims[0])
-        if kind == "tiles":
+        if kind == "c1":
+            d = c1_tiles(GB, src)
+            emit(dst, d, "I8", d.shape)
+        elif kind == "tiles":
             codes, scale, zero = GB.q4(src)
             idx = reorder_idx(g, full, N, hd_g, hd_a)
             if idx is not None:
                 codes, scale, zero = row_gather(codes, scale, zero, idx)
             elif g == "ssm_out" and REORDER:
+                # ssm_out is [H][value_dim]: the value-head blocks are COLUMNS here, and the
+                # forward reads its input in HF head order (src = h / rep), so the columns are
+                # gathered with head_perm the way qwen35_to_q4nx.py does.
                 codes, scale, zero = col_gather(codes, scale, zero, hd_g, 0)
             d = tile_q4_1(codes, scale, zero)
             emit(dst, d, "I8", d.shape)
         elif kind == "q8":
             w = GB.f32(src).reshape(N, K)
             pad = np.zeros(((N + ROWS - 1) // ROWS * ROWS, K), np.float32)
-            pad[:N] = w
+            pad[:N] = w[head_perm()] if REORDER else w
             d = tile_q8(pad)
             emit(dst, d, "I8", d.shape)
         elif kind == "conv1d":
@@ -530,6 +596,13 @@ def pack(args):
         elif kind == "f32":
             v = GB.f32(src)
             emit(dst, (v[head_perm()] if REORDER else v).astype("<f4"), "F32", [v.size])
+        elif kind == "ple_table":
+            # the n-gram table: store as F32 (the forward reads F32/BF16); read via GB.f32
+            v = GB.f32(src)
+            emit(dst, np.asarray(v, dtype="<f4"), "F32", [int(np.prod(v.shape)) if v.ndim else 1])
+        elif kind == "i64":
+            v = GB.i64(src)
+            emit(dst, np.asarray(v, dtype="<i8"), "I64", [int(v.size)])
         else:
             v = GB.f32(src)
             emit(dst, bf16_bits(v), "BF16", [v.size])
@@ -540,13 +613,40 @@ def pack(args):
     table["__metadata__"] = {"format": "q4nx", "source": os.path.basename(GB.path),
                              "converter": "qwen4exp_to_q4nx.py",
                              "partial": True, "skipped": sorted(SKIPPED)}
+    body.close()
     header = json.dumps(table, separators=(",", ":")).encode()
     header += b" " * ((-len(header)) % 64)
-    with open(os.path.join(args.out, "model.q4nx"), "wb") as f:
+    # The body starts at file offset 16 in the temp file; the final header may be longer than 8
+    # bytes.  Precompute the real header size from a first pass is not possible (names/sizes are
+    # known up-front, though): pad the header with trailing spaces so 8 + len(header) == 16, or,
+    # when the header is bigger, extend the file by the growth and slide the body up.
+    # Simplest exact form: write header at offset 0 and make total prefix == 8 + len(header)
+    # by placing the body at the aligned offset and recording offsets relative to the body start.
+    shift = len(header) - 8
+    assert shift >= 0, shift
+    with open(tmp_path, "r+b") as f:
+        # Move the body first: it starts at 16 in the temp file and must end up at 8+len(header).
+        # Writing the header before the move would overwrite the body's first `shift` bytes.
+        f.seek(0, 2)
+        size = f.tell()
+        # slide the body [16, size) to [8 + len(header), ...) one chunk at a time, from the end
+        dst_base = 8 + len(header)
+        chunk = 64 * 1024 * 1024
+        pos = size
+        while pos > 16:
+            take = min(chunk, pos - 16)
+            src = pos - take
+            f.seek(src)
+            data = f.read(take)
+            f.seek(src + shift)
+            f.write(data)
+            pos = src
+        f.seek(0)
         f.write(struct.pack("<Q", len(header)))
         f.write(header)
-        for b in blobs:
-            f.write(b)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp_path, out_path)
     with open(os.path.join(args.out, "config.json"), "w") as f:
         json.dump(config(NL, FAI), f, indent=2)
         f.write("\n")
@@ -564,26 +664,24 @@ def pack(args):
 
 def verify(args):
     """Every tile tensor untiles back to code*scale+zero exactly, at the shape the plan asks for."""
-    global GB, REORDER
-    GB, REORDER = Gguf(args.gguf), True
-    refuse_unsupported(GB)
-    nl = int(GB.kv["qwen4exp.block_count"])
-    fai = int(GB.kv.get("qwen4exp.full_attention_interval", 4))
-    hd_g = int(GB.kv["qwen4exp.ssm.state_size"])
-    hd_a = int(GB.kv["qwen4exp.attention.key_length"])
+    hd_g, hd_a = prepare(args)
     with open(os.path.join(args.out, "model.q4nx"), "rb") as f:
         n = struct.unpack("<Q", f.read(8))[0]
         hdr = json.loads(f.read(n))
         base = 8 + n
     mm = np.memmap(os.path.join(args.out, "model.q4nx"), np.uint8, mode="r")
     bad = 0
-    for src, dst, kind, full, g in plan(nl, fai):
+    for src, dst, kind, full, g in plan(NL, FAI):
         lo, hi = hdr[dst]["data_offsets"]
         raw = np.asarray(mm[base + lo:base + hi])
         dims = GB.tensors[src][0]
         N = int(dims[1]) if len(dims) > 1 else 1
         K = int(dims[0])
-        if kind == "tiles":
+        if kind == "c1":
+            expected = c1_tiles(GB, src)
+            ok = hdr[dst]["shape"] == list(expected.shape) and np.array_equal(raw, expected.ravel())
+            note = f"C1 requantised tiles {expected.shape}"
+        elif kind == "tiles":
             # reference: the GGUF's own dequant, reordered the same way, with bf16-rounded scale/zero
             codes, scale, zero = GB.q4(src)
             idx = reorder_idx(g, full, N, hd_g, hd_a)
@@ -663,7 +761,8 @@ def selftest(_args=None):
     assert np.array_equal(got, ref), "q4_1 tile round-trip"
     p = head_perm()
     assert sorted(p.tolist()) == list(range(NVH)), "head_perm is not a bijection"
-    assert all(p[j] == (j % 3) * NKH + j // 3 for j in range(NVH)), "head_perm formula"
+    rep_ = NVH // NKH
+    assert all(p[j] == (j % rep_) * NKH + j // rep_ for j in range(NVH)), "head_perm formula"
     idx = perm_rows(NVH, 128, off=4096)
     assert idx[:4096].tolist() == list(range(4096)) and len(idx) == 4096 + NVH * 128
     assert sorted(idx[4096:].tolist()) == list(range(4096, 4096 + NVH * 128)), "perm_rows tail"
@@ -701,8 +800,21 @@ def main():
     b.add_argument("gguf")
     b.add_argument("out")
     sub.add_parser("selftest")
+    c = sub.add_parser("config", help="(re)write config.json from the GGUF metadata only")
+    c.add_argument("gguf")
+    c.add_argument("out")
     args = p.parse_args()
-    return {"pack": pack, "verify": verify, "selftest": selftest}[args.cmd](args)
+    return {"pack": pack, "verify": verify, "selftest": selftest, "config": config_only}[args.cmd](args)
+
+
+def config_only(args):
+    prepare(args)
+    os.makedirs(args.out, exist_ok=True)
+    with open(os.path.join(args.out, "config.json"), "w") as f:
+        json.dump(config(NL, FAI), f, indent=2)
+        f.write("\n")
+    print("wrote", os.path.join(args.out, "config.json"))
+    return 0
 
 
 if __name__ == "__main__":

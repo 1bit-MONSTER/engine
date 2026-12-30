@@ -42,6 +42,41 @@ constexpr std::pair<std::string_view, std::string_view> kLayer[] = {
     {"ffn_gate_exps", "mlp.experts.gate_proj"}, {"ffn_up_exps", "mlp.experts.up_proj"},
     {"ffn_down_exps", "mlp.experts.down_proj"}, {"ffn_gate_shexp", "mlp.shared_expert.gate_proj"},
     {"ffn_up_shexp", "mlp.shared_expert.up_proj"}, {"ffn_down_shexp", "mlp.shared_expert.down_proj"},
+    // qwen4exp (Qwen4 / Qwen3.8-Flash-Next). Hyper-connection mixers: one mixer per sub-layer, its
+    // down and inject halves already merged in the container (`hc_*_down_inject`). The names are
+    // this tree's own Q4NX spelling (docs/qwen4exp-architecture.md §9); the forward reads them
+    // through the same name map, so they only have to agree with the packer.
+    {"hc_attn_norm", "attn_hyper_connection.hc_norm"},
+    {"hc_attn_up", "attn_hyper_connection.input_mix_weight_up"},
+    {"hc_attn_down_inject", "attn_hyper_connection.input_mix_weight_down"},
+    {"hc_ffn_norm", "mlp_hyper_connection.hc_norm"},
+    {"hc_ffn_up", "mlp_hyper_connection.input_mix_weight_up"},
+    {"hc_ffn_down_inject", "mlp_hyper_connection.input_mix_weight_down"},
+    // GDN linear-attention layers (qwen4exp merges q|k|v|gate and beta|alpha in the container)
+    {"attn_qkv_gate", "linear_attn.qkv_gate_proj"},
+    {"ssm_conv1d", "linear_attn.ssm_conv1d"},
+    {"ssm_out", "linear_attn.ssm_out_proj"},
+    {"ssm_beta_alpha", "linear_attn.ssm_beta_alpha_proj"},
+    {"ssm_norm", "linear_attn.ssm_norm"},
+    // PLE n-gram hash embedding (one layer: blk.2 in the 35B-A3B)
+    {"ple_key", "ple.key_proj"}, {"ple_value", "ple.value_proj"},
+    {"ple_norm_key", "ple.norm_key"}, {"ple_norm_query", "ple.norm_query"},
+    {"ple_norm_conv", "ple.norm_conv"}, {"ple_conv1d", "ple.conv1d"},
+    // ssm_a / ssm_dt (the suffix-less and .bias names alike) are deliberately NOT named here:
+    // a base with a dot is two parts in `base.split(".", 2)`, refused by the converter (the golden
+    // carries `blk.0.ssm_a` as a refusal); qwen35_to_q4nx.py packs those two by their own rule.
+    // QSA (block-sparse attention) indexer on the full-attention layers, and the MTP block's
+    // nextn.* parts (the block lives at blk.<n_layer>).
+    {"indexer.q_proj", "self_attn.indexer.q_proj"},
+    {"indexer.k_proj", "self_attn.indexer.k_proj"},
+    {"indexer.q_norm", "self_attn.indexer.q_norm"},
+    {"indexer.k_norm", "self_attn.indexer.k_norm"},
+    {"nextn.eh_proj", "nextn.eh_proj"},
+    {"nextn.enorm", "nextn.enorm"},
+    {"nextn.hnorm", "nextn.hnorm"},
+    {"nextn.hc_head_norm", "nextn.hc_head.hc_norm"},
+    {"nextn.hc_head_down", "nextn.hc_head.input_mix_weight_down"},
+    {"nextn.hc_head_up", "nextn.hc_head.input_mix_weight_up"},
 };
 
 // <base>.<suffix> -> <this>.<suffix>
@@ -49,6 +84,10 @@ constexpr std::pair<std::string_view, std::string_view> kTop[] = {
     {"token_embd", "model.embed_tokens"},
     {"output_norm", "model.norm"},
     {"output", "lm_head"},
+    {"output_hc_norm", "model.output_hyper_connection.hc_norm"},
+    {"output_hc_down", "model.output_hyper_connection.input_mix_weight_down"},
+    {"output_hc_up", "model.output_hyper_connection.input_mix_weight_up"},
+    {"per_layer_token_embd", "model.per_layer_token_embd"},
 };
 
 constexpr std::string_view kNoName = "no Q4NX name for ";
@@ -99,6 +138,13 @@ bool hf_name(const std::string & gguf_name, std::string & out, std::string & err
             return false;
         }
         std::string_view index = rest.substr(0, dot);
+        // `blk.N.ssm_a` (no suffix) and `blk.N.ssm_dt.bias` reach here as base `blk.N.ssm_a` and
+        // `blk.N.ssm_dt` -- two parts again, so the part is empty and the name is refused, exactly
+        // as the Python's `base.split(".", 2)` (len < 3) does.
+        if (index.find('.') != std::string_view::npos) {
+            err = std::string(kNoName) + gguf_name;
+            return false;
+        }
         std::string_view part  = rest.substr(dot + 1);
         // A part that itself carries dots (`attn_q.weight.extra` reaches here as part
         // `attn_q.weight`) can never match a table key, so one lookup covers that refusal too.

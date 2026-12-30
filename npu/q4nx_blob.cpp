@@ -73,6 +73,54 @@ bool tile(const Parts & parts, std::vector<uint8_t> & out, std::string & err) {
 
 }  // namespace
 
+namespace {
+
+// The tail shared by encode_tensor (after its decode) and encode_values: the container bytes for f32
+// values that are already in hand.
+bool encode_f32_values(const std::vector<float> & values, uint64_t rows, uint64_t cols, Kind kind, uint64_t chunk,
+                       Encoded & out, std::string & err) {
+    if (values.size() != rows * cols) {
+        err = "encode: " + std::to_string(values.size()) + " values for a " + std::to_string(rows) + " x " +
+              std::to_string(cols) + " tensor";
+        return false;
+    }
+    if (kind == Kind::bf16) {
+        out.bytes.resize(static_cast<size_t>(rows * cols) * 2);
+        for (uint64_t i = 0; i < rows * cols; ++i) {
+            const uint16_t bits = bf16_bits(values[static_cast<size_t>(i)]);
+            out.bytes[static_cast<size_t>(i) * 2]      = static_cast<uint8_t>(bits & 0xff);
+            out.bytes[static_cast<size_t>(i) * 2 + 1]  = static_cast<uint8_t>(bits >> 8);
+        }
+        out.exact = true;
+        return true;
+    }
+    if (chunk == kChunkQ8) {
+        std::vector<uint8_t> q8;
+        onebit::npu::q4nx::encode_q8_tiles(values.data(), static_cast<int>(rows), static_cast<int>(cols), q8);
+        out.bytes = std::move(q8);
+        out.exact = false;
+        return true;
+    }
+    Parts parts;
+    if (!quantize_q4_1(values, rows, cols, parts, err)) {
+        return false;
+    }
+    out.exact = false;
+    return tile(parts, out.bytes, err);
+}
+
+}  // namespace
+
+bool encode_values(const std::vector<float> & values, uint64_t rows, uint64_t cols, Kind kind, uint64_t chunk,
+                   Encoded & out, std::string & err) {
+    out = Encoded();
+    if (rows == 0 || cols == 0) {
+        err = "encode_values: a tensor needs two dimensions";
+        return false;
+    }
+    return encode_f32_values(values, rows, cols, kind, chunk, out, err);
+}
+
 bool encode_tensor(uint32_t ggml_type, const uint8_t * raw, size_t bytes, uint64_t rows, uint64_t cols,
                    Kind kind, uint64_t chunk, Encoded & out, std::string & err) {
     out = Encoded();
@@ -82,19 +130,11 @@ bool encode_tensor(uint32_t ggml_type, const uint8_t * raw, size_t bytes, uint64
     }
     if (kind == Kind::bf16) {
         // bf16: the f32 values, two bytes each, in the file's own order -- no tiling, no transpose
-        const uint64_t n = rows * cols;
         std::vector<float> values;
-        if (!dequantize(ggml_type, raw, bytes, n, values, err)) {
+        if (!dequantize(ggml_type, raw, bytes, rows * cols, values, err)) {
             return false;
         }
-        out.bytes.resize(static_cast<size_t>(n) * 2);
-        for (uint64_t i = 0; i < n; ++i) {
-            const uint16_t bits = bf16_bits(values[i]);
-            out.bytes[static_cast<size_t>(i) * 2]      = static_cast<uint8_t>(bits & 0xff);
-            out.bytes[static_cast<size_t>(i) * 2 + 1]  = static_cast<uint8_t>(bits >> 8);
-        }
-        out.exact = true;  // f32 -> bf16 is the container's own precision, as the converter treats it
-        return true;
+        return encode_f32_values(values, rows, cols, kind, chunk, out, err);
     }
 
     // Mirror encode() exactly: the Q8 path is chosen by the CHUNK, before the type is consulted --
@@ -105,11 +145,7 @@ bool encode_tensor(uint32_t ggml_type, const uint8_t * raw, size_t bytes, uint64
         if (!dequantize(ggml_type, raw, bytes, rows * cols, values, err)) {
             return false;
         }
-        std::vector<uint8_t> q8;
-        onebit::npu::q4nx::encode_q8_tiles(values.data(), static_cast<int>(rows), static_cast<int>(cols), q8);
-        out.bytes = std::move(q8);
-        out.exact = false;
-        return true;
+        return encode_f32_values(values, rows, cols, kind, chunk, out, err);
     }
 
     Parts parts;

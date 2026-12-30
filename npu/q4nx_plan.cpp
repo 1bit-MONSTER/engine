@@ -90,6 +90,13 @@ bool kind_from_name(const std::string & s, Kind & out) {
     return false;
 }
 
+// A C1_G16 tensor's F16 companions: `.c1_rows` (the per-row scale) and `.c1_table` (the 256 (d, m)
+// pairs). They are read by the packer beside the weight and have no Q4NX name of their own.
+bool is_c1_companion(const std::string & name) {
+    return (name.size() > 8 && name.compare(name.size() - 8, 8, ".c1_rows") == 0) ||
+           (name.size() > 9 && name.compare(name.size() - 9, 9, ".c1_table") == 0);
+}
+
 bool is_expert_stack(const Tensor & t) {
     return t.ne.size() == 3 && is_expert_part(part_of(t.name));
 }
@@ -118,6 +125,9 @@ bool plan(const std::vector<Tensor> & tensors, std::vector<Planned> & out, std::
     }
 
     for (const Tensor & t : tensors) {
+        if (is_c1_companion(t.name)) {
+            continue;  // read beside its weight by the packer, never a container tensor
+        }
         std::string q4nx_name;
         if (!hf_name(t.name, q4nx_name, err)) {
             return false;  // the converter names every tensor before it decides anything about it

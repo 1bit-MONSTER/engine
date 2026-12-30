@@ -75,6 +75,76 @@ from gguf.quants import dequantize
 
 from q4nx_pack import (COLS, GROUP, Q8, ROWS, TILE, bf16_bits, f16, from_bf16,  # noqa: F401
                        quantize_q4_1, quantize_q8, tiles, tiles_q8, untile, untile_q8)
+import ciru_c1
+
+
+# --- C1_G16 (ggml types 45/46): the CIRU trunk's 4-bit codebook rows ---
+#
+# A C1 weight is not self-describing: each row is decoded with its two F16 companions, `<w>.c1_rows`
+# (one scale per row and expert) and `<w>.c1_table` (256 (d, m) pairs per expert) -- see
+# tools/ciru_c1.py. The gguf package has no such type, so the two type numbers are registered as
+# pseudo members of its enum and as one "block" of the whole row; the reader then hands us the raw
+# bytes shaped (experts, rows, row_bytes), which is exactly the row stream dequant_row wants.
+C1_ROW_BYTES = {45: (2048, 1152), 46: (512, 288)}
+
+
+def enable_c1_types():
+    """Teach the gguf package's enum and block table about 45/46 (idempotent)."""
+    T = gguf.GGMLQuantizationType
+    sizes = gguf.constants.GGML_QUANT_SIZES
+    for v, (block, tsize) in C1_ROW_BYTES.items():
+        if v in T._value2member_map_:
+            continue
+        m = int.__new__(T, v)
+        m._name_ = {45: "C1_G16_K2048", 46: "C1_G16_K512"}[v]
+        m._value_ = v
+        T._value2member_map_[v] = m
+        sizes[m] = (block, tsize)
+    T._missing_ = classmethod(lambda cls, value: cls._value2member_map_.get(int(value)))
+
+
+enable_c1_types()
+
+
+def c1_companion(r, name):
+    """The `.c1_rows` and `.c1_table` tensors that decode C1 weight `name`."""
+    base = name[:name.rfind(".")]
+    by_name = {t.name: t for t in r.tensors}
+    rows, table = by_name.get(base + ".c1_rows"), by_name.get(base + ".c1_table")
+    if rows is None or table is None:
+        raise SystemExit(f"{name}: a C1 tensor has no {base}.c1_rows / {base}.c1_table companion")
+    return rows, table
+
+
+def c1_values(t, r):
+    """A C1 tensor as float32 [experts * rows, K], expert-major (the stream to_q4_1 expects)."""
+    rows_t, table_t = c1_companion(r, t.name)
+    K, N, E = int(t.shape[0]), int(t.shape[1]), int(t.shape[2])
+    raw = np.asarray(t.data)
+    half, groups = K // 2, K // 16
+    if raw.shape != (E, N, half + groups):
+        raise SystemExit(f"{t.name}: C1 data is shaped {raw.shape}, expected {(E, N, half + groups)}")
+    scales = np.asarray(rows_t.data, dtype=np.float16).reshape(E, N)  # (experts, rows)
+    table = np.asarray(table_t.data, dtype=np.float16).reshape(E, 256, 2)  # (experts, index, (d, m))
+    out = np.empty((E, N, K), dtype=np.float32)
+    for e in range(E):
+        lo = np.asarray(raw[e, :, :half], dtype=np.uint8).reshape(N, groups, 8)
+        idx = np.asarray(raw[e, :, half:], dtype=np.uint8)          # (N, groups)
+        pair = table[e][idx].astype(np.float32)                     # (N, groups, 2)
+        d, m = pair[..., 0], pair[..., 1]
+        q = np.empty((N, groups, 16), dtype=np.float32)
+        q[..., 0::2] = lo & 15
+        q[..., 1::2] = lo >> 4
+        rr = scales[e].astype(np.float32)[:, None, None]
+        out[e] = (rr * (d[..., None] * q + m[..., None])).reshape(N, K)
+    return out.reshape(E * N, K)
+
+
+def values_of(t, r):
+    """A tensor's float values: C1 through its companions, every other type through gguf-py."""
+    if int(t.tensor_type) in C1_ROW_BYTES:
+        return c1_values(t, r)
+    return dequantize(t.data, t.tensor_type)
 
 
 # --- GGUF blocks -> (codes [N, K] u8, scale [N, K/32] f32, zero [N, K/32] f32), exact ---
@@ -121,7 +191,7 @@ EXACT = {
 }
 
 
-def to_q4_1(t):
+def to_q4_1(t, r=None):
     """A GGUF tensor as (codes, scale, zero, exact); an expert stack as expert-major rows."""
     K, N = int(t.shape[0]), int(t.shape[1])  # ggml order: ne0 = columns
     if is_expert_stack(t):
@@ -131,7 +201,7 @@ def to_q4_1(t):
     split = EXACT.get(t.tensor_type)
     if split:
         return (*split(np.asarray(t.data).reshape(-1), N, K), True)
-    return (*quantize_q4_1(dequantize(t.data, t.tensor_type).reshape(N, K).astype(np.float32)), False)
+    return (*quantize_q4_1(values_of(t, r).reshape(N, K).astype(np.float32)), False)
 
 
 # --- names and config ---
@@ -157,6 +227,34 @@ MOE = {
     "ffn_down_shexp": "mlp.shared_expert.down_proj",
 }
 LAYER.update(MOE)
+
+# qwen4exp (Qwen4 / Qwen3.8-Flash-Next): hyper-connection mixers (down+inject merged in the
+# container), the GDN families merged as q|k|v|gate and beta|alpha, the QSA indexer and the MTP
+# block's nextn.* parts. The Q4NX spelling is this tree's own (docs/qwen4exp-architecture.md §9).
+QWEN4 = {
+    "hc_attn_norm": "attn_hyper_connection.hc_norm",
+    "hc_attn_up": "attn_hyper_connection.input_mix_weight_up",
+    "hc_attn_down_inject": "attn_hyper_connection.input_mix_weight_down",
+    "hc_ffn_norm": "mlp_hyper_connection.hc_norm",
+    "hc_ffn_up": "mlp_hyper_connection.input_mix_weight_up",
+    "hc_ffn_down_inject": "mlp_hyper_connection.input_mix_weight_down",
+    "attn_qkv_gate": "linear_attn.qkv_gate_proj",
+    "ssm_conv1d": "linear_attn.ssm_conv1d", "ssm_out": "linear_attn.ssm_out_proj",
+    "ssm_beta_alpha": "linear_attn.ssm_beta_alpha_proj", "ssm_norm": "linear_attn.ssm_norm",
+    "ple_key": "ple.key_proj", "ple_value": "ple.value_proj", "ple_norm_key": "ple.norm_key",
+    "ple_norm_query": "ple.norm_query", "ple_norm_conv": "ple.norm_conv", "ple_conv1d": "ple.conv1d",
+    "indexer.q_proj": "self_attn.indexer.q_proj", "indexer.k_proj": "self_attn.indexer.k_proj",
+    "indexer.q_norm": "self_attn.indexer.q_norm", "indexer.k_norm": "self_attn.indexer.k_norm",
+    "nextn.eh_proj": "nextn.eh_proj", "nextn.enorm": "nextn.enorm", "nextn.hnorm": "nextn.hnorm",
+    "nextn.hc_head_norm": "nextn.hc_head.hc_norm",
+    "nextn.hc_head_down": "nextn.hc_head.input_mix_weight_down",
+    "nextn.hc_head_up": "nextn.hc_head.input_mix_weight_up",
+}
+LAYER.update(QWEN4)
+TOP["output_hc_norm"] = "model.output_hyper_connection.hc_norm"
+TOP["output_hc_down"] = "model.output_hyper_connection.input_mix_weight_down"
+TOP["output_hc_up"] = "model.output_hyper_connection.input_mix_weight_up"
+TOP["per_layer_token_embd"] = "model.per_layer_token_embd"
 ROUTER = {"ffn_gate_inp", "ffn_gate_inp_shexp"}
 
 
@@ -212,6 +310,8 @@ def refuse_unnamed(r):
     """
     kinds = {}
     for t in r.tensors:
+        if t.name.endswith((".c1_rows", ".c1_table")):
+            continue
         try:
             hf_name(t.name)
         except SystemExit:
@@ -341,6 +441,8 @@ def planned(r):
     out = []
     names = {t.name for t in r.tensors}
     for t in r.tensors:
+        if t.name.endswith((".c1_rows", ".c1_table")):
+            continue  # the companions of a C1 weight: read by c1_values, never container tensors
         n = hf_name(t.name)
         if len(t.shape) == 1 or t.name == "token_embd.weight" or part_of(t.name) in ROUTER:
             kind = "bf16"
@@ -387,18 +489,18 @@ def blob_bytes(t, kind, chunk=TILE):
     return int(np.prod(blob_shape(t, kind, chunk))) * (2 if kind == "bf16" else 1)
 
 
-def encode(t, kind, chunk=TILE):
+def encode(t, kind, chunk=TILE, r=None):
     """One tensor's container bytes, and whether the conversion was exact."""
     if kind == "bf16":
-        w = dequantize(t.data, t.tensor_type).astype(np.float32)
+        w = values_of(t, r).astype(np.float32)
         return np.ascontiguousarray(bf16_bits(w if w.ndim == 2 else w.reshape(-1))).tobytes(), True
     if chunk == Q8:
         K, n = int(t.shape[0]), int(t.shape[1])
         n *= int(t.shape[2]) if len(t.shape) == 3 else 1  # expert-major rows, as to_q4_1
-        codes, scale = quantize_q8(dequantize(t.data, t.tensor_type).astype(np.float32).reshape(n, K))
+        codes, scale = quantize_q8(values_of(t, r).astype(np.float32).reshape(n, K))
         data, exact = tiles_q8(codes, scale), False
     else:
-        codes, scale, zero, exact = to_q4_1(t)
+        codes, scale, zero, exact = to_q4_1(t, r)
         data = tiles(codes, scale, zero)
     if kind == "expert-tiles":
         rt, kt = grid(int(t.shape[1]), int(t.shape[0]))
@@ -480,7 +582,7 @@ def pack(args):
         f.write(header)
         f.truncate(8 + len(header) + off)  # sparse: the 64-byte pads stay zero
         for name, t, kind in items:
-            data, exact = encode(t, kind, chunk[name])
+            data, exact = encode(t, kind, chunk[name], r)
             lo, hi = table[name]["data_offsets"]
             if len(data) != hi - lo:
                 raise SystemExit(f"{name}: wrote {len(data)} B, the table says {hi - lo} B")
@@ -534,7 +636,7 @@ def verify(args):
     for name, t, kind in planned(r):
         lo, hi = hdr[name]["data_offsets"]
         raw = np.asarray(mm[base + lo:base + hi])
-        ref = dequantize(t.data, t.tensor_type).astype(np.float64)
+        ref = values_of(t, r).astype(np.float64)
         if kind == "bf16":
             got = from_bf16(raw.view(np.uint16)).astype(np.float64).reshape(-1)
             ref = ref.reshape(-1)
@@ -556,7 +658,7 @@ def verify(args):
             exact = t.tensor_type in EXACT
             codes, scale, zero = (None, None, None)
             if exact:
-                codes, scale, zero, _ = to_q4_1(t)
+                codes, scale, zero, _ = to_q4_1(t, r)
                 codes = codes.reshape(E, N, K)
                 scale, zero = scale.reshape(E, N, K // 32), zero.reshape(E, N, K // 32)
             over, worst, worstb = 0, 0.0, 0.0

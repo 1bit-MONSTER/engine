@@ -56,4 +56,9 @@ bool has_exact_split(uint32_t ggml_type);
 bool encode_tensor(uint32_t ggml_type, const uint8_t * raw, size_t bytes, uint64_t rows, uint64_t cols,
                    Kind kind, uint64_t chunk, Encoded & out, std::string & err);
 
+// The same encode from values a caller decoded itself: a C1_G16 tensor's rows live beside it in
+// `.c1_rows`/`.c1_table`, so the packer assembles the f32 values and hands them here.
+bool encode_values(const std::vector<float> & values, uint64_t rows, uint64_t cols, Kind kind, uint64_t chunk,
+                   Encoded & out, std::string & err);
+
 }  // namespace q4nx

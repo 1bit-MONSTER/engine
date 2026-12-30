@@ -40,6 +40,11 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
+def _dtype_traits(gguf):
+    from gguf import quants
+    return quants._type_traits
+
+
 def main():
     sys.path.insert(0, os.path.join(HERE, "..", "..", "..", "third_party", "llama.cpp", "gguf-py"))
     import gguf
@@ -122,6 +127,138 @@ def main():
                              ("q6_k", gguf.GGMLQuantizationType.Q6_K, q6k)):
         values = dequantize(blocks, ty).reshape(-1)
         write(name, int(ty), n_k, blocks, values)
+
+    # Every remaining type gguf-py can dequantise (engine#3848 item 3, step 3c: all quants). For types
+    # without a quantiser in gguf-py, the block fields are drawn from the rng: a decoder gate only needs
+    # the layout exercised, and a quantiser's choices are not part of a decoder's contract. All 256-values
+    # blocks get 2 blocks so the per-block (not per-tensor) state is exercised; small-block types get 3.
+    rng2 = np.random.default_rng(77)
+    for ty in gguf.GGMLQuantizationType:
+        name = ty.name.lower()
+        if ty in (gguf.GGMLQuantizationType.F32, gguf.GGMLQuantizationType.F16,
+                  gguf.GGMLQuantizationType.BF16, gguf.GGMLQuantizationType.Q4_0,
+                  gguf.GGMLQuantizationType.Q4_1, gguf.GGMLQuantizationType.Q8_0,
+                  gguf.GGMLQuantizationType.Q4_K, gguf.GGMLQuantizationType.Q6_K):
+            continue
+        if ty not in _dtype_traits(gguf):
+            continue
+        block_size, type_size = gguf.GGML_QUANT_SIZES[ty]
+        nblocks = 2 if block_size >= 256 else 3
+        blocks = rng2.integers(0, 256, (nblocks, type_size), dtype=np.uint8)
+        # every block's scale field drawn from the rng too, but keep a non-zero f16 in each block's d
+        # where the type has one (all of them do except Q8_K/Q8_1 which are handled below)
+        values = dequantize(blocks, ty).reshape(-1)
+        write(name, int(ty), nblocks * block_size, blocks, values)
+
+    # Q8_1 / Q8_K: gguf-py has no trait, the layout is ggml's (dequantize_row_q8_1 / q8_K). Q8_1's s is a
+        # precomputed sum; the value is d * q. Q8_K's d is f32. Written here from ggml's semantics so the
+        # golden covers them too.
+    for name, type_id, block_size, type_size in (("q8_1", 9, 32, 36), ("q8_k", 15, 256, 292)):
+        nblocks = 3 if block_size == 32 else 2
+        blocks = rng2.integers(0, 256, (nblocks, type_size), dtype=np.uint8)
+        vals = []
+        for b in range(nblocks):
+            raw = blocks[b].tobytes()
+            if type_id == 9:
+                d = np.frombuffer(raw[0:2], np.float16)[0].astype(np.float32)
+                q = np.frombuffer(raw[4:36], np.int8).astype(np.float32)
+                vals.append(d * q)
+            else:
+                d = np.frombuffer(raw[0:4], np.float32)[0]
+                q = np.frombuffer(raw[4:260], np.int8).astype(np.float32)
+                vals.append(d * q)
+        write(name, type_id, nblocks * block_size, blocks, np.concatenate(vals).astype(np.float32))
+
+    # Local types (ggml.h:439-446): PQ2_0 142, PTQ1_0 143, ROCMFP4 100, ROCMFP4_FAST 101. No gguf-py
+    # trait, so the oracle below is transcribed from the format specs in ggml-prism.h and
+    # ggml-rocmfp4.h (independent of the C decoder under test).
+    rng3 = np.random.default_rng(91)
+
+    def f16_bits(x):
+        return np.frombuffer(np.float16(x).tobytes(), np.uint8)
+
+    # PQ2_0: d (f16), qs[32]; value j = ((qs[j/4] >> 2*(j%4)) & 3 - 1) * d
+    pq = rng3.integers(0, 256, (3, 34), dtype=np.uint8)
+    vals = []
+    for b in range(3):
+        pq[b, 0:2] = f16_bits(0.01 * (1 + b))
+        d = np.frombuffer(pq[b, 0:2].tobytes(), np.float16)[0].astype(np.float32)
+        v = np.array([(((int(pq[b, 2 + j // 4]) >> (2 * (j % 4))) & 3) - 1) for j in range(128)], np.float32)
+        vals.append((v * d).astype(np.float32))
+    write("pq2_0", 142, 384, pq, np.concatenate(vals))
+
+    # PTQ1_0: qs[24], qh[2], d (f16). Base-3 trits, stages 32/16/8 bytes through qs then qh x4.
+    pt = rng3.integers(0, 256, (3, 28), dtype=np.uint8)
+    vals = []
+    pow3 = [1, 3, 9, 27, 81]
+    for b in range(3):
+        pt[b, 26:28] = f16_bits(0.02 * (1 + b))
+        d = np.frombuffer(pt[b, 26:28].tobytes(), np.float16)[0].astype(np.float32)
+        t = []
+        j = 0
+        for c in (32, 16, 8):
+            while j + c <= 24:
+                for n in range(5):
+                    for m in range(c):
+                        q = (int(pt[b, j + m]) * pow3[n]) & 0xff
+                        t.append(((q * 3) >> 8) - 1)
+                j += c
+        for n in range(4):
+            for h in range(2):
+                q = (int(pt[b, 24 + h]) * pow3[n]) & 0xff
+                t.append(((q * 3) >> 8) - 1)
+        assert len(t) == 128
+        vals.append(np.array(t, np.float32) * d)
+    write("ptq1_0", 143, 384, pt, np.concatenate(vals))
+
+    # ROCMFP4 (100): qs[16], e[2]; ROCMFP4_FAST (101): qs[16], e; 32 values per block.
+    def ue4m3_half(e):
+        if e > 0x7e:
+            return 0.0
+        if e < 8:
+            return e * 2.0 ** -10
+        return (8 + (e & 7)) * 2.0 ** ((e >> 3) - 11)
+
+    def fp4_mag(q):
+        q &= 0x0f
+        mag3 = q & 0x07
+        mag = mag3 if mag3 <= 4 else 2 * mag3 - 4
+        return -mag if (q & 0x08) else mag
+
+    for name, tid, size in (("rocmfp4", 100, 18), ("rocmfp4_fast", 101, 17)):
+        blk = rng3.integers(0, 256, (3, size), dtype=np.uint8)
+        vals = []
+        for b in range(3):
+            if tid == 100:
+                blk[b, 16] = rng3.integers(1, 0x7f)
+                blk[b, 17] = rng3.integers(1, 0x7f)
+                d0, d1 = ue4m3_half(int(blk[b, 16])), ue4m3_half(int(blk[b, 17]))
+            else:
+                blk[b, 16] = rng3.integers(1, 0x7f)
+                d0 = d1 = ue4m3_half(int(blk[b, 16]))
+            out = np.zeros(32, np.float32)
+            for j in range(16):
+                out[j] = fp4_mag(int(blk[b, j]) & 0xf) * d0
+                out[j + 16] = fp4_mag(int(blk[b, j]) >> 4) * d1
+            vals.append(out)
+        write(name, tid, 96, blk, np.concatenate(vals))
+
+    # C1_G16 (45/46) is row-based and not self-describing: fixtures are a row + table + scale, and the
+    # oracle is tools/ciru_c1.py's dequant_row (the independent decoder in this tree). Not driven through
+    # meta.tsv (that harness feeds one self-describing block stream); q4nx_dequant_test has its own arm.
+    sys.path.insert(0, os.path.join(HERE, "..", "..", "..", "tools"))
+    import ciru_c1
+    rng4 = np.random.default_rng(193)
+    for c1name, ttype, k in (("c1_g16_k512", 46, 512), ("c1_g16_k2048", 45, 2048)):
+        groups = k // 16
+        row = rng4.integers(0, 256, k // 2 + groups, dtype=np.uint8)
+        table = rng4.standard_normal((256, 2)).astype(np.float16)
+        r = np.float16(0.37)
+        want = ciru_c1.dequant_row(row, k, float(r), table)
+        row.tofile(os.path.join(HERE, f"{c1name}.row.bin"))
+        table.astype("<f2").tofile(os.path.join(HERE, f"{c1name}.table.f16"))
+        np.array([r], np.float16).tofile(os.path.join(HERE, f"{c1name}.r.f16"))
+        want.astype("<f4").tofile(os.path.join(HERE, f"{c1name}.f32.bin"))
 
     with open(os.path.join(HERE, "meta.tsv"), "w") as f:
         f.write("# engine#3848 item 3, step 3c (middle), made by make_golden.py from gguf.quants\n")

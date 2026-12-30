@@ -796,7 +796,11 @@ stage_release() {
         say "release $tag: NOT publishing - notes and SHA256SUMS are in $OUT; set WEEKLY_PUBLISH=1 to publish this tag"
         return 1
     fi
-    gh release create "$tag" -R "$REPO" --target "$(git -C "$SRC" rev-parse HEAD)" \
+    local -a channel=()
+    if [[ $tag =~ -rc[0-9]+$ ]]; then
+        channel=(--prerelease --latest=false)
+    fi
+    gh release create "$tag" "${channel[@]}" -R "$REPO" --target "$(git -C "$SRC" rev-parse HEAD)" \
         --title "1bit engine $tag" -F "$W/notes.md" "$OUT"/*
     say "released $tag"
 }

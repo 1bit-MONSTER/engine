@@ -6662,7 +6662,7 @@
     "vision"
    ],
    "mmproj": "mmproj-Qwen2.5-VL-7B-Instruct-f16.gguf",
-   "recipe": "llamacpp",
+   "recipe": "llamacpp-hrx",
    "size": 6.04,
    "suggested": true
   },

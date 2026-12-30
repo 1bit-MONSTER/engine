@@ -113,6 +113,13 @@ def main():
     check_that(set(entries) <= set(base.get("entries") or {}),
                "arm 1: the baseline covers every recorded entry")
 
+    # resolve_entry copies the source recipe. A partial refresh can otherwise leave
+    # two different routes for the same model even when the baseline is green.
+    drift = sorted(k for k in entries.keys() | models.keys()
+                   if k not in entries or k not in models
+                   or entries[k].get("recipe") != (models[k].get("recipe") or ""))
+    check_that(not drift, f"arm 1: source models and resolved recipes agree (drift: {drift[:5]})")
+
     # arm 7: the claim the owner asked about -- the 85 loom + llamacpp-hrx entries, and their counts
     loom = [k for k, v in entries.items() if v.get("recipe") == "loom"]
     hrx = [k for k, v in entries.items() if v.get("recipe") == "llamacpp-hrx"]

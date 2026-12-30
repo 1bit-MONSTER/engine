@@ -369,13 +369,9 @@ vision tower. None is needed to serve text; MTP and loop are pure speedups, the 
 is a separate 27-block ViT (and the route's vision path is `q4nx_head_image.c` with
 Qwen3-VL-style deepstack, which Qwen4's `deepstack_visual_indexes: []` does not use).
 
-**Checkpoints on this box** (verified by path, 2026-12-29): `CIRU IU4` GGUF in
-`/home/bcloud/models/ciru-iu4/` (C1_G16 experts, CIRUPLE1 PLE sidecar), the unquantised HF
-snapshot in `/home/bcloud/models/hf/models--Qwen--Qwen4-35B-A3B/` (reference for logits),
-and two unsloth UD quants in `/home/bcloud/q4rc/arms/UD-Q4_K_XL/` (plain Q4_K, no sidecar —
-the easiest first target for the packer). The FastFlowLM `Qwen4-35B-A3B-NPU2` pack named at
-`docs/npu.md:2887` is **not on the box**; it would be the fastest way to compare against a
-reference Q4NX container (`models--FastFlowLM--Qwen4-35B-A3B-NPU2` is absent from the HF cache).
+The text checks cover CIRU IU4 with a CIRUPLE1 sidecar, the HF BF16
+snapshot, unsloth UD-Q4_K_XL and the FastFlowLM NPU2 pack. See sections
+15–17 for the tested configurations and limitations.
 
 **Risk**: the 35B model in Q4NX is ~20 GB of tiles + (if the full PLE table is in the
 container) ~95 GiB of Q8_0 rows; the root filesystem has 223 G free, so the first packed
@@ -448,19 +444,94 @@ The Qwen4 forward passes each named array to that sink synchronously.
   then run `python3 tools/qwen4exp_to_q4nx.py verify FIRST OUT`. The converter
   splits the fused projections, streams expert tiles and converts the IQ4_NL
   PLE table to Q8_0 rows. The source has 40 trunk layers and one separate MTP
-  block. The trunk plan has the same 1,022 tensor names as the CIRU pack with PLE.
+  block. The 44,162,898,056-byte trunk passed verification on all 1,022
+  tensors, including the complete 21,760,487,424-byte PLE payload.
+  On the first 16 teacher-forced HF inputs the float host matched 15 top
+  choices. Mean logit cosine against HF was 0.97767.
   CI runs `python3 tests/qwen4_split_test.py` on a small synthetic split.
 - **HF reference.** The [BF16 snapshot](https://huggingface.co/Qwen/Qwen4-35B-A3B/tree/849378c8db0d4537b7c6731738147378729d8920)
   has 1,466 indexed tensors across 33 files. Index mappings and tensor extents
-  matched. Sampled UD source rows had cosine similarity at least 0.99556 against
-  HF for the embedding, output, first-layer HC down/inject, GDN QKV value and
+  matched. Sampled UD source rows were compared to HF for the embedding,
+  output, first-layer HC down/inject, GDN QKV value and
   gate, beta/alpha, expert 0 gate/up/down and PLE shard 0. Samples used up to
   32 initial rows, or the first row of each value head for QKV and gate after
-  reordering. Greedy 64-token inference against HF remains unverified.
+  reordering. The offline reference below records a separate 64-token HF run.
 - **FastFlowLM.** The [NPU2 revision](https://huggingface.co/FastFlowLM/Qwen4-35B-A3B-NPU2/tree/24b073067e9e55ba0d4a67106319ca390c7c089a)
   has 1,084 tensor entries with extents matching the published file size.
   The external PLE header describes 160,003,584 Q8_0 rows of 136 bytes.
   Its constants match CIRU. The header and tensor names use layer 1 while
-  the config declares `ple_layer_ids: [2]`. Direct loading still needs
-  HC and indexer name mapping, PLE layer normalization and sidecar support.
-  These checks covered headers and metadata only.
+  the config declares `ple_layer_ids: [2]`. Use
+  `python3 tools/qwen4_flm_to_q4nx.py SOURCE_DIR PLE_FILE NEW_DIR` to adapt
+  the local text trunk and its Q8_0 sidecar. Allow 44 GB for the new copy plus
+  tokenizer files. The adapter uses the layer recorded by the tensors, maps
+  HC and indexer names, converts attention Q/K gains to BF16 and transposes
+  the PLE convolution. CI runs `python3 tests/qwen4_flm_test.py` on a synthetic
+  pair. The adapted 43,932,365,384-byte text pack contained 1,085 tensors.
+  An independent readback recovered both published SHA-256 hashes.
+  The adapted SHA-256 was
+  `a503efe04a4ac09bb07748881d7d65788851899ff563f0eda94d92deaf48ecb2`.
+
+## 16. Offline HF text reference
+
+Use the BF16 snapshot pinned in section 15. The CPU run used torch 2.15.0+cpu,
+transformers 5.27.0.dev0 and safetensors 0.8.0 on Linux. The runner maps the
+text weights in HF row order. It uses the PLE shard number and local row to
+fetch individual rows without joining the 128 shards in RAM. The three hash
+buffers stay I64. Logits are saved as float32 for comparison.
+
+```sh
+export HF_HUB_OFFLINE=1 OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 OPENBLAS_NUM_THREADS=1
+python3 tests/qwen4_hf_reference_test.py
+python3 tools/qwen4_hf_reference.py "$SNAPSHOT" hf-out --tokens 1,2,3,4 --steps 64
+python3 tests/qwen4_hf_reference_test.py --results hf-out
+# Optional comparison against existing four-position float32 dumps
+python3 tests/qwen4_hf_reference_test.py --results hf-out --compare "$HOST_DUMP" "$NPU_DUMP"
+```
+
+The prefix has no implicit BOS. Step zero uses the last prefix prediction.
+The run generates exactly 64 IDs, including any special IDs. The fixture
+`tests/fixtures/qwen4_hf_reference.json` pins the full sequence and prefix
+argmax. It does not establish a 64-token match for a quantized engine.
+
+The CIRU pack used for hardware testing has SHA-256
+`67c6b2db456a5935d45f330fe1d3097124e0543951e53237a8dca41f5de44000`.
+The older HC8 pack in section 13 is a different artifact.
+
+| Four-token prefix | Top IDs | Cosines against HF |
+|---|---|---|
+| HF BF16 | 198, 16, 4, 5 | Reference |
+| CIRU, Strix hybrid and integer host | 198, 220, 4, 5 | 0.98800, 0.98699, 0.96707, 0.96425 |
+| UD-Q4_K_XL, float host | 198, 220, 4, 5 | 0.99217, 0.98037, 0.97949, 0.98285 |
+| FastFlowLM, integer host | 198, 16, 4, 5 | 0.99680, 0.99460, 0.98491, 0.97943 |
+
+The integer host matched the first 25 generated HF tokens for FastFlowLM
+and the first 23 for UD-Q4_K_XL. CIRU matched the first three. The CIRU
+integer host and hybrid device runs agreed on all 64 generated IDs.
+None of the three packs reproduced the full BF16 sequence.
+
+On Strix Halo, every logit of the four prefix rows matched the integer host.
+Autoregressive generation diverged from HF at generated position four
+(3 instead of 2). Later positions use different contexts. Test teacher-forced
+logits to compare the models on identical inputs.
+
+## 17. Native prefill and MTP checks
+
+Build `qwen4_device_batch_test` with `ONEBIT_NPU=ON`. Set `ONEBIT_TEST_Q4NX` to
+the CIRU directory with the matching `kernels` subdirectory. Leave
+`NPU_INFER_HOST_GEMM` unset. With `NPU_PROFILE=1` check the dispatch counts
+for the 16-token prompt separately from the continuation. The test checks
+that the batch returned all hidden rows, then compares with serial decode
+after reset.
+
+The host and Strix tests each matched 248,320 final logits, 32,768 hidden
+values, 8,192 pre-head HC values, four PLE gates, 496,640 continuation
+logits and the next decode row bit for bit. On the device the 16-row
+prompt used 110 multi-row projection launches. Per-token MoE still accounts
+for most dispatches. See [MTP replay and loop tests](qwen4-mtp.md).
+
+Four fresh Strix Halo processes ran the same 16-token prompt with four
+OpenMP threads and prefill splitting disabled. Native, serial, serial and
+native step times were 54.40, 64.82, 67.14 and 55.85 seconds. Serial used
+`NPU_NO_BATCH=1`. The native mean was 16.5% lower for this prompt. All four
+final logit buffers had the same SHA-256. This measures a hybrid path with
+the output head on the host.

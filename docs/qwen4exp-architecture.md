@@ -403,10 +403,6 @@ prompt and the chain is not token-for-token identical to the reference beyond a 
 reference's token 1 stack is a 0.4 % tie, so greedy top-1 is not a reliable gate here; the
 logits-cosine floor (>= 0.95) is the gate the regression pins.
 
-Open: greedy 64 on the HF snapshot column (no HF runner on the box: the 33-safetensors snapshot
-is there but the lane has no torch/HF path), UD-Q4_K_XL pack (no packer run for a non-CIRU
-GGUF yet), FastFlowLM NPU2 pack (not on box), MTP/loop adapter (not in this port).
-
 ## 14. Layer-major text prefill
 
 The M=16 result in §13 measured the original serial fallback. The HC lane now groups
@@ -434,3 +430,26 @@ profile. The profiler counts one-row launches as decode and multi-row launches
 as prefill. Its token counter counts decode steps. The separate Qwen4 prefill
 line gives the number of prompt rows. An M=16 batch can use the narrow decode design. Use more than 16
 tokens and `NPU_PREFILL_SPLIT=0` to exercise an available wide design.
+## 15. Checkpoint compatibility checks (2026-12-30)
+
+- **UD-Q4_K_XL.** Pass the first of the two GGUF shards to
+  `python3 tools/qwen4exp_to_q4nx.py pack FIRST OUT --tokenizer TOKENIZER_DIR`,
+  then run `python3 tools/qwen4exp_to_q4nx.py verify FIRST OUT`. The converter
+  splits the fused projections, streams expert tiles and converts the IQ4_NL
+  PLE table to Q8_0 rows. The source has 40 trunk layers and one separate MTP
+  block. The trunk plan has the same 1,022 tensor names as the CIRU pack with PLE.
+  CI runs `python3 tests/qwen4_split_test.py` on a small synthetic split.
+- **HF reference.** The [BF16 snapshot](https://huggingface.co/Qwen/Qwen4-35B-A3B/tree/849378c8db0d4537b7c6731738147378729d8920)
+  has 1,466 indexed tensors across 33 files. Index mappings and tensor extents
+  matched. Sampled UD source rows had cosine similarity at least 0.99556 against
+  HF for the embedding, output, first-layer HC down/inject, GDN QKV value and
+  gate, beta/alpha, expert 0 gate/up/down and PLE shard 0. Samples used up to
+  32 initial rows, or the first row of each value head for QKV and gate after
+  reordering. Greedy 64-token inference against HF remains unverified.
+- **FastFlowLM.** The [NPU2 revision](https://huggingface.co/FastFlowLM/Qwen4-35B-A3B-NPU2/tree/24b073067e9e55ba0d4a67106319ca390c7c089a)
+  has 1,084 tensor entries with extents matching the published file size.
+  The external PLE header describes 160,003,584 Q8_0 rows of 136 bytes.
+  Its constants match CIRU. The header and tensor names use layer 1 while
+  the config declares `ple_layer_ids: [2]`. Direct loading still needs
+  HC and indexer name mapping, PLE layer normalization and sidecar support.
+  These checks covered headers and metadata only.

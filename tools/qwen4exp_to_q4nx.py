@@ -16,8 +16,9 @@
 """qwen4exp_to_q4nx.py -- GGUF (qwen4exp) -> Q4NX model dir for the qwen4 NPU forward (plan, §12).
 
 C1_G16 routed expert stacks are decoded with their F16 companions and requantised
-to Q4_1 one expert at a time. Dense Q5_1/Q5_K/Q8_0 inputs use the gguf package.
-The output is partial (indexer, PLE and MTP are omitted). Rotated and PTQ1 inputs
+to Q4_1 one expert at a time. Dense Q5_1/Q4_K/Q5_K/Q6_K/Q8_0/IQ4_NL inputs use the gguf package.
+For the UD split, pass shard 00001. Its sibling contains the native PLE table.
+The output covers the text trunk only (MTP is omitted). Rotated and PTQ1 inputs
 must be converted first.
 
 Writes, matching the forward's own readers (npu/forward/src/q4nx_forward.cpp):
@@ -62,7 +63,8 @@ ROWS, COLS, GROUP = 32, 256, 32
 F32, F16, Q4_0, Q4_1, BF16, PTQ1 = 0, 1, 2, 3, 30, 143
 BLK = {F32: (4, 1), F16: (2, 1), Q4_0: (18, 32), Q4_1: (20, 32), BF16: (2, 1), PTQ1: (28, 128)}
 # dense quants whose elements can be dequantized: (bytes per 32 elems, 32).  BF16 = 30 (2 bytes/elem)
-DENSE_QUANTS = {7: (24, 32), 8: (34, 32), 13: (176, 256), 30: (64, 32)}
+DENSE_QUANTS = {7: (24, 32), 8: (34, 32), 12: (144, 256), 13: (176, 256),
+                14: (210, 256), 20: (18, 32), 30: (64, 32)}
 BLK.update(DENSE_QUANTS)
 BLK.update({tt: (k // 2 + k // 16, k) for tt, k in C1_WIDTH.items()})
 NKH, NVH = 16, 48                  # k-groups, v-heads (qwen35 27B: group_count 16, inner 6144 / 128)
@@ -76,28 +78,29 @@ class Gguf:
     _FMT = {0: "B", 1: "b", 2: "H", 3: "h", 4: "I", 5: "i", 6: "f", 7: "B", 10: "Q", 11: "q", 12: "d"}
 
     def __init__(self, path):
-        self.path = path
-        self.f = open(path, "rb")
-        magic, _ = struct.unpack("<II", self.f.read(8))
-        if magic != 0x46554747:
-            raise SystemExit(f"{path}: not a GGUF")
-        n_t, n_kv = struct.unpack("<QQ", self.f.read(16))
-        self.kv = {}
-        for _ in range(n_kv):
-            k = self._str()
-            (t,) = struct.unpack("<I", self.f.read(4))
-            self.kv[k] = self._val(t)
-        self.tensors = {}
-        for _ in range(n_t):
-            name = self._str()
-            (nd,) = struct.unpack("<I", self.f.read(4))
-            dims = struct.unpack("<%dQ" % nd, self.f.read(8 * nd))
-            (tt,) = struct.unpack("<I", self.f.read(4))
-            (off,) = struct.unpack("<Q", self.f.read(8))
-            self.tensors[name] = (dims, tt, off)
-        pos = self.f.tell()
-        self.base = pos + (-pos) % int(self.kv.get("general.alignment", 32))
-        self.mm = mmap.mmap(self.f.fileno(), 0, access=mmap.ACCESS_READ)
+        self.path = os.fspath(path)
+        self.ple_shard = None
+        with open(path, "rb") as self.f:
+            magic, _ = struct.unpack("<II", self.f.read(8))
+            if magic != 0x46554747:
+                raise SystemExit(f"{path}: not a GGUF")
+            n_t, n_kv = struct.unpack("<QQ", self.f.read(16))
+            self.kv = {}
+            for _ in range(n_kv):
+                k = self._str()
+                (t,) = struct.unpack("<I", self.f.read(4))
+                self.kv[k] = self._val(t)
+            self.tensors = {}
+            for _ in range(n_t):
+                name = self._str()
+                (nd,) = struct.unpack("<I", self.f.read(4))
+                dims = struct.unpack("<%dQ" % nd, self.f.read(8 * nd))
+                (tt,) = struct.unpack("<I", self.f.read(4))
+                (off,) = struct.unpack("<Q", self.f.read(8))
+                self.tensors[name] = (dims, tt, off)
+            pos = self.f.tell()
+            self.base = pos + (-pos) % int(self.kv.get("general.alignment", 32))
+            self.mm = mmap.mmap(self.f.fileno(), 0, access=mmap.ACCESS_READ)
 
     def _str(self):
         (n,) = struct.unpack("<Q", self.f.read(8))
@@ -111,7 +114,72 @@ class Gguf:
             return [self._val(at) for _ in range(n)]
         return struct.unpack("<" + self._FMT[t], self.f.read(self._SZ[t]))[0]
 
+    def attach_ple(self):
+        """Only the known two-part UD layout is supported. Shard 2 holds just the PLE table."""
+        suffix = "-00001-of-00002.gguf"
+        if (not self.path.endswith(suffix) or self.kv.get("split.no") != 0
+                or self.kv.get("split.count") != 2):
+            raise SystemExit("expected first shard of a two-part Qwen4 GGUF")
+        path = self.path[:-len(suffix)] + "-00002-of-00002.gguf"
+        if not os.path.isfile(path):
+            raise SystemExit(f"missing PLE shard: {path}")
+        shard = Gguf(path)
+        name = "per_layer_token_embd.weight"
+        count = len(self.tensors) + 1
+        if (shard.kv.get("split.no") != 1 or shard.kv.get("split.count") != 2
+                or any(g.kv.get("split.tensors.count") != count for g in (self, shard))
+                or set(shard.tensors) != {name} or name in self.tensors):
+            raise SystemExit(f"{path}: incompatible PLE shard")
+        dims, tt, off = shard.tensors[name]
+        if len(dims) != 2 or dims[0] != 128 or tt not in (8, 20):
+            raise SystemExit(f"{path}: expected Q8_0/IQ4_NL PLE rows of width 128")
+        offsets = self.kv.get("qwen4exp.ple.head_offsets", [])
+        sizes = self.kv.get("qwen4exp.ple.head_vocab_sizes", [])
+        if not sizes or len(offsets) != len(sizes) or max(o + n for o, n in zip(offsets, sizes)) > dims[1]:
+            raise SystemExit(f"{path}: PLE table does not cover head offsets")
+        if shard.base + off + dims[1] * 4 * BLK[tt][0] > len(shard.mm):
+            raise SystemExit(f"{path}: truncated PLE data")
+        self.ple_shard = shard
+        self.tensors.update(shard.tensors)
+
+    def split_projections(self):
+        # Undo conversion/qwen4exp.py's _SHARED_INPUT_MERGES. Rows are contiguous.
+        def a(key):
+            return int(self.kv["qwen4exp." + key])
+
+        for name in list(self.tensors):
+            if not name.startswith("blk."):
+                continue
+            prefix, _, part = name.rpartition(".")
+            base, _, stem = prefix.rpartition(".")
+            if part != "weight":
+                continue
+            if stem in ("hc_attn_down_inject", "hc_ffn_down_inject"):
+                first, second = stem.removesuffix("_inject"), stem.removesuffix("down_inject") + "inject"
+                rows = a("hyper_connection.low_rank")
+                extra = a("hyper_connection.count")
+            elif stem == "attn_qkv_gate":
+                first, second = "attn_qkv", "attn_gate"
+                extra = a("ssm.inner_size")
+                rows = 2 * a("ssm.group_count") * a("ssm.state_size") + extra
+            elif stem == "ssm_beta_alpha":
+                first, second = "ssm_beta", "ssm_alpha"
+                rows = extra = a("ssm.inner_size") // a("ssm.state_size")
+            else:
+                continue
+            (k, n), tt, off = self.tensors.pop(name)
+            size, width = BLK[tt]
+            if k % width or not 0 < rows < n or rows + extra != n:
+                raise SystemExit(f"{name}: invalid fused projection shape")
+            for key, start, length in ((first, 0, rows), (second, rows, n - rows)):
+                dst = f"{base}.{key}.weight"
+                if dst in self.tensors:
+                    raise SystemExit(f"duplicate projection {dst}")
+                self.tensors[dst] = ((k, length), tt, off + start * (k // width) * size)
+
     def raw(self, name):
+        if self.ple_shard is not None and name in self.ple_shard.tensors:
+            return self.ple_shard.raw(name)
         dims, tt, off = self.tensors[name]
         sz, per = BLK[tt]
         n = int(np.prod(dims))
@@ -123,6 +191,8 @@ class Gguf:
             from gguf import GGMLQuantizationType
             from gguf.quants import dequantize
             return dequantize(a.reshape(-1, BLK[tt][0]), GGMLQuantizationType(tt)).reshape(-1)
+        if tt == F16:
+            return a.view("<f2").astype(np.float32)
         if tt == F32:
             return np.frombuffer(a.tobytes(), "<f4")
         if tt == BF16:
@@ -243,6 +313,35 @@ def untile_q4_1(raw, N, K):
     return (c * sc.transpose(0, 3, 1, 2)[..., None] + zr.transpose(0, 3, 1, 2)[..., None]).reshape(N, K)
 
 
+def streamed_tiles(gb, name, ple=False):
+    """Return header shape and a bounded iterator, preserving expert-major tile order."""
+    from gguf import GGMLQuantizationType as T
+    from gguf.quants import dequantize, quantize
+
+    raw, dims, tt = gb.raw(name)
+    k, n = dims[:2]
+    size, width = BLK[tt]
+    if len(dims) not in (2, 3) or k % width or (not ple and (k % COLS or n % ROWS)):
+        raise SystemExit(f"{name}: incompatible tile dimensions {dims}")
+    experts = dims[2] if len(dims) == 3 else 1
+    shape = [n * k // 32 * 34] if ple else [n // ROWS * (k // COLS), 5120]
+    if len(dims) == 3:
+        shape.insert(0, experts)
+    packed = raw.reshape(experts * n, k // width * size)
+    batch = max(ROWS, (1024 * 1024 // k // ROWS) * ROWS)
+
+    def chunks():
+        for i in range(0, len(packed), batch):
+            block = packed[i:i + batch]
+            if ple and tt == 8:
+                yield block
+                continue
+            w = dequantize(block, T(tt)).reshape(-1, k)
+            yield quantize(w, T.Q8_0) if ple else tile_q4_1(*quantize_q4_1(w))
+
+    return shape, chunks()
+
+
 def c1_tiles(gb, name):
     """Stack Q4_1 tiles in expert order, with one independent grid per expert."""
     raw, rows, table = c1_inputs(gb, name)
@@ -357,14 +456,18 @@ def plan(nl, fai):
                 if src in GB.tensors:
                     out.append((src, f"model.layers.{l}.{hf}.weight",
                                 KIND.get(g, "tiles"), full, g))
-    out.append(("token_embd.weight", "model.embed_tokens.weight", "tiles", True, "emb"))
+
+    def vocab_kind(src):
+        return "stream" if GB.tensors[src][1] in DENSE_QUANTS else "tiles"
+
+    out.append(("token_embd.weight", "model.embed_tokens.weight", vocab_kind("token_embd.weight"), True, "emb"))
     # The engine-converter names select ordinary [N,K] expert grids in the forward.
     for l in range(nl):
         for part in ("gate", "up", "down"):
             g = f"ffn_{part}_exps"
             src = f"blk.{l}.{g}.weight"
             if src in GB.tensors:
-                kind = "c1" if GB.tensors[src][1] in C1_WIDTH else "tiles"
+                kind = "c1" if GB.tensors[src][1] in C1_WIDTH else "stream"
                 out.append((src, f"model.layers.{l}.mlp.experts.{part}_proj.weight", kind, True, g))
         for g, hf in (("ffn_gate_inp", "mlp.gate"), ("ffn_gate_inp_shexp", "mlp.shared_expert_gate")):
             src = f"blk.{l}.{g}.weight"
@@ -384,7 +487,7 @@ def plan(nl, fai):
     if "output_norm.weight" in GB.tensors:
         out.append(("output_norm.weight", "model.norm.weight", "bf16", True, "norm"))
     if "output.weight" in GB.tensors:
-        out.append(("output.weight", "lm_head.weight", "tiles", True, "head"))
+        out.append(("output.weight", "lm_head.weight", vocab_kind("output.weight"), True, "head"))
     # the PLE n-gram table (shared) and its int64 constants, when the GGUF carries them native
     for nm, hf in (("per_layer_token_embd.weight", "model.per_layer_token_embd.weight"),
                    ("per_layer_token_embd", "model.per_layer_token_embd.weight")):
@@ -521,7 +624,13 @@ def prepare(args):
     global GB, REORDER, NL, FAI, NKH, NVH, PLE_LAYERS, SKIPPED
     GB, REORDER = Gguf(args.gguf), getattr(args, "reorder", True)
     refuse_unsupported(GB)
-    NL = int(GB.kv["qwen4exp.block_count"])
+    if GB.kv.get("split.count", 1) > 1:
+        GB.attach_ple()
+    GB.split_projections()
+    blocks = int(GB.kv["qwen4exp.block_count"])
+    NL = blocks - int(GB.kv.get("qwen4exp.nextn_predict_layers", 0))
+    if not 0 < NL <= blocks:
+        raise SystemExit(f"{GB.path}: invalid trunk layer count {NL}")
     FAI = int(GB.kv.get("qwen4exp.full_attention_interval", 4))
     hd_g = int(GB.kv["qwen4exp.ssm.state_size"])
     hd_a = int(GB.kv["qwen4exp.attention.key_length"])
@@ -564,7 +673,18 @@ def pack(args):
             dims = GB.tensors[src][0]
             N = int(dims[1]) if len(dims) > 1 else 1
             K = int(dims[0])
-            if kind == "c1":
+            if kind in ("stream", "ple_table"):
+                shape, chunks = streamed_tiles(GB, src, kind == "ple_table")
+                pad = (-off) % 64
+                body.write(b"\0" * pad)
+                off += pad
+                start = off
+                for chunk in chunks:
+                    off += body.write(chunk.tobytes())
+                if off - start != int(np.prod(shape)):
+                    raise ValueError(f"{src}: incomplete stream")
+                table[dst] = {"dtype": "I8", "shape": shape, "data_offsets": [start, off]}
+            elif kind == "c1":
                 d = c1_tiles(GB, src)
                 emit(dst, d, "I8", d.shape)
             elif kind == "tiles":
@@ -595,10 +715,6 @@ def pack(args):
             elif kind == "f32":
                 v = GB.f32(src)
                 emit(dst, (v[head_perm()] if REORDER else v).astype("<f4"), "F32", [v.size])
-            elif kind == "ple_table":
-                # the n-gram table: store as F32 (the forward reads F32/BF16); read via GB.f32
-                v = GB.f32(src)
-                emit(dst, np.asarray(v, dtype="<f4"), "F32", [int(np.prod(v.shape)) if v.ndim else 1])
             elif kind == "i64":
                 v = GB.i64(src)
                 emit(dst, np.asarray(v, dtype="<i8"), "I64", [int(v.size)])
@@ -674,7 +790,17 @@ def verify(args):
         dims = GB.tensors[src][0]
         N = int(dims[1]) if len(dims) > 1 else 1
         K = int(dims[0])
-        if kind == "c1":
+        if kind in ("stream", "ple_table"):
+            shape, chunks = streamed_tiles(GB, src, kind == "ple_table")
+            ok = hdr[dst]["shape"] == shape and hdr[dst]["dtype"] == "I8"
+            pos = 0
+            for chunk in chunks:
+                if not np.array_equal(raw[pos:pos + chunk.nbytes], chunk.ravel()):
+                    ok = False
+                    break
+                pos += chunk.nbytes
+            ok, note = ok and pos == raw.size, f"streamed exact {shape}"
+        elif kind == "c1":
             expected = c1_tiles(GB, src)
             ok = hdr[dst]["shape"] == list(expected.shape) and np.array_equal(raw, expected.ravel())
             note = f"C1 requantised tiles {expected.shape}"

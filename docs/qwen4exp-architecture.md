@@ -285,9 +285,12 @@ SSM state, the PLE conv history being yet another row (`get_p_l(il)`).
   snapshot config: hc=4/256, indexer 2048/4/128/4/1, PLE 3/8/4/2048 layer 2, mtp 1, layer_types
   30 linear + 10 full (before this, every text-tower key read 0 and layer_types was empty — a
   qwen4 container would have loaded as a plain decoder with dense attention).
-- `q4nx_forward.cpp`: a qwen4 container is refused **by name** at load ("config.json is Qwen4
-  (qwen4_moe): … not the HC residual (hc_count=…), the QSA indexer (indexer_budget=…, compress_ratio=…)
-  or the PLE n-gram hash (ngram_size=…, layer …)").  tests/q4nx_qwen4_semantics_test.c: 17 checks.
+- `q4nx_forward.cpp`: a qwen4 container runs the HC lane **by default** (HC residual + QSA
+  indexer + PLE n-gram hash + GDN/MoE/dense attention); `Q4NX_QWEN4_HC=0` is the kill-switch that
+  refuses it **by name** at load ("config.json is Qwen4 (qwen4_moe): the HC lane is off
+  (Q4NX_QWEN4_HC=0) …"), and `Q4NX_QWEN4_EXPERIMENT=1` (with the lane off) runs the GDN+MoE-only
+  experiment lane.  Batched prefill falls back to per-token `step()` for qwen4 (the QSA indexer
+  requires a sequential single-sequence cache).  tests/q4nx_qwen4_semantics_test.c: 17 checks.
 - `tools/qwen4exp_to_q4nx.py`: cloned from `qwen35_to_q4nx.py`; on the real CIRU IU4 GGUF it plans
   1021 of 1261 tensors with 1021 distinct Q4NX names (the plan in §9: HC mixers, merged
   attn_qkv_gate / ssm_beta_alpha, indexer.*, ple_*, MoE experts/router) and reports the 240

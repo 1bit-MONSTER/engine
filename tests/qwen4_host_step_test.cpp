@@ -16,7 +16,7 @@
 // forward; with Q4NX_QWEN4_HC=1 this exercises the Qwen4 HC lane (hyper-connections, QSA
 // indexer, PLE n-gram hash, MoE).  Skips (77) unless ONEBIT_TEST_Q4NX names a container.
 //
-//   ONEBIT_TEST_Q4NX=/path/to/dir Q4NX_QWEN4_HC=1 ./qwen4_host_step_test 1,2,3,4
+//   ONEBIT_TEST_Q4NX=/path/to/dir ./qwen4_host_step_test 1,2,3,4   (HC lane is default for qwen4; Q4NX_QWEN4_HC=0 disables)
 //
 // Prints, per token, the argmax and the top-3 logits, and the first residual's L2 norm, so a
 // reference dump (tools/qwen4_ref_dump.py logits.npy) can be compared by eye or a script.

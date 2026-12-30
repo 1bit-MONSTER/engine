@@ -439,6 +439,16 @@ static std::string read_config_string(const std::string& cfg_path, const char* k
 // here unqualified.
 using namespace q4nx_lh;
 
+// Qwen4 HC lane: on by default for a qwen4 config (the lane runs HC + QSA indexer + PLE +
+// GDN/MoE), Q4NX_QWEN4_HC=0 is the kill-switch that refuses the model by name again; any
+// other value (e.g. 1) keeps it on.  Q4NX_QWEN4_EXPERIMENT=1 still runs the GDN+MoE-only
+// experiment lane when the HC lane is off.
+static bool q4nx_qwen4_hc_on() {
+    const char* v = getenv("Q4NX_QWEN4_HC");
+    if (v && v[0] == '0') return false;
+    return true;
+}
+
 Q4nxNpuForward::Q4nxNpuForward() {}
 Q4nxNpuForward::~Q4nxNpuForward() = default;
 
@@ -1252,26 +1262,26 @@ bool Q4nxNpuForward::init_impl(xrt::device* dev, const char* model_path,
         // with a per-token indexer KV cache, not dense GQA), and the PLE n-gram hash embedding.
         // Serving it without them would run HC-less norms on the wrong tensor shape and dense
         // attention where the config asks for sparse, so it is refused BY NAME, naming the blocks.
-        if (sem_.qwen4 && !getenv("Q4NX_QWEN4_EXPERIMENT") && !getenv("Q4NX_QWEN4_HC")) {
-            err_ = "config.json is Qwen4 (qwen4_moe): this forward has its GDN linear attention, MoE and "
-                   "[q|gate] attention but not the HC residual (hc_count=" + std::to_string(sem_.hc_count) +
-                   "), the QSA indexer (indexer_budget=" + std::to_string(sem_.indexer_budget) +
-                   ", compress_ratio=" + std::to_string(sem_.indexer_compress_ratio) +
-                   ") or the PLE n-gram hash (ngram_size=" + std::to_string(sem_.ple_ngram_size) +
-                   ", layer " + std::to_string(sem_.ple_layer) + "); serving it would be wrong at every "
-                   "position until those blocks are ported (docs/qwen4exp-architecture.md section 12). "
-                   "Q4NX_QWEN4_EXPERIMENT=1 runs the experiment lane (GDN+MoE only: NOT a correct qwen4 "
-                   "model, for port debugging)";
+        if (sem_.qwen4 && !q4nx_qwen4_hc_on() && !getenv("Q4NX_QWEN4_EXPERIMENT")) {
+            err_ = "config.json is Qwen4 (qwen4_moe): the HC lane is off (Q4NX_QWEN4_HC=0) and this forward has "
+                   "its GDN linear attention, MoE and [q|gate] attention but not the HC residual (hc_count=" +
+                   std::to_string(sem_.hc_count) + "), the QSA indexer (indexer_budget=" +
+                   std::to_string(sem_.indexer_budget) + ", compress_ratio=" +
+                   std::to_string(sem_.indexer_compress_ratio) + ") or the PLE n-gram hash (ngram_size=" +
+                   std::to_string(sem_.ple_ngram_size) + ", layer " + std::to_string(sem_.ple_layer) +
+                   "); unset Q4NX_QWEN4_HC to run the HC lane, or Q4NX_QWEN4_EXPERIMENT=1 runs the experiment "
+                   "lane (GDN+MoE only: NOT a correct qwen4 model, for port debugging)";
             return false;
         }
         if (sem_.qwen4) {
             hc_ = sem_.hc_count > 0 ? sem_.hc_count : 4;
-            if (getenv("Q4NX_QWEN4_HC")) {
+            if (q4nx_qwen4_hc_on()) {
                 if (!load_hc_weights()) return false;
                 if (!load_qsa_weights()) return false;
                 if (!load_ple_weights()) return false;
-                fprintf(stderr, "  [qwen4] HC lane (Q4NX_QWEN4_HC): %d streams, lowrank %d; HC + QSA indexer + "
-                                "PLE n-gram hash + GDN/MoE/dense attention\n", hc_, sem_.hc_lowrank);
+                fprintf(stderr, "  [qwen4] HC lane (default, Q4NX_QWEN4_HC=0 disables): %d streams, lowrank %d; "
+                                "HC + QSA indexer + PLE n-gram hash + GDN/MoE/dense attention\n",
+                        hc_, sem_.hc_lowrank);
             } else {
                 fprintf(stderr, "  [qwen4] EXPERIMENT lane: GDN + MoE only, HC residual (%d streams) NOT applied "
                                 "yet; output is NOT a correct qwen4 answer\n", hc_);
@@ -3306,6 +3316,10 @@ bool Q4nxNpuForward::gdn_apply_rows(int from, int to) {
 // delta of one step_batch() call when NPU_PHASE_PROF is set.  Measurement only: nothing here is read back.
 
 namespace {
+// Qwen4 HC lane: on by default for a qwen4 config (the lane runs HC + QSA indexer + PLE +
+// GDN/MoE), Q4NX_QWEN4_HC=0 is the kill-switch that refuses the model by name again; any
+// other value (e.g. 1) keeps it on.  Q4NX_QWEN4_EXPERIMENT=1 still runs the GDN+MoE-only
+// experiment lane when the HC lane is off.
 struct BatchPhases {
     const bool on = lh_on();
     double v[LH_N]{};
@@ -5046,7 +5060,7 @@ bool Q4nxNpuForward::step_batch_impl(const std::vector<int>& tokens, int start_p
     const bool sandwich = gemma4_layer_;
     // gpt_oss runs its MoE, sinks and o bias in step() only, so a batched prefill takes the per-token path
     const bool simple_dense =
-        !mla_ && (ple_dim_ == 0 || !inject_embeds_) && (kv_self || gemma4_layer_) && !sem_.gpt_oss &&
+        !sem_.qwen4 && !mla_ && (ple_dim_ == 0 || !inject_embeds_) && (kv_self || gemma4_layer_) && !sem_.gpt_oss &&
         !(n_expert_ > 0 && leading_dense_ > 0);   // a leading dense layer of a non-MLA MoE runs in step() only
     if (!simple_dense || getenv("NPU_NO_BATCH")) {
         if (rows_slot_) {
@@ -6432,7 +6446,7 @@ bool Q4nxNpuForward::step_impl(int token, int pos, std::vector<float>& logits, i
     // Generation is causal by construction (one position at a time, keys only in the past), so a pack
     // whose full-attention layers read the whole prompt cannot be run this way.  Refused by name
     // rather than answered with a mask the pack was not trained with.
-    if (hc_ > 0 && sem_.qwen4 && getenv("Q4NX_QWEN4_HC")) return step_impl_qwen4(token, pos, logits);
+    if (hc_ > 0 && sem_.qwen4 && q4nx_qwen4_hc_on()) return step_impl_qwen4(token, pos, logits);
     if (noncausal_attn_) {
         err_ = "attention.mode noncausal_full_attention is a prompt-encoding mode and step() generates: "
                "this model's full-attention layers read the whole prompt, so a one-token-at-a-time pass "

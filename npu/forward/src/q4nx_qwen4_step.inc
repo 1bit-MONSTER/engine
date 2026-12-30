@@ -162,6 +162,7 @@ bool Q4nxNpuForward::step_impl_qwen4(int token, int pos, std::vector<float>& log
         std::snprintf(leaf, sizeof leaf, "logits_t%d.f32", pos);
         activation_sink_(leaf, logits.data(), logits.size());
     }
+    last_qwen4_hc_.swap(res);
     return true;
 }
 
@@ -193,6 +194,7 @@ bool Q4nxNpuForward::prefill_qwen4(const std::vector<int>& tokens, int start_pos
         std::fprintf(stderr, "[batch] qwen4 M=%d start=%d layer-major GDN/QSA projections host_gemm=%d\n",
                      M, start_pos, (int)host_gemm_);
     last_hidden_rows_.resize((size_t)M * H);
+    std::vector<float> last_hc;
 
     // Bound HC and recurrence scratch even for a multi-thousand-token prompt.
     // npu_gemm_rows further blocks launches to the target's BO capacity.
@@ -243,6 +245,7 @@ bool Q4nxNpuForward::prefill_qwen4(const std::vector<int>& tokens, int start_pos
             qwen4_head_mix(res[m], mixed);
             std::copy_n(mixed.data(), H, last_hidden_rows_.data() + (size_t)(base + m) * H);
         }
+        if (base + rows == M) last_hc.swap(res.back());
         base += rows;
     }
     last_hidden_.assign(last_hidden_rows_.end() - H, last_hidden_rows_.end());
@@ -259,5 +262,6 @@ bool Q4nxNpuForward::prefill_qwen4(const std::vector<int>& tokens, int start_pos
         std::fprintf(stderr, "[prof] qwen4 prefill rows=%d start=%d\n", M, start_pos);
         xd_->dump_profile();
     }
+    last_qwen4_hc_.swap(last_hc);
     return true;
 }

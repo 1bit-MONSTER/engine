@@ -225,6 +225,8 @@ jobs:
           python3 -m pip install numpy==2.5.4 gguf==0.19.0 onnx==1.23.2 markdown==3.10.3
           python3 tests/gguf_to_q4nx_test.py
           python3 tests/qwen4_split_test.py
+          python3 tests/qwen4_flm_test.py
+          python3 tests/qwen4_hf_reference_test.py --fixture-test
           python3 tests/repack_verify_source_test.py
           python3 tests/ternary_to_q4_0_test.py
           python3 tests/mtp_draft_vocab_test.py

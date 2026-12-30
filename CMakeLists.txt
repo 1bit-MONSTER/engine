@@ -5200,6 +5200,34 @@ if(ONEBIT_NPU_HOST AND NOT ONEBIT_NPU AND NOT WIN32 AND Python3_Interpreter_FOUN
     set_tests_properties(embed_forward PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 360)
 endif()
 
+# Explicit hardware test. Never substitute the host GEMM for missing device kernels.
+if(ONEBIT_NPU AND TARGET onebit_npu_forward AND NOT WIN32)
+    add_executable(qwen4_device_batch_test EXCLUDE_FROM_ALL tests/qwen4_batch_test.cpp)
+    target_compile_definitions(qwen4_device_batch_test PRIVATE QWEN4_DEVICE)
+    target_link_libraries(qwen4_device_batch_test PRIVATE onebit_npu_forward onebit_npu_rt)
+endif()
+
+# Explicit probe target. Keep it beside ggml's dynamically loaded CPU modules.
+if(ONEBIT_LLAMA_INPROC AND TARGET llama AND NOT WIN32)
+    add_executable(qwen4_mtp EXCLUDE_FROM_ALL tools/qwen4_mtp.cpp)
+    set_target_properties(qwen4_mtp PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+    target_link_libraries(qwen4_mtp PRIVATE llama ggml)
+    if(TARGET onebit_npu_forward)
+        target_link_libraries(qwen4_mtp PRIVATE onebit_npu_forward onebit_npu_rt)
+        target_compile_definitions(qwen4_mtp PRIVATE QWEN4_Q4NX QWEN4_DEVICE)
+    elseif(TARGET onebit_npu_forward_ci)
+        target_link_libraries(qwen4_mtp PRIVATE onebit_npu_forward_ci)
+        target_compile_definitions(qwen4_mtp PRIVATE QWEN4_Q4NX)
+    endif()
+    set(ONEBIT_QWEN4_MTP_GGUF "" CACHE FILEPATH "Qwen4 UD-Q4_K_XL shard 1 for the MTP regression")
+    set(ONEBIT_QWEN4_MTP_DUMP "" CACHE PATH "CIRU integer host dump for tokens 1,2,3,4")
+    if(Python3_Interpreter_FOUND AND ONEBIT_QWEN4_MTP_GGUF AND ONEBIT_QWEN4_MTP_DUMP)
+        add_dependencies(onebit qwen4_mtp)
+        add_python_test(qwen4_mtp_replay ${CMAKE_SOURCE_DIR}/tests/qwen4_mtp_test.py
+                        $<TARGET_FILE:qwen4_mtp> "${ONEBIT_QWEN4_MTP_GGUF}" "${ONEBIT_QWEN4_MTP_DUMP}")
+    endif()
+endif()
+
 # Private NPU routes (docs/npu.md, "Private routes"): closed-source add-ons in a checkout of
 # the private npu-kernels repository. Its addons/ directory defines the target
 # onebit_npu_private, which holds register_private_addon() (npu/private_route.h) and brings

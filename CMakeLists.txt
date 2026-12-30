@@ -2122,6 +2122,7 @@ add_test(NAME hw_gate_both_reap COMMAND bash ${CMAKE_SOURCE_DIR}/tests/hw_gate_b
 
 
 # The real scripts/ci-runner-health.sh and weekly.sh's preflight_runner_units() against a stub systemctl; no systemd.
+add_test(NAME weekly_release_channel COMMAND bash ${CMAKE_SOURCE_DIR}/tests/weekly_release_channel_test.sh)
 add_test(NAME weekly_runner_preflight COMMAND ${CMAKE_SOURCE_DIR}/tests/weekly_runner_preflight_test.sh)
 # engine#3287: three package_checks rows (NPU set count, AIE kernels vs the host-ELF rule, private names as whole words)
 # on miniature tarballs; git + python3, no compiler, device or network

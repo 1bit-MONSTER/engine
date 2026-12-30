@@ -74,7 +74,7 @@ The exit code keeps them apart (`tools/pin_watch.py`'s header carries the same f
 | 1 | a pin's **bytes** moved, a pinned repo is **gone upstream** (`404` — a delete, a rename and a privatisation look the same), or `--pr-body` was asked for a repo that did not move | opens one bump PR per moved repo; a gone repo is reported and refused for bumping, a human decides |
 | 2 | a usage error, or **no pin could be read at all** — a Hub outage or rate-limit is not a quiet day | the job fails |
 | 3 | `--self-test` failed | nothing: this is CI's code, not the daily run's |
-| 4 | `--bump` needs a human: the repo or a tracked file is gone upstream | skips that repo and says so |
+| 4 | `--bump` needs a human: the repo or a tracked file is gone upstream, or a shipped Loom route would lose its pinned checkpoint | skips that repo and says so |
 
 **A move of the repository's `main` is not a move of the bytes** — since 2026-11-07 the two are counted
 apart. If the HEAD moved but every file the pin tracks still has the `lfs.oid` we hold, the run reports it
@@ -110,6 +110,8 @@ or a scoreboard row, each of which is its own reviewed change. So:
 
 `--bump` refuses a pin whose tracked file vanished upstream instead of dropping it: a file that is gone is
 a decision (re-take it under its new name, or drop the pin), not a diff.
+If a bump would invalidate a shipped Loom route, the watcher keeps the old pin and names the route
+in the job log. Qualify the new checkpoint and update the route and pin together after review.
 
 A repo the token cannot see (`401`/`403`) is reported as that, not as a clean pin: the daily run absorbs the
 `HF_TOKEN` secret, and a private or gated repo stays unverified until that token can read it. The report's

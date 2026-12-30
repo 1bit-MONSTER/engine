@@ -49,16 +49,54 @@ def serve(binary, model, warm=False):
         server.stop()
 
 
-def main(binary):
-    from hf2gguf_convert_test import int4_checkpoint
+def serving_checkpoint(model, family):
+    """Reuse the converter fixture, adding a final norm and distinct token embeddings."""
+    import random
+    import struct
+    from hf2gguf_convert_test import I4H, I4V, f16, int4_checkpoint, int4_reference, write_safetensors
 
+    dense = family == "dense"
+    int4_checkpoint(model, family="awq" if dense else family)
+    config_path = model / "config.json"
+    config = json.loads(config_path.read_text())
+    if dense:
+        group = config.pop("quantization_config")["group_size"]
+        config_path.write_text(json.dumps(config))
+
+    path = model / "model.safetensors"
+    data = path.read_bytes()
+    start = 8 + int.from_bytes(data[:8], "little")
+    header = json.loads(data[8:start])
+    rng = random.Random(42)
+    embeddings = b"".join(f16(rng.uniform(-0.1, 0.1)) for _ in range(I4V * I4H))
+    tensors = [("model.embed_tokens.weight", [I4V, I4H], "F16", embeddings),
+               ("model.norm.weight", [I4H], "F16", f16(1.0) * I4H)]
+    for name, meta in header.items():
+        if name == "model.embed_tokens.weight":
+            continue
+        if dense and name.endswith((".qzeros", ".scales")):
+            continue
+        if dense and name.endswith(".qweight"):
+            # AWQ packs eight output channels per word. Generate independent dense values.
+            inputs, words = meta["shape"]
+            outputs = words * 8
+            values = int4_reference("awq", inputs, outputs, group)
+            tensors.append((name.removesuffix(".qweight"), [outputs, inputs],
+                            "F32", struct.pack(f"<{len(values)}f", *values)))
+            continue
+        lo, hi = meta["data_offsets"]
+        tensors.append((name, meta["shape"], meta["dtype"], data[start + lo:start + hi]))
+    write_safetensors(path, tensors)
+
+
+def main(binary):
     with tempfile.TemporaryDirectory() as work:
         root = Path(work)
         os.environ["ONEBIT_Q4NX_CACHE"] = str(root / "cache")
         for family in ("dense", "awq", "gptq"):
             model = root / family
             model.mkdir()
-            int4_checkpoint(model, family=family, serving=True)
+            serving_checkpoint(model, family)
             actual = serve(binary, model)
             if family == "dense":
                 reference = actual

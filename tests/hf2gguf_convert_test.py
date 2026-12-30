@@ -598,12 +598,8 @@ def _pack_i4(values, rows, cols, slot=None):
     return b"".join(out)
 
 
-def int4_checkpoint(dirpath, family="awq", group=64, g_idx=None, drop=None, extra=None, zeros_fn=None, serving=False):
-    """Qwen3 AWQ, GPTQ or dense control. Serving adds a final norm and distinct embeddings."""
-    quantization = {}
-    if family != "dense":
-        quantization["quantization_config"] = {"quant_method": family, "bits": 4, "group_size": group,
-                                               "zero_point": True}
+def int4_checkpoint(dirpath, family="awq", group=64, g_idx=None, drop=None, extra=None, zeros_fn=None):
+    """A qwen3 shape whose 2-D weights are packed int4, AWQ or GPTQ (and the matching config)."""
     tensors = []
 
     def add(name, shape, dtype, data):
@@ -617,10 +613,6 @@ def int4_checkpoint(dirpath, family="awq", group=64, g_idx=None, drop=None, extr
 
     def add_packed(name, rows, cols):
         in_n, out_n = rows, cols            # HF order is [out, in]; this fixture takes [in, out]
-        if family == "dense":
-            values = int4_reference("awq", in_n, out_n, group)
-            add(name, [out_n, in_n], "F32", struct.pack(f"<{len(values)}f", *values))
-            return
         codes = [_codes(i, j) for i in range(in_n) for j in range(out_n)]
         groups = in_n // group
         zfn = zeros_fn if zeros_fn is not None else _zeros
@@ -643,13 +635,7 @@ def int4_checkpoint(dirpath, family="awq", group=64, g_idx=None, drop=None, extr
         if g_idx is not None:
             add(name + ".g_idx", [in_n], "I32", b"".join(struct.pack("<i", g_idx(i, group)) for i in range(in_n)))
 
-    if serving:
-        import random
-        rng = random.Random(42)
-        add_f16("model.embed_tokens.weight", [I4V, I4H], lambda i: rng.uniform(-0.1, 0.1))
-        add_f16("model.norm.weight", [I4H], lambda i: 1.0)
-    else:
-        add_f16("model.embed_tokens.weight", [I4V, I4H], lambda i: 0.5)
+    add_f16("model.embed_tokens.weight", [I4V, I4H], lambda i: 0.5)
     for b in range(1):
         pre = f"model.layers.{b}."
         add_f16(pre + "input_layernorm.weight", [I4H], lambda i: 0.25)
@@ -678,7 +664,9 @@ def int4_checkpoint(dirpath, family="awq", group=64, g_idx=None, drop=None, extr
         json.dump({"architectures": ["Qwen3ForCausalLM"], "num_hidden_layers": 1, "hidden_size": I4H,
                    "num_attention_heads": I4HEADS, "num_key_value_heads": I4KV, "head_dim": I4HD,
                    "intermediate_size": I4FFN, "rms_norm_eps": 1e-05, "rope_theta": 10000.0,
-                   "max_position_embeddings": 64, "vocab_size": I4V, **quantization}, f)
+                   "max_position_embeddings": 64, "vocab_size": I4V,
+                   "quantization_config": {"quant_method": family, "bits": 4, "group_size": group,
+                                           "zero_point": True}}, f)
 
 
 def _pack_gptq(codes, in_n, out_n):

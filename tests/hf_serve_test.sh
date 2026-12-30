@@ -124,7 +124,7 @@ here, out = sys.argv[1], sys.argv[2]
 sys.path.insert(0, here)
 import hf2gguf_convert_test as T
 os.makedirs(out)
-T.int4_checkpoint(out, family="gptq", formats={"checkpoint_format": "gptq_v2"})
+T.gptq_checkpoint(out, formats={"checkpoint_format": "gptq_v2"})
 path = os.path.join(out, "config.json")
 with open(path) as f:
     cfg = json.load(f)

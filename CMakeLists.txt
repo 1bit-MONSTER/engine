@@ -2829,7 +2829,8 @@ target_link_libraries(onebit_npu PUBLIC nlohmann_json::nlohmann_json onebit_q4nx
 # library compiles it and links nothing: the runtime's symbols are only needed at link time, and
 # the in-tree npu/rt.h needs no XRT. `onebit` depends on it, so the CI build job (which builds
 # `onebit`) compiles it without a workflow change.
-add_library(onebit_npu_forward_syntax OBJECT npu/forward/src/q4nx_forward.cpp)
+add_library(onebit_npu_forward_syntax OBJECT npu/forward/src/q4nx_forward.cpp
+    npu/forward/src/q4nx_qwen4_hc.cpp npu/forward/src/q4nx_qwen4_qsa.cpp npu/forward/src/q4nx_qwen4_ple.cpp)
 target_compile_definitions(onebit_npu_forward_syntax PRIVATE ONEBIT_NPU_RUNTIME_OWN)
 target_include_directories(onebit_npu_forward_syntax PRIVATE
     npu/forward/include npu/forward/engine-src npu)
@@ -4644,6 +4645,10 @@ function(onebit_npu_forward_library name runtime)
         npu/forward/src/q4nx_head_tile_cache.cpp
         npu/forward/src/q4nx_semantics.c
         npu/forward/src/q4nx_forward.cpp
+        # Qwen4 host-float blocks the forward calls (HC mixer, QSA indexer, PLE n-gram hash).
+        npu/forward/src/q4nx_qwen4_hc.cpp
+        npu/forward/src/q4nx_qwen4_qsa.cpp
+        npu/forward/src/q4nx_qwen4_ple.cpp
         # The NPU target interface and this box's target (engine#799 P4): the model keeps the maths, the
         # target keeps the runtime, the kernels and the weight residency.
         npu/target/xdna/xdna_target.cpp)
@@ -5061,6 +5066,18 @@ if(ONEBIT_NPU_HOST AND NOT ONEBIT_NPU AND NOT WIN32 AND Python3_Interpreter_FOUN
     add_dependencies(onebit whisper_transcribe_npu_ci)
     add_executable(batch_check_state_test tests/batch_check_state_test.cpp)
     target_link_libraries(batch_check_state_test PRIVATE onebit_npu_forward_ci)
+    # Qwen4 host-GEMM lane smoke test (HC + QSA + PLE + MoE): skips unless ONEBIT_TEST_Q4NX is set.
+    add_executable(qwen4_host_step_test tests/qwen4_host_step_test.cpp)
+    target_link_libraries(qwen4_host_step_test PRIVATE onebit_npu_forward_ci)
+    # Regression pins for the opt-in Qwen4 HC lane (Q4NX_QWEN4_HC=1): argmax, logits/stream-mean
+    # cosines and PLE stream gains against tests/fixtures/qwen4_hc_regression.json.  Skips (77)
+    # unless ONEBIT_TEST_Q4NX points at a Qwen4 Q4NX dir (built as a host test, not a CI gate).
+    add_executable(qwen4_hc_regression_test tests/qwen4_hc_regression_test.cpp)
+    add_test(NAME qwen4_hc_regression
+             COMMAND ${CMAKE_COMMAND} -E env ONEBIT_TEST_QWEN4_HC_REGRESSION=$<TARGET_FILE:qwen4_host_step_test>
+                     ONEBIT_TEST_QWEN4_HC_FIXTURE=${CMAKE_SOURCE_DIR}/tests/fixtures/qwen4_hc_regression.json
+                     $<TARGET_FILE:qwen4_hc_regression_test>)
+    set_tests_properties(qwen4_hc_regression PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
     # direction B (tools/ci/ci_targets_check.py): ci.yml's --target list is a workflow file no lane can patch; the
     # documented hook is the one onebit_npu_forward_syntax uses.
     add_dependencies(onebit batch_check_state_test)

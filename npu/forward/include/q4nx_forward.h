@@ -243,6 +243,9 @@ public:
     // One norm earlier: the last row's residual before the final RMSNorm.  The MTP drafter takes one of the
     // two as its hidden input; which one it wants is measured, not assumed.
     const std::vector<float>& last_residual() const { return last_residual_; }
+    // Qwen4 HC lane only: the PLE signed-sqrt gate scalar of each HC stream at the last PLE add,
+    // [hc] wide in stream order (0 at any position that did not run a PLE layer).
+    const std::vector<float>& last_ple_gate() const { return last_ple_gate_; }
     // Logits of an arbitrary hidden vector through the SAME lm head this forward uses -- the drafter has no
     // lm_head of its own, so this is how it turns its own hidden state into a token.
     bool lm_head_logits(const std::vector<float>& h, std::vector<float>& logits) { return run_lm_head(h, logits); }
@@ -284,6 +287,7 @@ private:
     bool load_norms();
     std::vector<float> last_hidden_;  // last_hidden(): the post-final-norm state of the last position
     std::vector<float> last_residual_;  // and one norm earlier: the raw residual of the last position
+    std::vector<float> last_ple_gate_;  // Qwen4 PLE gate values of the last PLE add [hc]
     long                full_accepts_kept_ = 0;   // commit_verify_rows(): see full_accepts_kept()
     std::vector<int>    tap_layers_;           // engine#1780: set_layer_taps()
     std::vector<float>* tap_sink_ = nullptr;
@@ -328,14 +332,17 @@ private:
     //   hc_cur_[l]  [hc*H] the streams entering layer l (the hc_init copies of the embedding for l=0)
     //   hc_res_[l]  [hc*H] the residual the layer's HC mixers read (updated after attn and ffn)
     // Per-layer HC weights decoded once at load, row-major [hc][H]/[R][hc*H]/[hc*H][R]/[hc][hc*H].
-    struct HcLayer { std::vector<float> norm, down, up, inject; HcLayer ffn; };
+    struct HcMix { std::vector<float> norm, down, up, inject; };   // [hc][H], [R][hc*H], [hc*H][R], [hc][hc*H]
+    struct HcLayer { HcMix attn, ffn; };
     std::vector<HcLayer> hc_w_;
-    std::vector<std::vector<float>> hc_cur_;         // [l] the streams entering layer l ([hc*H])
-    std::vector<std::vector<float>> hc_inject_;      // [l] inject of the last attn mixer ([hc])
-    std::vector<float> hc_head_norm_, hc_head_down_, hc_head_up_;  // head mixer (output norm)
+    HcMix hc_head_;                                  // head mixer (the output norm)
     bool load_hc_weights();
-    bool hc_mix_layer(int l, const char* which, const std::vector<float>& res,
+    bool hc_mix_layer(int l, bool ffn, const std::vector<float>& res,
                       std::vector<float>& mixed, std::vector<float>& inject);
+    bool load_qsa_weights();
+    bool qsa_step(int l, const std::vector<float>& xn, int pos, std::vector<float>& out);
+    bool load_ple_weights();
+    bool ple_add(int l, int token, int pos, std::vector<float>& res);
     bool step_impl_qwen4(int token, int pos, std::vector<float>& logits);
     // NPU_INFER_HOST_GEMM=i8 (engine#1808): the host arm accumulates int8 x int4 in EXACT int32, which is
     // the only arm a kernel family can be bit-exact against -- f32 cannot match an int8 device by

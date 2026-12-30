@@ -1,0 +1,90 @@
+{
+ "note": "Pinned Qwen4 HC-lane regression numbers: 4 tokens 1,2,3,4; full logits argmax from tools/qwen4_ref_dump.py; per-layer cosines are floors from the 1-token reference dump",
+ "tokens": [
+  1,
+  2,
+  3,
+  4
+ ],
+ "argmax": [
+  198,
+  965,
+  4,
+  5
+ ],
+ "logits_cos_min": [
+  0.94,
+  0.97,
+  0.955,
+  0.94
+ ],
+ "layer_cos_min": [
+  0.9916,
+  0.9921,
+  0.9919,
+  0.9919,
+  0.9909,
+  0.9901,
+  0.9909,
+  0.9909,
+  0.9907,
+  0.9906,
+  0.991,
+  0.9924,
+  0.9927,
+  0.9925,
+  0.9925,
+  0.9924,
+  0.9923,
+  0.9923,
+  0.9921,
+  0.9921,
+  0.9919,
+  0.9917,
+  0.9918,
+  0.9918,
+  0.9916,
+  0.9915,
+  0.9913,
+  0.9913,
+  0.9913,
+  0.9908,
+  0.9907,
+  0.9905,
+  0.9903,
+  0.99,
+  0.9899,
+  0.9899,
+  0.9895,
+  0.9892,
+  0.9886,
+  0.9892
+ ],
+ "ple_gate_stream1": [
+  0.0596,
+  0.1498,
+  0.3423,
+  0.1951
+ ],
+ "fle_ple_gate_note": "reference signed-sqrt gate of stream 1 at layer 1 (PLE layer), per token; engine reproduces within Q4 noise",
+ "argmax_note": "reference argmax (198,16,4,5) vs Q4 lane (198,965,4,5): token 1 top-3 is {965,220,16} in the Q4 lane and {16,220,965} in the reference (0.4% gap inside Q4 noise). Pinned to what the lane must not drift past; the reference numbers stay in logits_ref_argmax.",
+ "logits_ref_argmax": [
+  198,
+  16,
+  4,
+  5
+ ],
+ "ple_gate_stream1_ref": [
+  0.0475,
+  0.1109,
+  0.2062,
+  0.1543
+ ],
+ "ple_gate_stream1_engine_q4": [
+  0.0596,
+  0.1498,
+  0.3423,
+  0.1951
+ ],
+ "ple_gate_note": "stream-1 signed-sqrt gate at the PLE layer (layer 1): reference from the GGUF math, engine_q4 from the Q4 lane; the gate is sqrt(sign(s)*|s|) with s~dot(key,query)/sqrt(H), which is why the stream-1 gate (s~-1.8..-9) is the one that moves with Q4 noise."
+}

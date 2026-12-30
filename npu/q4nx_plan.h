@@ -68,6 +68,10 @@ struct Planned {
 // A 3-D tensor whose part is one of ffn_{gate,up,down}_exps: [ne0, ne1, ne2] with one grid per expert.
 bool is_expert_stack(const Tensor & t);
 
+// A C1_G16 weight's F16 companions (`.c1_rows`, `.c1_table`): read beside the weight by the packer,
+// never planned as a container tensor.
+bool is_c1_companion(const std::string & name);
+
 // The whole container's tensor list, in the converter's order:
 //   * every tensor in `tensors`, named through q4nx::hf_name(), which is a refusal when a name has no
 //     Q4NX spelling;

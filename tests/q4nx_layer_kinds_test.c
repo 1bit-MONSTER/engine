@@ -143,6 +143,30 @@ int main(void) {
     check(s.qk_norm == 0, "llama: still no q/k norm");
     check(s.eps > 0.9e-6f && s.eps < 1.1e-6f, "rms_norm_eps wins over norm_eps when a config has both");
 
+    /* 7. A config this reader has never been given.  The rule under test is that an unrecognised layer kind is
+     * refused BY NAME and the rest of the config still parses: the refusal path must not depend on how many
+     * unknown spellings there are, and a single unknown in an otherwise ordinary qwen3 config must still be quoted
+     * (nothing here is a model; it is the shape a future architecture's config.json arrives in). */
+    write_config(dir, "{\"model_type\": \"qwen3\", \"num_hidden_layers\": 2,"
+                      " \"layer_types\": [\"full_attention\", \"attention_with_rope\"]}",
+                 cfg, sizeof cfg);
+    q4nx_semantics_from_config(cfg, dir, &s);
+    check(s.n_layer_types == 2, "one unknown among known kinds: both entries parsed");
+    check(s.layer_types[0] == Q4NX_LAYER_FULL, "one unknown among known kinds: the known one is still full attention");
+    check(s.layer_types[1] == Q4NX_LAYER_OTHER, "one unknown among known kinds: the unknown one is OTHER");
+    check(strcmp(s.unknown_layer_type, "attention_with_rope") == 0,
+          "one unknown among known kinds: quoted by name, not silently served as a decoder");
+    /* A layer_types list longer than the model's own layer count: the arrays are sized to the model, so a list
+     * that overruns them must not be read past (the parser clamps; this pins that the clamp exists at all). */
+    write_config(dir, "{\"model_type\": \"qwen3\", \"num_hidden_layers\": 2,"
+                      " \"layer_types\": [\"full_attention\", \"full_attention\", \"full_attention\","
+                      " \"full_attention\", \"full_attention\"]}",
+                 cfg, sizeof cfg);
+    q4nx_semantics_from_config(cfg, dir, &s);
+    check(s.n_layer_types <= Q4NX_MAX_LAYERS && s.n_layer_types >= 2,
+          "a layer_types list longer than num_hidden_layers is clamped, not overrun");
+    check(s.unknown_layer_type[0] == '\0', "a clamped all-known list still names no refusal");
+
     unlink(cfg);
     rmdir(dir);
     printf("\n%s (%d failure%s)\n", failures ? "FAILED" : "passed", failures, failures == 1 ? "" : "s");

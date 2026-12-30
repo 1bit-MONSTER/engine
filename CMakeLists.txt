@@ -1869,6 +1869,8 @@ add_python_test(tool_selftest_amdxdna_tdr_report ${CMAKE_SOURCE_DIR}/tools/amdxd
 # value-head permutation), and a pack + verify of a small qwen35 GGUF the test writes itself, with the three inputs it
 # has to refuse. numpy only: no gguf package, no model, no device.
 add_python_test(tool_selftest_qwen35_to_q4nx ${CMAKE_SOURCE_DIR}/tools/qwen35_to_q4nx.py selftest)
+add_python_test(tool_selftest_qwen4_c1 ${CMAKE_SOURCE_DIR}/tools/qwen4_c1_dequant.py --self-test)
+add_python_test(tool_selftest_qwen4exp_to_q4nx ${CMAKE_SOURCE_DIR}/tools/qwen4exp_to_q4nx.py selftest)
 # tools/patchstack/: manifest validator, tree-proof verifier and replay for the nightly canary.
 # The unittest file creates tiny temporary git repositories; no network, no device, no fork checkout.
 add_python_test(patchstack_self ${CMAKE_SOURCE_DIR}/tools/patchstack/tests/test_patchstack.py)
@@ -2829,7 +2831,8 @@ target_link_libraries(onebit_npu PUBLIC nlohmann_json::nlohmann_json onebit_q4nx
 # library compiles it and links nothing: the runtime's symbols are only needed at link time, and
 # the in-tree npu/rt.h needs no XRT. `onebit` depends on it, so the CI build job (which builds
 # `onebit`) compiles it without a workflow change.
-add_library(onebit_npu_forward_syntax OBJECT npu/forward/src/q4nx_forward.cpp)
+add_library(onebit_npu_forward_syntax OBJECT npu/forward/src/q4nx_forward.cpp
+    npu/forward/src/q4nx_qwen4_hc.cpp npu/forward/src/q4nx_qwen4_qsa.cpp npu/forward/src/q4nx_qwen4_ple.cpp)
 target_compile_definitions(onebit_npu_forward_syntax PRIVATE ONEBIT_NPU_RUNTIME_OWN)
 target_include_directories(onebit_npu_forward_syntax PRIVATE
     npu/forward/include npu/forward/engine-src npu)
@@ -3815,6 +3818,10 @@ if(Python3_Interpreter_FOUND)
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/q4nx_pack_test.py
                      $<TARGET_FILE:q4nx_pack_tool> $<TARGET_FILE:onebit>)
     set_tests_properties(q4nx_pack PROPERTIES SKIP_RETURN_CODE 77 WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    add_test(NAME q4nx_pack_c1
+             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/q4nx_pack_c1_test.py
+                     $<TARGET_FILE:q4nx_pack_tool> $<TARGET_FILE:onebit>)
+    set_tests_properties(q4nx_pack_c1 PROPERTIES SKIP_RETURN_CODE 77 WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 endif()
 add_dependencies(onebit q4nx_pack_tool)  # ci_targets: ci.yml's build list does not name it either
 # engine#1503 W4: the vision tower's position embedding -- bilinear with align_corners, then the merge-block reorder.
@@ -4369,6 +4376,28 @@ target_include_directories(q4nx_layer_kinds_test PRIVATE npu/forward/include)
 target_link_libraries(q4nx_layer_kinds_test PRIVATE m)
 add_test(NAME q4nx_layer_kinds COMMAND q4nx_layer_kinds_test)
 add_dependencies(npu_sampling_test q4nx_layer_kinds_test)
+# Qwen4 (qwen4_moe): the nested text_config and its flags (hc, indexer, PLE, MTP).  Plain C, links the
+# semantics TU directly, no model and no device.
+add_executable(q4nx_qwen4_semantics_test tests/q4nx_qwen4_semantics_test.c npu/forward/src/q4nx_semantics.c)
+target_include_directories(q4nx_qwen4_semantics_test PRIVATE npu/forward/include)
+target_link_libraries(q4nx_qwen4_semantics_test PRIVATE m)
+add_test(NAME q4nx_qwen4_semantics COMMAND q4nx_qwen4_semantics_test)
+add_dependencies(npu_sampling_test q4nx_qwen4_semantics_test)
+add_executable(q4nx_qwen4_hc_test tests/q4nx_qwen4_hc_test.cpp npu/forward/src/q4nx_qwen4_hc.cpp)
+target_include_directories(q4nx_qwen4_hc_test PRIVATE npu/forward/include)
+target_link_libraries(q4nx_qwen4_hc_test PRIVATE m)
+add_test(NAME q4nx_qwen4_hc COMMAND q4nx_qwen4_hc_test)
+add_dependencies(npu_sampling_test q4nx_qwen4_hc_test)
+add_executable(q4nx_qwen4_ple_test tests/q4nx_qwen4_ple_test.cpp npu/forward/src/q4nx_qwen4_ple.cpp)
+target_include_directories(q4nx_qwen4_ple_test PRIVATE npu/forward/include)
+target_link_libraries(q4nx_qwen4_ple_test PRIVATE m)
+add_test(NAME q4nx_qwen4_ple COMMAND q4nx_qwen4_ple_test)
+add_dependencies(npu_sampling_test q4nx_qwen4_ple_test)
+add_executable(q4nx_qwen4_qsa_test tests/q4nx_qwen4_qsa_test.cpp npu/forward/src/q4nx_qwen4_qsa.cpp)
+target_include_directories(q4nx_qwen4_qsa_test PRIVATE npu/forward/include)
+target_link_libraries(q4nx_qwen4_qsa_test PRIVATE m)
+add_test(NAME q4nx_qwen4_qsa COMMAND q4nx_qwen4_qsa_test)
+add_dependencies(npu_sampling_test q4nx_qwen4_qsa_test)
 set(ONEBIT_NPU_MODEL "" CACHE PATH "Q4NX model directory (model.q4nx + config.json)")
 set(ONEBIT_NPU_MOE_GATE "" CACHE FILEPATH "gate.json from tools/moe_expert_chunks.py gate")
 set(ONEBIT_NPU_BO_DUMP "" CACHE PATH "The reference lane's buffer dump (RT_DUMP_BOS)")
@@ -4618,6 +4647,10 @@ function(onebit_npu_forward_library name runtime)
         npu/forward/src/q4nx_head_tile_cache.cpp
         npu/forward/src/q4nx_semantics.c
         npu/forward/src/q4nx_forward.cpp
+        # Qwen4 host-float blocks the forward calls (HC mixer, QSA indexer, PLE n-gram hash).
+        npu/forward/src/q4nx_qwen4_hc.cpp
+        npu/forward/src/q4nx_qwen4_qsa.cpp
+        npu/forward/src/q4nx_qwen4_ple.cpp
         # The NPU target interface and this box's target (engine#799 P4): the model keeps the maths, the
         # target keeps the runtime, the kernels and the weight residency.
         npu/target/xdna/xdna_target.cpp)
@@ -5035,6 +5068,24 @@ if(ONEBIT_NPU_HOST AND NOT ONEBIT_NPU AND NOT WIN32 AND Python3_Interpreter_FOUN
     add_dependencies(onebit whisper_transcribe_npu_ci)
     add_executable(batch_check_state_test tests/batch_check_state_test.cpp)
     target_link_libraries(batch_check_state_test PRIVATE onebit_npu_forward_ci)
+    # Qwen4 host-GEMM lane smoke test (HC + QSA + PLE + MoE): skips unless ONEBIT_TEST_Q4NX is set.
+    add_executable(qwen4_host_step_test tests/qwen4_host_step_test.cpp)
+    target_link_libraries(qwen4_host_step_test PRIVATE onebit_npu_forward_ci)
+    # Regression pins for the opt-in Qwen4 HC lane (Q4NX_QWEN4_HC=1): argmax, logits/stream-mean
+    # cosines and PLE stream gains against tests/fixtures/qwen4_hc_regression.json.  Skips (77)
+    # unless ONEBIT_TEST_Q4NX points at a Qwen4 Q4NX dir (built as a host test, not a CI gate).
+    add_executable(qwen4_hc_regression_test tests/qwen4_hc_regression_test.cpp)
+    add_test(NAME qwen4_hc_regression
+             COMMAND ${CMAKE_COMMAND} -E env ONEBIT_TEST_QWEN4_HC_REGRESSION=$<TARGET_FILE:qwen4_host_step_test>
+                     ONEBIT_TEST_QWEN4_HC_FIXTURE=${CMAKE_SOURCE_DIR}/tests/fixtures/qwen4_hc_regression.json
+                     $<TARGET_FILE:qwen4_hc_regression_test>)
+    set_tests_properties(qwen4_hc_regression PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
+    add_executable(qwen4_batch_test tests/qwen4_batch_test.cpp)
+    target_link_libraries(qwen4_batch_test PRIVATE onebit_npu_forward_ci)
+    add_test(NAME qwen4_batch
+             COMMAND $<TARGET_FILE:qwen4_batch_test>)
+    set_tests_properties(qwen4_batch PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 900)
+    add_dependencies(onebit qwen4_host_step_test qwen4_hc_regression_test qwen4_batch_test)
     # direction B (tools/ci/ci_targets_check.py): ci.yml's --target list is a workflow file no lane can patch; the
     # documented hook is the one onebit_npu_forward_syntax uses.
     add_dependencies(onebit batch_check_state_test)

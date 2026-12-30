@@ -19,6 +19,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <algorithm>
 #include <fstream>
 #include <map>
 #include <regex>
@@ -27,6 +28,7 @@
 #include "gguf_dequant.h"     // the type numbers and the block layout (bytes per element)
 #include "gguf_kv.h"          // the header reader (kv pairs, tensor table, data_start)
 #include "q4nx_blob.h"        // encode_tensor
+#include "q4nx_blocks.h"     // f16_to_f32
 #include "forward/include/file_create.h"   // 0600, never through a symlink: these hold weights and the serve's config
 #include "q4nx_config.h"      // q4nx_config_from_gguf (item 3 step 2)
 #include "q4nx_container.h"   // write_container
@@ -60,6 +62,72 @@ bool read_at(std::ifstream & f, uint64_t at, uint64_t n, std::vector<uint8_t> & 
     }
     return true;
 }
+
+// C1_G16 (types 45/46) is a row-plus-companion layout, not self-describing: the row bytes are
+// k/2 + k/16 with the per-row F16 scale in `<name>.c1_rows` ([rows, experts]) and the 256 (d, m)
+// pairs in `<name>.c1_table` ([2, 256, experts]). Decode every expert's rows to f32; the encoder
+// then takes those values the same way it takes a dequantushed block tensor.
+bool decode_c1(onebit::GgufHeader & header, std::ifstream & f, const onebit::GgufTensorInfo & src,
+               uint64_t rows, uint64_t cols, std::vector<float> & values, std::string & err) {
+    const uint64_t k = cols;
+    const uint64_t row_bytes = k / 2 + k / 16;
+    const uint64_t experts = src.dims.size() == 3 ? src.dims[2] : 1;
+    const uint64_t per = src.dims.size() == 3 ? src.dims[1] : rows;  // rows per expert
+    if (per * experts != rows) {
+        err = src.name + ": row count " + std::to_string(rows) + " is not " + std::to_string(per) + " x " + std::to_string(experts);
+        return false;
+    }
+    const std::string base = src.name.substr(0, src.name.rfind('.'));
+    const onebit::GgufTensorInfo * rinfo = header.tensor(base + ".c1_rows");
+    const onebit::GgufTensorInfo * tinfo = header.tensor(base + ".c1_table");
+    if (rinfo == nullptr || tinfo == nullptr) {
+        err = "C1_G16 needs the .c1_rows and .c1_table companion tensors (missing for " + src.name + ")";
+        return false;
+    }
+    if (rinfo->type != 1 || tinfo->type != 1) {
+        err = src.name + ": .c1_rows/.c1_table must be F16, they are ggml types " + std::to_string(rinfo->type) +
+              "/" + std::to_string(tinfo->type);
+        return false;
+    }
+    if (rinfo->dims.size() != 2 || rinfo->dims[0] != per || rinfo->dims[1] != experts) {
+        err = src.name + ": .c1_rows is not [" + std::to_string(per) + ", " + std::to_string(experts) + "]";
+        return false;
+    }
+    if (tinfo->dims.size() != 3 || tinfo->dims[0] != 2 || tinfo->dims[1] != 256 || tinfo->dims[2] != experts) {
+        err = src.name + ": .c1_table is not [2, 256, " + std::to_string(experts) + "]";
+        return false;
+    }
+    std::vector<uint8_t> rbytes, tbytes, row;
+    if (!read_at(f, header.data_start + rinfo->offset, per * experts * 2, rbytes, err) ||
+        !read_at(f, header.data_start + tinfo->offset, 2 * 256 * experts * 2, tbytes, err)) {
+        err = src.name + ": " + err;
+        return false;
+    }
+    values.resize(static_cast<size_t>(rows * cols));
+    for (uint64_t e = 0; e < experts; ++e) {
+        std::vector<float> table(2 * 256);
+        for (size_t i = 0; i < table.size(); ++i) {
+            const size_t at = (e * 256 * 2 + i) * 2;
+            table[i] = q4nx::f16_to_f32(static_cast<uint16_t>(tbytes[at] | (tbytes[at + 1] << 8)));
+        }
+        for (uint64_t r = 0; r < per; ++r) {
+            const size_t rat = (e * per + r) * 2;
+            const float scale = q4nx::f16_to_f32(static_cast<uint16_t>(rbytes[rat] | (rbytes[rat + 1] << 8)));
+            if (!read_at(f, header.data_start + src.offset + (e * per + r) * row_bytes, row_bytes, row, err)) {
+                err = src.name + ": " + err;
+                return false;
+            }
+            std::vector<float> decoded;
+            if (!q4nx::dequantize_c1_g16_row(src.type, row.data(), row.size(), k, scale, table.data(), decoded, err)) {
+                err = src.name + ": " + err;
+                return false;
+            }
+            std::copy(decoded.begin(), decoded.end(), values.begin() + static_cast<std::ptrdiff_t>((e * per + r) * cols));
+        }
+    }
+    return true;
+}
+
 
 std::string basename(const std::string & path) {
     const size_t slash = path.find_last_of('/');
@@ -159,15 +227,18 @@ bool q4nx_pack(const Q4nxPackOptions & opt, Q4nxPackSummary & out, std::string &
         for (uint64_t d : src->dims) {
             elements *= d;
         }
+        const bool is_c1 = src->type == q4nx::kTypeC1_G16_K512 || src->type == q4nx::kTypeC1_G16_K2048;
         uint64_t bytes = 0;
-        if (!tensor_bytes(src->type, elements, bytes, err)) {
-            err = item.gguf_name + ": " + err;
-            return false;
-        }
         std::vector<uint8_t> raw;
-        if (!read_at(f, header.data_start + src->offset, bytes, raw, err)) {
-            err = item.gguf_name + ": " + err;
-            return false;
+        if (!is_c1) {
+            if (!tensor_bytes(src->type, elements, bytes, err)) {
+                err = item.gguf_name + ": " + err;
+                return false;
+            }
+            if (!read_at(f, header.data_start + src->offset, bytes, raw, err)) {
+                err = item.gguf_name + ": " + err;
+                return false;
+            }
         }
 
         // the geometry the encoder takes: cols is ne0, rows is ne1 -- times the expert count for a stack
@@ -218,7 +289,17 @@ bool q4nx_pack(const Q4nxPackOptions & opt, Q4nxPackSummary & out, std::string &
         }
         q4nx::Encoded enc;
         std::string   why;
-        if (!q4nx::encode_tensor(src->type, raw.data(), raw.size(), rows, cols, item.kind, chunk, enc, why)) {
+        if (is_c1) {
+            std::vector<float> values;
+            if (!decode_c1(header, f, *src, rows, cols, values, err)) {
+                err = item.gguf_name + ": " + err;
+                return false;
+            }
+            if (!q4nx::encode_values(values, rows, cols, item.kind, chunk, enc, why)) {
+                err = item.gguf_name + ": " + why;
+                return false;
+            }
+        } else if (!q4nx::encode_tensor(src->type, raw.data(), raw.size(), rows, cols, item.kind, chunk, enc, why)) {
             err = item.gguf_name + ": " + why;
             return false;
         }
@@ -262,10 +343,8 @@ bool q4nx_pack(const Q4nxPackOptions & opt, Q4nxPackSummary & out, std::string &
             err = "cannot write " + opt.out_dir + "/config.json";
             return false;
         }
-        bool wrote = std::fwrite(cfg.json.data(), 1, cfg.json.size(), c) == cfg.json.size();
-        // fclose unconditionally: a short-circuit on the write leaked the FILE* and never flushed the
-        // partial config (BACKLOG 12-12; #4316 review).
-        if (std::fclose(c) != 0) wrote = false;
+        const bool wrote = std::fwrite(cfg.json.data(), 1, cfg.json.size(), c) == cfg.json.size() &&
+                           std::fclose(c) == 0;
         if (!wrote) {
             err = "cannot write " + opt.out_dir + "/config.json";
             return false;

@@ -913,9 +913,12 @@ ModelWeights* model_load(const char* path, ModelConfig config) {
             }
         }
     }
+    // Only a config that declares neither size may take them from embed_tokens: a quantised
+    // table stored as tiles carries [ntiles, tile_width] there (Qwen4: [62080, 5120] for a
+    // 248320 x 2048 table), and overwriting a declared vocab_size with the tile count
+    // truncated the embedding and lm_head to a quarter of the vocabulary.
     if (mw->embed_tokens.shape[0] > 0 &&
-        ((int)mw->embed_tokens.shape[0] != config.vocab_size ||
-         (int)mw->embed_tokens.shape[1] != config.hidden_size)) {
+        (config.vocab_size <= 0 || config.hidden_size <= 0)) {
         LOG_INFO("Derived vocab=%lld hidden=%lld from embed_tokens",
                  (long long)mw->embed_tokens.shape[0], (long long)mw->embed_tokens.shape[1]);
         config.vocab_size = (int)mw->embed_tokens.shape[0];

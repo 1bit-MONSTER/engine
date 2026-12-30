@@ -28,7 +28,7 @@ PR with no runtime, no device and no build:
   written in the header (`{ ... }`), `= delete`, `= default` and `operator` are skipped, and so are the members of a nested
   `struct`/`class`, which belong to that type rather than to the forward;
 * definitions   -- every `Q4nxNpuForward::<name>(` in the tree, from `git ls-files`, so a definition in a second
-  translation unit still counts.
+  translation unit still counts. Follow direct quoted includes of tracked sibling .inc files.
 
 Overloads are why the key carries the parameter count: `step_batch_embeds(3)` missing while `step_batch_embeds(4)` exists is
 exactly the shape that broke, and a bare-name check would have called it defined.
@@ -39,6 +39,7 @@ usage:
 """
 import argparse
 import os
+from pathlib import Path
 import re
 import subprocess
 import sys
@@ -195,17 +196,25 @@ def check(root):
         print(f"npu_decl_check: no `class {CLASS}` in {HEADER}")
         return 1
 
-    sources = subprocess.run(["git", "-C", root, "ls-files", "*.cpp", "*.cc"], capture_output=True, text=True)
+    sources = subprocess.run(["git", "-C", root, "ls-files", "*.cpp", "*.cc", "*.inc"], capture_output=True, text=True)
     if sources.returncode != 0:
         print(f"npu_decl_check: git ls-files failed in {root}")
         return 1
     defined = set()
-    for rel in sources.stdout.split():
+    tracked = set(sources.stdout.splitlines())
+    for rel in tracked:
+        if rel.endswith(".inc"):
+            continue  # an unreferenced fragment cannot supply a definition
         path = os.path.join(root, rel)
         if not os.path.isfile(path):
             continue  # a submodule (third_party/llama.cpp) is a gitlink, not source we parse
         try:
-            defined |= definitions(strip_code(open(path, errors="replace").read()))
+            text = Path(path).read_text(errors="replace")
+            defined |= definitions(strip_code(text))
+            for name in re.findall(r'^\s*#\s*include\s*"([\w.-]+\.inc)"', text, re.M):
+                include = os.path.join(os.path.dirname(rel), name)
+                if include in tracked:
+                    defined |= definitions(strip_code(Path(root, include).read_text(errors="replace")))
         except OSError:
             continue
 
@@ -278,6 +287,16 @@ def self_test():
         if rc != 0:
             print(f"npu_decl_check --self-test: (c) two parameters with a comma inside <> must pair, got rc={rc}: {buf.getvalue().strip()}")
             bad += 1
+        # Only the included fragment counts. A stale sibling cannot satisfy f.
+        fragment = Path(tmp, "npu/forward/src/member.inc")
+        fragment.write_text("bool Q4nxNpuForward::f(std::map<int, std::vector<float>> m, int n) { return n > 0; }\n")
+        for source, expected in [('#include "member.inc"\n', 0), ('// #include "member.inc"\n', 1)]:
+            write_sources(source)
+            with redirect_stdout(io.StringIO()):
+                rc = check(tmp)
+            if rc != expected:
+                print(f"npu_decl_check --self-test: fragment {source!r} expected {expected} refusal(s), got {rc}")
+                bad += 1
     print(f"npu_decl_check --self-test: {bad} failure(s)")
     return 1 if bad else 0
 

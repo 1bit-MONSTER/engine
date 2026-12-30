@@ -216,6 +216,71 @@ int q4nx_semantics_from_config(const char* json_path, const char* model_dir,
     const int is_qwen3 = starts_with(model_type, "qwen3") || starts_with(arch, "Qwen3");
     const int is_phi = starts_with(model_type, "phi") || starts_with(arch, "Phi");
     const int is_qwen35 = starts_with(model_type, "qwen3_5") || starts_with(arch, "Qwen3_5");
+    /* Qwen4 (2026-12): `qwen4_moe`, a VLM whose text config sits in a nested text_config (the
+     * top-level object only carries model_type, architectures and the tower configs).  The
+     * architecture is qwen3_5's GDN + QSA full attention + HC residual + PLE n-gram hash + MoE;
+     * the forward runs the GDN + MoE + [q|gate] parts today and refuses the rest by name (see
+     * qwen4_layer_flags).  Detected by name only; every flag below that qwen4 adds is read from
+     * the text_config object. */
+    const int is_qwen4 = (strstr(model_type, "qwen4") != NULL || strstr(arch, "Qwen4") != NULL) ? 1 : 0;
+    int json_owned = 0; /* 1 when json was replaced by the extracted text_config object */
+    if (is_qwen4) {
+        /* the nested text_config decides model_type; re-read inside it */
+        const char* tc = value_for_top(json, "text_config");
+        const char* tcb = (tc && *tc == '{') ? tc : NULL;
+        if (tcb) {
+            const char* end = match_brace(tcb);
+            if (end) {
+                size_t n = (size_t)(end - tcb + 1);
+                char* sub = (char*)malloc(n + 1);
+                if (sub) {
+                    memcpy(sub, tcb, n);
+                    sub[n] = 0;
+                    char mt2[64] = {0};
+                    if (get_str(sub, "model_type", mt2, sizeof(mt2))) {
+                        strncpy(model_type, mt2, sizeof(model_type) - 1);
+                    }
+                    /* replace the scan buffer for the rest of this function: the text tower's
+                     * values are all inside text_config */
+                    free(json);
+                    json = sub;
+                    json_owned = 1;
+                }
+            }
+        }
+        s->qwen4 = 1;
+        double d = 0;
+        if (get_num(json, "hc_count", &d)) s->hc_count = (int)(d + 0.5);
+        if (get_num(json, "hc_lowrank", &d)) s->hc_lowrank = (int)(d + 0.5);
+        if (get_num(json, "indexer_budget", &d)) s->indexer_budget = (int)(d + 0.5);
+        if (get_num(json, "indexer_compress_ratio", &d)) s->indexer_compress_ratio = (int)(d + 0.5);
+        if (get_num(json, "indexer_head_dim", &d)) s->indexer_head_dim = (int)(d + 0.5);
+        if (get_num(json, "indexer_n_heads", &d)) s->indexer_n_heads = (int)(d + 0.5);
+        if (get_num(json, "indexer_kv_heads", &d)) s->indexer_kv_heads = (int)(d + 0.5);
+        if (get_num(json, "ngram_size", &d)) s->ple_ngram_size = (int)(d + 0.5);
+        if (get_num(json, "heads_per_ngram", &d)) s->ple_heads_per_ngram = (int)(d + 0.5);
+        if (get_num(json, "ple_conv_kernel_size", &d)) s->ple_conv_kernel = (int)(d + 0.5);
+        if (get_num(json, "ple_embed_dim", &d)) s->ple_embed_dim = (int)(d + 0.5);
+        /* ple_layer_ids: [2] -- first element is the PLE layer */
+        {
+            const char* v = value_for_top(json, "ple_layer_ids");
+            if (v && *v == '[') {
+                const char* q = v + 1;
+                while (*q == ' ') q++;
+                s->ple_layer = (int)strtol(q, NULL, 10);
+            }
+        }
+        /* mtp_num_hidden_layers: the MTP head is a block appended after the trunk */
+        if (get_num(json, "mtp_num_hidden_layers", &d)) s->mtp_layers = (int)(d + 0.5);
+        /* output_gate_type: "sigmoid" -- the attention output gate is sigmoid (qwen3_5 used
+         * silu on the GDN z path); kept as a flag for the attention gate only. */
+        {
+            char gt[32] = {0};
+            if (get_str(json, "output_gate_type", gt, sizeof(gt)) && strcmp(gt, "sigmoid") == 0)
+                s->attn_gate_sigmoid = 1;
+        }
+        /* the GDN geometry (linear_* keys) is qwen3_5's spelling, read below via is_qwen35 */
+    }
 
     /* RMSNorm convention: gemma2 scales by (1 + w); gemma4 by w.  Gemma3 is (1 + w) in HF, but the containers this
      * forward reads (FastFlowLM's gemma3 NPU2 packs) store the norm weights with the 1 already added, as llama.cpp's
@@ -225,7 +290,10 @@ int q4nx_semantics_from_config(const char* json_path, const char* model_dir,
     s->rmsnorm_offset = (is_gemma && !is_gemma4 && !is_gemma3) ? 1 : 0;
     /* qwen3_5 ships both conventions under the same model_type, so the forward resolves it from the
      * layer-0 input_layernorm weight it loads (a config-only answer would be a guess). */
-    s->rmsnorm_offset_probe = (is_qwen35 && !is_gemma) ? 1 : 0;
+    /* Qwen4 has HC mixers instead of input_layernorm. Its GGUF-derived
+     * Q/K gains already include the offset. Probing the unused zero-filled
+     * input norm would add one a second time in every attention layer. */
+    s->rmsnorm_offset_probe = (is_qwen35 && !s->qwen4 && !is_gemma) ? 1 : 0;
     /* engine#1786: a gemma3 pack whose projections are unquantised BF16 is a copy of the HF checkpoint, norms
      * included (Embedding-Gemma-300M-NPU2: every norm equals unsloth/embeddinggemma-300m's to bf16 rounding), so it
      * carries HF's raw w, not the converted 1 + w. The forward decides from layer 0's q_proj dtype. */
@@ -236,8 +304,8 @@ int q4nx_semantics_from_config(const char* json_path, const char* model_dir,
     const int is_lfm3 = starts_with(model_type, "lfm3") || starts_with(arch, "Lfm3");
     s->gpt_oss = (starts_with(model_type, "gpt_oss") || starts_with(arch, "GptOss")) ? 1 : 0;
 
-    /* per-head q/k RMSNorm: qwen3*, gemma* and lfm2 have q_norm/k_norm; llama/phi do not */
-    s->qk_norm = (is_qwen3 || is_gemma || is_lfm2 || is_lfm3) ? 1 : 0;
+    /* per-head q/k RMSNorm: qwen3*, gemma*, lfm2 and qwen4 have q_norm/k_norm; llama/phi do not */
+    s->qk_norm = (is_qwen3 || is_gemma || is_lfm2 || is_lfm3 || s->qwen4) ? 1 : 0;
     /* engine#1889: a config that STATES `use_qk_norm` decides it, whatever the name table says. The table is a list
      * of the families measured so far, so a family it has never heard of got 0 silently: Hunyuan-7B is
      * `hunyuan_v1_dense` / `HunYuanDenseV1ForCausalLM` with `use_qk_norm: true`, its container carries
@@ -561,7 +629,7 @@ int q4nx_semantics_from_config(const char* json_path, const char* model_dir,
 
     (void)is_phi;
     (void)len;
-    free(json);
+    free(json); /* json == the text_config copy when json_owned, the slurped file otherwise */
     return 0;
 }
 

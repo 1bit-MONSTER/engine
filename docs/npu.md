@@ -2889,6 +2889,7 @@ engine#587 measured the route on it):
 | `lfm2` | `FastFlowLM/LFM2-2.6B-NPU2`, `FastFlowLM/LFM2-1.2B-NPU2`, `FastFlowLM/LFM2.5-1.2B-NPU2` | hrx | `LFM2.5-1.2B-NPU2` **served and measured** on the per-op route ("FastFlowLM's own containers" below); `LFM2-1.2B-NPU2` serves too (one paired ticket, same section); `LFM2-2.6B-NPU2` was not run |
 | `gpt-oss` | `FastFlowLM/GPT-OSS-20B-NPU2`, `FastFlowLM/GPT-OSS-Safeguard-20b-NPU2` | hrx | not served |
 | `hy_v3` | `FastFlowLM/Hy-Memory-30B-A3B-NPU2` | hrx | not served; the first table above records this one |
+| `exaone` | `FastFlowLM/EXAONE-3.5-2.4B-Instruct-NPU2`, `FastFlowLM/EXAONE-3.5-2.4B-Instruct-Q80-NPU2` (2026-12-29 body, engine#4985) | hrx | not served: `ExaoneForCausalLM` is mapped for hrx only; no `exaone` model type or kernels in the NPU route (recorded in `registry/flm_answers.json`, engine#588) |
 | `inkling2_loop` | `FastFlowLM/Inkling-2-Mini-NPU2` (`model.q4nx` + `vision_weight.q4nx`) | hrx | not served: no `inkling2_loop` model type or kernels in the route, so a Q4NX directory cannot load; NPU first light for the family is engine#3335 |
 | `qwen4exp` | `FastFlowLM/Qwen4-35B-A3B-NPU2` (2026-12-07 body, engine#3947; `model.q4nx` + `vision_weight.q4nx`, declares `Qwen4MoeForConditionalGeneration`) | hrx | not served: no qwen4 MoE model type or kernels in the route, so a Q4NX directory cannot load; the pack is one of the unmeasured community/FastFlowLM packs engine#3863 tracks |
 

@@ -163,6 +163,14 @@ int q4nx_dequant_tensor_wide(const uint8_t* data, size_t nbytes, int chunk_bytes
  *   S[32] bf16 @[4608,4672)   M[32] bf16 @[4672,4736)  (M already negated)
  *   value(r,k) = S[r]*scales[g][r]*nib + M[r]*mins[g][r] */
 void q4nx_dequant_tile_q4k(const uint8_t* chunk, float* out, int ld);
+/* The chunk's own byte layout, as read by tools/q4nx_tile_writer.py and npu/model.c:
+ *   [0,256)    u8 scales, index g*32 + r (group-major: g = col/32, r = row)
+ *   [256,512)  u8 mins,   same index
+ *   [512,4608) u8 packed codes, byte k*16 + r/2, even row = low nibble (column-major: k = col)
+ *   [4608,4672) 32 bf16 S, index r (per row)
+ *   [4672,4736) 32 bf16 M, index r
+ *   value[r][k] = S[r] * scale[g][r] * nibble + M[r] * min[g][r]
+ * (the tile is 4,736 bytes = 4736; see Q4NX_CHUNK_Q4K above.) */
 
 /* Q8 chunk: 32 rows x 256 K, 8704 B.
  *   d[256] bf16 @[0,512)   index g*32 + r

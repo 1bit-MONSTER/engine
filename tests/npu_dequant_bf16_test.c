@@ -557,6 +557,40 @@ static void d2560_chunks(void) {
     free(t); free(o); free(ref);
 }
 
+/* A q4_1 tile whose codes are only (row%16) — every byte the same nibble — read back through
+ * q4nx_dequant_tile (the asymmetric path) against the formula the header writes down:
+ * value[r][c] = code * scale[g][r] + zero[g][r], scale index group-major, nibble low on an even row.
+ * Nothing here uses the decoder's own index arithmetic, so a swapped index fails. */
+static void q4_1_tile_known_answer(void) {
+    uint8_t tile[Q4NX_TILE_BYTES];
+    memset(tile, 0, sizeof tile);
+    for (int i = 0; i < Q4NX_TILE_ROWS * Q4NX_GROUPS_PER_ROW; i++) {
+        put_bf16(tile, (size_t)i, 0.25f * (float)(1 + (i & 7)));              /* scales  @[0,512) */
+        put_bf16(tile, (size_t)i + 256, 0.5f * (float)(i & 3));               /* zeros   @[512,1024) */
+    }
+    uint8_t* packed = tile + Q4NX_TILE_ROWS * Q4NX_GROUPS_PER_ROW * 4;        /* @1024 */
+    for (int h = 0; h < 2; h++)
+        for (int g = 0; g < 8; g++)
+            for (int j = 0; j < 32; j++)
+                for (int rr = 0; rr < 16; rr++)
+                    packed[(size_t)((h * 8 + g) * 256 + 8 * j + rr / 2)] =
+                        (uint8_t)(((2 * j) & 0xF) | (((2 * j + 1) & 0xF) << 4));
+    float out[Q4NX_TILE_ROWS * Q4NX_TILE_COLS];
+    q4nx_dequant_tile(tile, out, Q4NX_TILE_COLS);
+    int bad = 0;
+    for (int r = 0; r < Q4NX_TILE_ROWS; r++)
+        for (int c = 0; c < Q4NX_TILE_COLS; c++) {
+            const int g = c / Q4NX_GROUP_SIZE, j = c % Q4NX_GROUP_SIZE;
+            const int code = (r % 2) ? ((2 * j + 1) & 0xF) : ((2 * j) & 0xF);
+            const float want = (float)code * (0.25f * (float)(1 + ((g * Q4NX_TILE_ROWS + r) & 7))) +
+                               0.5f * (float)((g * Q4NX_TILE_ROWS + r) & 3);
+            float got = out[r * Q4NX_TILE_COLS + c];
+            if (memcmp(&got, &want, sizeof(float)) != 0) bad++;
+        }
+    check(bad == 0, "q4_1 tile: the asymmetric decode is the header's formula, bit for bit");
+    printf("  q4_1 tile: 1 arm (known-answer vs the header formula)\n");
+}
+
 int main(void) {
     q4s_chunk();
     q4h_chunks();
@@ -567,6 +601,7 @@ int main(void) {
     tile_row_kind_arms();
     chunked_row_arms();
     embed_row_arms();
+    q4_1_tile_known_answer();
     const int rows = 64, cols = 512;
     const size_t n = (size_t)rows * cols;
 

@@ -28,7 +28,10 @@
 #include "weight_keys.h"     // the per-layer weight-cache keys, held distinct at compile time
 #include "layer_taps.h"      // engine#1780: where a tapped layer's rows go in the sink
 #include "pad_head_rows.h"   // engine#1990: the padded-head row rule, header-only for its arm
-#include "bf16_matrix.h"     // engine#1786: an unquantised BF16 matrix in either orientation
+#include "bf16_matrix.h"
+#include "q4nx_qwen4_hc.h"
+#include "q4nx_qwen4_qsa.h"
+#include "q4nx_qwen4_ple.h"     // engine#1786: an unquantised BF16 matrix in either orientation
 #include "batch_width.h"
 #include "ffn_cache_policy.h"
 #include "lfm2_shortconv.h"          // LFM2 conv layers: the host part between the two projections
@@ -435,6 +438,16 @@ static std::string read_config_string(const std::string& cfg_path, const char* k
 // handler can time request-level phases with the same machinery; keep every use
 // here unqualified.
 using namespace q4nx_lh;
+
+// Qwen4 HC lane: on by default for a qwen4 config (the lane runs HC + QSA indexer + PLE +
+// GDN/MoE), Q4NX_QWEN4_HC=0 is the kill-switch that refuses the model by name again; any
+// other value (e.g. 1) keeps it on.  Q4NX_QWEN4_EXPERIMENT=1 still runs the GDN+MoE-only
+// experiment lane when the HC lane is off.
+static bool q4nx_qwen4_hc_on() {
+    const char* v = getenv("Q4NX_QWEN4_HC");
+    if (v && v[0] == '0') return false;
+    return true;
+}
 
 Q4nxNpuForward::Q4nxNpuForward() {}
 Q4nxNpuForward::~Q4nxNpuForward() = default;
@@ -1242,6 +1255,37 @@ bool Q4nxNpuForward::init_impl(xrt::device* dev, const char* model_path,
                    "linear/GDN layers), so serving it would run those layers as full attention and be wrong at every "
                    "position; file the kind you need instead of converting it";
             return false;
+        }
+        // Qwen4 (qwen4_moe, docs/qwen4exp-architecture.md): the container has the GDN + MoE + [q|gate]
+        // parts but three of its blocks are new math -- the HC residual (residual is [hc][H] streams
+        // with per-sub-layer mixers, not one vector), the QSA indexer (block-sparse top-k attention
+        // with a per-token indexer KV cache, not dense GQA), and the PLE n-gram hash embedding.
+        // Serving it without them would run HC-less norms on the wrong tensor shape and dense
+        // attention where the config asks for sparse, so it is refused BY NAME, naming the blocks.
+        if (sem_.qwen4 && !q4nx_qwen4_hc_on() && !getenv("Q4NX_QWEN4_EXPERIMENT")) {
+            err_ = "config.json is Qwen4 (qwen4_moe): the HC lane is off (Q4NX_QWEN4_HC=0) and this forward has "
+                   "its GDN linear attention, MoE and [q|gate] attention but not the HC residual (hc_count=" +
+                   std::to_string(sem_.hc_count) + "), the QSA indexer (indexer_budget=" +
+                   std::to_string(sem_.indexer_budget) + ", compress_ratio=" +
+                   std::to_string(sem_.indexer_compress_ratio) + ") or the PLE n-gram hash (ngram_size=" +
+                   std::to_string(sem_.ple_ngram_size) + ", layer " + std::to_string(sem_.ple_layer) +
+                   "); unset Q4NX_QWEN4_HC to run the HC lane, or Q4NX_QWEN4_EXPERIMENT=1 runs the experiment "
+                   "lane (GDN+MoE only: NOT a correct qwen4 model, for port debugging)";
+            return false;
+        }
+        if (sem_.qwen4) {
+            hc_ = sem_.hc_count > 0 ? sem_.hc_count : 4;
+            if (q4nx_qwen4_hc_on()) {
+                if (!load_hc_weights()) return false;
+                if (!load_qsa_weights()) return false;
+                if (!load_ple_weights()) return false;
+                fprintf(stderr, "  [qwen4] HC lane (default, Q4NX_QWEN4_HC=0 disables): %d streams, lowrank %d; "
+                                "HC + QSA indexer + PLE n-gram hash + GDN/MoE/dense attention\n",
+                        hc_, sem_.hc_lowrank);
+            } else {
+                fprintf(stderr, "  [qwen4] EXPERIMENT lane: GDN + MoE only, HC residual (%d streams) NOT applied "
+                                "yet; output is NOT a correct qwen4 answer\n", hc_);
+            }
         }
         // LFM3 names its gated short-convolution layers in layer_types ("conv"); LFM2 does not, and the container
         // decides there (model_shortconv_layers, above).  When both speak they have to agree layer for layer: a
@@ -2971,6 +3015,9 @@ bool Q4nxNpuForward::gdn_layer(int l, const std::vector<float>& xn,
     LhScope _t_core(LH_GDN_CORE);
     float* rs = rec_state_[l].data();
     const float scale = 1.0f / sqrtf((float)KHD);
+    // Qwen4exp's output gate is sigmoid(z) (docs/qwen4exp-architecture.md §3, build_norm_gated);
+    // Qwen3.5's is silu(z). Same GDN otherwise.
+    const bool z_sigmoid = sem_.qwen4 != 0;
     std::vector<float> core((size_t)NVH * VHD), kvm(VHD);
     for (int h = 0; h < NVH; h++) {
         const float eg = expf(gdn_small_[(size_t)l].ssm_a[h] * softplus_f(ah[h] + gdn_small_[(size_t)l].dt[h]));
@@ -3015,8 +3062,9 @@ bool Q4nxNpuForward::gdn_layer(int l, const std::vector<float>& xn,
         const float inv = 1.0f / sqrtf(ss / (float)VHD + sem_.eps);
         for (int vd = 0; vd < VHD; vd++) {
             const float zz = z[(size_t)h * VHD + vd];
+            const float gate = z_sigmoid ? 1.0f / (1.0f + expf(-zz)) : zz / (1.0f + expf(-zz));
             core[(size_t)h * VHD + vd] = core[(size_t)h * VHD + vd] * inv *
-                gdn_small_[(size_t)l].norm[vd] * (zz / (1.0f + expf(-zz)));
+                gdn_small_[(size_t)l].norm[vd] * gate;
         }
     }
     _t_core.stop();
@@ -3033,6 +3081,17 @@ bool Q4nxNpuForward::gdn_layer(int l, const std::vector<float>& xn,
         dmp("a", ah.data(), NVH);
         dmp("b", bh.data(), NVH);
         dmp("core", core.data(), (int)core.size());
+    }
+    if (activation_sink_) {
+        char leaf[96];
+        std::snprintf(leaf, sizeof leaf, "L%d_gdn_z.f32", l);
+        activation_sink_(leaf, z.data(), VD);
+        std::snprintf(leaf, sizeof leaf, "L%d_gdn_core.f32", l);
+        activation_sink_(leaf, core.data(), core.size());
+        std::snprintf(leaf, sizeof leaf, "L%d_gdn_co.f32", l);
+        activation_sink_(leaf, co.data(), CD);
+        std::snprintf(leaf, sizeof leaf, "L%d_gdn_qkv.f32", l);
+        activation_sink_(leaf, qkv.data(), CD);
     }
     {
         const Q4nxDesignGeom* g = &designs_[i_o];
@@ -3257,6 +3316,10 @@ bool Q4nxNpuForward::gdn_apply_rows(int from, int to) {
 // delta of one step_batch() call when NPU_PHASE_PROF is set.  Measurement only: nothing here is read back.
 
 namespace {
+// Qwen4 HC lane: on by default for a qwen4 config (the lane runs HC + QSA indexer + PLE +
+// GDN/MoE), Q4NX_QWEN4_HC=0 is the kill-switch that refuses the model by name again; any
+// other value (e.g. 1) keeps it on.  Q4NX_QWEN4_EXPERIMENT=1 still runs the GDN+MoE-only
+// experiment lane when the HC lane is off.
 struct BatchPhases {
     const bool on = lh_on();
     double v[LH_N]{};
@@ -3454,7 +3517,9 @@ bool Q4nxNpuForward::gdn_layer_batch(int l, const std::vector<float>& xn, int M,
         const float inv = 1.0f / sqrtf(ss / (float)VHD + sem_.eps);
         for (int vd = 0; vd < VHD; vd++) {
             const float zz = zv[vd];
-            crow[vd] = crow[vd] * inv * gdn_small_[(size_t)l].norm[vd] * (zz / (1.0f + expf(-zz)));
+            // Match gdn_layer: Qwen4 uses sigmoid(z), Qwen3.5 uses SiLU(z).
+            const float gate = (sem_.qwen4 ? 1.0f : zz) / (1.0f + expf(-zz));
+            crow[vd] = crow[vd] * inv * gdn_small_[(size_t)l].norm[vd] * gate;
         }
     };
     // Never take the whole box.  The forward also needs a core for the array's submit thread and the serve
@@ -4974,6 +5039,13 @@ bool Q4nxNpuForward::step_batch_impl(const std::vector<int>& tokens, int start_p
     // its slots start empty and continue from the positions they are given.
     if (start_pos == 0 && rows_slot_ == nullptr) reset();
 
+    // Qwen4 has its own multi-stream residual. Keep the serial path for dumps,
+    // single-step diagnostics and unsupported modes, including multi-user caches.
+    if (sem_.qwen4 && hc_ > 0 && q4nx_qwen4_hc_on() && M > 1 && !rows_slot_ && !inject_embeds_ &&
+        !verify_open_ && !getenv("NPU_NO_BATCH") && !activation_sink_ &&
+        !getenv("Q4NX_QWEN4_TRACE") && !getenv("NPU_INFER_NANCHECK"))
+        return prefill_qwen4(tokens, start_pos, logits);
+
     // Anything the batched body does not model falls back to per-token step():
     // MLA/MoE, GDN linear attention, Gemma4 (PLE + per-layer-type attention widths
     // + KV sharing), attn_output_gate, and multi-layer-type RoPE.
@@ -4997,7 +5069,7 @@ bool Q4nxNpuForward::step_batch_impl(const std::vector<int>& tokens, int start_p
     const bool sandwich = gemma4_layer_;
     // gpt_oss runs its MoE, sinks and o bias in step() only, so a batched prefill takes the per-token path
     const bool simple_dense =
-        !mla_ && (ple_dim_ == 0 || !inject_embeds_) && (kv_self || gemma4_layer_) && !sem_.gpt_oss &&
+        !sem_.qwen4 && !mla_ && (ple_dim_ == 0 || !inject_embeds_) && (kv_self || gemma4_layer_) && !sem_.gpt_oss &&
         !(n_expert_ > 0 && leading_dense_ > 0);   // a leading dense layer of a non-MLA MoE runs in step() only
     if (!simple_dense || getenv("NPU_NO_BATCH")) {
         if (rows_slot_) {
@@ -5956,8 +6028,10 @@ bool Q4nxNpuForward::moe_mlp(int l, const std::vector<float>& xn, std::vector<fl
     // nor U, only GB/UB, so requiring G/U unconditionally refused a model whose kernels were all
     // there (engine#1035: "MoE designs missing" on a 6-design load).
     const int i_gb = idx_of(Q4NX_DESIGN_GB), i_ub = idx_of(Q4NX_DESIGN_UB);
+    const int i_gu = idx_of(Q4NX_DESIGN_GU);
     const bool expert_batched = i_gb >= 0 && i_ub >= 0 && !getenv("NPU_NO_EXPERT_BATCH");
-    if (i_d < 0 || (!expert_batched && (i_g < 0 || i_u < 0))) {
+    const bool expert_fused_gu = !expert_batched && i_g < 0 && i_u < 0 && i_gu >= 0;
+    if (i_d < 0 || (!expert_batched && !expert_fused_gu && (i_g < 0 || i_u < 0))) {
         err_ = expert_batched ? std::string("MoE designs missing (D)")
                               : std::string("MoE designs missing (need D, and G+U or the batched GB/UB)");
         return false;
@@ -6073,17 +6147,24 @@ bool Q4nxNpuForward::moe_mlp(int l, const std::vector<float>& xn, std::vector<fl
         if (!mla_expert(exp_u_, exp_u_bytes_, e, expert_im_, H, u)) { err_ = "expert up"; return false; }
         if (!mla_expert(exp_d_, exp_d_bytes_, e, H, expert_im_, dd)) { err_ = "expert down"; return false; }
         // gate/up are GEMMs against xn (the dequantized matrices are weights, not
-        // outputs): run them on the NPU through the G/U designs.
-        {
+        // outputs): run them on the NPU through the G/U designs, or the fused GU design
+        // when the architecture derives fused gate|up only (Qwen4 MoE: no split G/U).
+        if (expert_fused_gu) {
+            const Q4nxDesignGeom* gg = &designs_[i_gu];
+            Q4nxProjections p{}; p.gate = g.data(); p.up = u.data();
+            if (q4nx_assemble_B(gg, &p, B_.data()) != 0) { err_ = "assemble expert gate|up"; return false; }
+            std::vector<float> guo;
+            npu_gemm(i_gu, xn.data(), gg->K, gg->N, B_.data(), guo, -1, nullptr, gg->real_k);
+            go.assign(guo.begin(), guo.begin() + expert_im_);
+            uo.assign(guo.begin() + expert_im_, guo.begin() + 2 * (size_t)expert_im_);
+        } else {
             const Q4nxDesignGeom* gg = &designs_[i_g];
             Q4nxProjections p{}; p.gate = g.data();
             if (q4nx_assemble_B(gg, &p, B_.data()) != 0) { err_ = "assemble expert gate"; return false; }
             npu_gemm(i_g, xn.data(), gg->K, gg->N, B_.data(), go, -1, nullptr, gg->real_k);
-        }
-        {
             const Q4nxDesignGeom* gu = &designs_[i_u];
-            Q4nxProjections p{}; p.up = u.data();
-            if (q4nx_assemble_B(gu, &p, B_.data()) != 0) { err_ = "assemble expert up"; return false; }
+            Q4nxProjections pu{}; pu.up = u.data();
+            if (q4nx_assemble_B(gu, &pu, B_.data()) != 0) { err_ = "assemble expert up"; return false; }
             npu_gemm(i_u, xn.data(), gu->K, gu->N, B_.data(), uo, -1, nullptr, gu->real_k);
         }
         std::vector<float> act((size_t)expert_im_);
@@ -6374,6 +6455,7 @@ bool Q4nxNpuForward::step_impl(int token, int pos, std::vector<float>& logits, i
     // Generation is causal by construction (one position at a time, keys only in the past), so a pack
     // whose full-attention layers read the whole prompt cannot be run this way.  Refused by name
     // rather than answered with a mask the pack was not trained with.
+    if (hc_ > 0 && sem_.qwen4 && q4nx_qwen4_hc_on()) return step_impl_qwen4(token, pos, logits);
     if (noncausal_attn_) {
         err_ = "attention.mode noncausal_full_attention is a prompt-encoding mode and step() generates: "
                "this model's full-attention layers read the whole prompt, so a one-token-at-a-time pass "
@@ -7599,3 +7681,9 @@ bool Q4nxNpuForward::run_lm_head(const std::vector<float>& h, std::vector<float>
     if (ph) { g_ph.h_total = ph_ms(hp0); g_in_head = false; }
     return true;
 }
+
+// ---- Qwen4 hyper-connection lane (Q4NX_QWEN4_HC=1) ----
+#include "q4nx_qwen4_hc_impl.inc"
+#include "q4nx_qwen4_qsa_impl.inc"
+#include "q4nx_qwen4_ple_impl.inc"
+#include "q4nx_qwen4_step.inc"

@@ -70,6 +70,24 @@ check() {   # check <what> <expected-rc> <output> [must-contain]
     echo "ok   $5"
 }
 
+# Exercise the release script's actual required names against the appliance inventory.
+mapfile -t weekly < <(sed -n 's/^ *--require \(strixhalo-[^&]*\) 2>.*/\1/p' "$here/../scripts/weekly.sh")
+read -ra required <<< "${weekly[0]:-}"
+live=(strixhalo-build strixhalo-bench strixhalo-pr-agent)
+for omit in none "${live[@]}"; do
+    rows=()
+    for name in "${live[@]}"; do
+        if [ "$name" != "$omit" ]; then rows+=("{\"name\":\"$name\",\"status\":\"online\"}"); fi
+    done
+    fixture=$(IFS=,; printf '{"total_count":%d,"runners":[%s]}' "${#rows[@]}" "${rows[*]}")
+    out=$(run "$fixture" --require "${required[@]}"); rc=$?
+    if [ "$omit" = none ]; then
+        check 0 "$rc" "$out" "3 self-hosted runner(s) online" "weekly accepts the current appliance"
+    else
+        check 1 "$rc" "$out" "runner $omit is not registered" "weekly detects missing $omit"
+    fi
+done
+
 # 1. both online
 out=$(run "$two_online" "${req[@]}"); check 0 $? "$out" "2 self-hosted runner(s) online" "both online -> 0, and it counts them"
 

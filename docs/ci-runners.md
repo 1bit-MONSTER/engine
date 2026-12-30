@@ -17,20 +17,21 @@ limitations under the License.
 
 # Self-hosted CI runners on the Strix Halo box
 
-Two runners serve this repository, both on Strix Halo. Since 2026-11-22 the box is the 1bit OS appliance (Puppy, no
+Three runners serve this repository, all on Strix Halo. Since 2026-11-22 the box is the 1bit OS appliance (Puppy, no
 systemd), so the runners are started by `/etc/init.d` scripts instead of the units below; see
 [On the 1bit OS appliance](#on-the-1bit-os-appliance-2026-11-27) for what runs there now.
 
 | runner | labels | takes |
 |---|---|---|
 | `strixhalo-pr-agent` | `self-hosted,Linux,X64,pr-agent,issue-agent` | `pr-agent`, `issue-agent` |
-| `strixhalo-bench` | `self-hosted,Linux,X64,strixhalo,bench` | `hrx-build` and the bench/gate jobs |
+| `strixhalo-bench` | `self-hosted,Linux,X64,strixhalo,bench` | bench and hardware gate jobs |
+| `strixhalo-build` | `self-hosted,Linux,X64,strixhalo,bench-build` | `hrx-build` |
 
 `strixhalo-engine` (`pr-agent,strixhalo`) was the old dev box's runner, and `ryzen-pr-agent` the stop-gap reviewer on
 the desktop from 2026-11-22. The second one is retired: ryzen hard-locked four times between 11-24 and 11-27, three
 of them 1-10 minutes after a review on its 9070 XT.
 
-Everything the GitHub-hosted jobs need comes from `ubuntu-*` runners; these two exist because those jobs need
+Everything the GitHub-hosted jobs need comes from `ubuntu-*` runners; these three exist because those jobs need
 *this box* — its GPU, its NPU and the local LLM at `127.0.0.1:8090`.
 
 ## Why this page exists (engine #1504)
@@ -739,7 +740,7 @@ It cannot notice that a runner is *not* coming back (a version mismatch, a revok
 
 ```sh
 scripts/check-ci-runners.sh --list                                      # what the API says, and the verdict
-scripts/check-ci-runners.sh --require strixhalo-engine strixhalo-bench  # the fleet, named
+scripts/check-ci-runners.sh --require strixhalo-build strixhalo-bench strixhalo-pr-agent  # the fleet, named
 ```
 
 The sentence to keep in mind while reading any check list: **every check that needs this box reads as pending,
@@ -784,7 +785,7 @@ before it starts. A runner that is up but whose **restart policy is short** is a
 Run either by hand — both are read-only and neither restarts anything:
 
 ```sh
-scripts/check-ci-runners.sh --require strixhalo-engine strixhalo-bench --list
+scripts/check-ci-runners.sh --require strixhalo-build strixhalo-bench strixhalo-pr-agent --list
 scripts/ci-runner-health.sh                # every actions.runner.* unit
 scripts/ci-runner-health.sh --self-test    # the verdict logic, systemctl stubbed
 ```

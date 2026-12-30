@@ -36,6 +36,7 @@ Scope, stated rather than implied:
 """
 import argparse
 import os
+from pathlib import Path
 import re
 import sys
 
@@ -153,7 +154,12 @@ def definitions(root, cls, srcdir):
         for f in files:
             if not f.endswith((".cpp", ".cc", ".cxx")):
                 continue
-            text = open(os.path.join(dirpath, f), errors="replace").read()
+            text = Path(dirpath, f).read_text(errors="replace")
+            # Qwen4 defines members in sibling fragments included by the translation unit.
+            # Ignore orphan fragments, which cannot satisfy a declaration at link time.
+            for name in re.findall(r'^\s*#\s*include\s*"([\w.-]+\.inc)"', text, re.M):
+                if name in files:
+                    text += "\n" + Path(dirpath, name).read_text(errors="replace")
             for m in re.finditer(r"\b" + re.escape(cls) + r"::(\w+)\s*\(", text):
                 # read the parameter list from the opening paren
                 i = m.end() - 1

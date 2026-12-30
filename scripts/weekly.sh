@@ -917,7 +917,7 @@ preflight() {
     # one of them would be useless in exactly the outage it exists for, because both fail for the same dead runner.
     if [ "${WEEKLY_SKIP_RUNNER_CHECK:-0}" != 1 ]; then
         if runner_out=$("$(cd "$(dirname "$0")" && pwd)/check-ci-runners.sh" \
-                --require strixhalo-engine strixhalo-bench 2>&1); then
+                --require strixhalo-build strixhalo-bench strixhalo-pr-agent 2>&1); then
             say "preflight: $runner_out"
         else
             printf '%s\n' "$runner_out" | sed 's/^/preflight: /'

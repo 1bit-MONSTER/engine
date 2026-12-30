@@ -609,6 +609,8 @@ if(ONEBIT_LLAMA_INPROC)
         target_compile_definitions(onebit PRIVATE ONEBIT_LLAMA_HRX_DL=1)
     endif()
     message(STATUS "ONEBIT_LLAMA_INPROC=ON — llama/ggml (CPU) linked into 1bit; HRX is not (engine#3848)")
+else()
+    target_sources(onebit PRIVATE app/module_file.cpp app/llama_backends_disabled.cpp)
 endif()
 
 # engine#3848 item 1 and engine#3864 build against ONE ggml, and it has to be the fork's.

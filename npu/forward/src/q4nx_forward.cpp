@@ -3082,16 +3082,16 @@ bool Q4nxNpuForward::gdn_layer(int l, const std::vector<float>& xn,
         dmp("b", bh.data(), NVH);
         dmp("core", core.data(), (int)core.size());
     }
-    if (const char* dd = getenv("NPU_INFER_DUMP_DIR")) {
-        char path[4096];
-        std::snprintf(path, sizeof path, "%s/L%d_gdn_z.f32", dd, l);
-        onebit::npu::write_residual_dump(path, z.data(), VD, nullptr);
-        std::snprintf(path, sizeof path, "%s/L%d_gdn_core.f32", dd, l);
-        onebit::npu::write_residual_dump(path, core.data(), core.size(), nullptr);
-        std::snprintf(path, sizeof path, "%s/L%d_gdn_co.f32", dd, l);
-        onebit::npu::write_residual_dump(path, co.data(), CD, nullptr);
-        std::snprintf(path, sizeof path, "%s/L%d_gdn_qkv.f32", dd, l);
-        onebit::npu::write_residual_dump(path, qkv.data(), CD, nullptr);
+    if (activation_sink_) {
+        char leaf[96];
+        std::snprintf(leaf, sizeof leaf, "L%d_gdn_z.f32", l);
+        activation_sink_(leaf, z.data(), VD);
+        std::snprintf(leaf, sizeof leaf, "L%d_gdn_core.f32", l);
+        activation_sink_(leaf, core.data(), core.size());
+        std::snprintf(leaf, sizeof leaf, "L%d_gdn_co.f32", l);
+        activation_sink_(leaf, co.data(), CD);
+        std::snprintf(leaf, sizeof leaf, "L%d_gdn_qkv.f32", l);
+        activation_sink_(leaf, qkv.data(), CD);
     }
     {
         const Q4nxDesignGeom* g = &designs_[i_o];
@@ -5042,7 +5042,7 @@ bool Q4nxNpuForward::step_batch_impl(const std::vector<int>& tokens, int start_p
     // Qwen4 has its own multi-stream residual. Keep the serial path for dumps,
     // single-step diagnostics and unsupported modes, including multi-user caches.
     if (sem_.qwen4 && hc_ > 0 && q4nx_qwen4_hc_on() && M > 1 && !rows_slot_ && !inject_embeds_ &&
-        !verify_open_ && !getenv("NPU_NO_BATCH") && !getenv("NPU_INFER_DUMP_DIR") &&
+        !verify_open_ && !getenv("NPU_NO_BATCH") && !activation_sink_ &&
         !getenv("Q4NX_QWEN4_TRACE") && !getenv("NPU_INFER_NANCHECK"))
         return prefill_qwen4(tokens, start_pos, logits);
 

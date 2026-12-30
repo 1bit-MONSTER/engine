@@ -414,7 +414,7 @@ evaluation still run per token. Ordinary prefill evaluates the LM head for the f
 position only. The all-row API requests logits for every position.
 
 The path accepts one sequence of token IDs. Single tokens, open speculative verification
-sessions, and runs with `NPU_NO_BATCH`, `NPU_INFER_DUMP_DIR`, `NPU_INFER_NANCHECK`, or
+sessions, an installed activation sink, and runs with `NPU_NO_BATCH`, `NPU_INFER_NANCHECK`, or
 `Q4NX_QWEN4_TRACE` use serial stepping. Multi-user and precomputed embedding calls
 retain the existing refusal. Set `NPU_BATCH_DBG=1` to see which path ran.
 
@@ -430,6 +430,10 @@ profile. The profiler counts one-row launches as decode and multi-row launches
 as prefill. Its token counter counts decode steps. The separate Qwen4 prefill
 line gives the number of prompt rows. An M=16 batch can use the narrow decode design. Use more than 16
 tokens and `NPU_PREFILL_SPLIT=0` to exercise an available wide design.
+
+The host regression executable installs an activation sink when `NPU_INFER_DUMP_DIR` is set.
+The Qwen4 forward passes each named array to that sink synchronously.
+
 ## 15. Checkpoint compatibility checks (2026-12-30)
 
 - **UD-Q4_K_XL.** Pass the first of the two GGUF shards to

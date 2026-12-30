@@ -47,10 +47,10 @@ bool Q4nxNpuForward::step_impl_qwen4(int token, int pos, std::vector<float>& log
 
     std::vector<float> x((size_t)H, 0.0f);
     for (int k = 0; k < H; k++) x[(size_t)k] = embed_at(token, k) * embed_scale_;
-    if (const char* dd = getenv("NPU_INFER_DUMP_DIR")) {
-        char path[4096];
-        std::snprintf(path, sizeof path, "%s/embed_t%d.f32", dd, pos);
-        onebit::npu::write_residual_dump(path, x.data(), H, nullptr);
+    if (activation_sink_) {
+        char leaf[96];
+        std::snprintf(leaf, sizeof leaf, "embed_t%d.f32", pos);
+        activation_sink_(leaf, x.data(), H);
     }
     std::vector<float> res((size_t)NC * H);
     for (int s = 0; s < NC; s++)
@@ -64,17 +64,17 @@ bool Q4nxNpuForward::step_impl_qwen4(int token, int pos, std::vector<float>& log
         const int lt = (l < sem_.n_layer_types) ? sem_.layer_types[l] : (int)Q4NX_LAYER_FULL;
         const bool linear = (lin_kd_ > 0) && (lt == (int)Q4NX_LAYER_LINEAR);
 
-        if (const char* dd = getenv("NPU_INFER_DUMP_DIR")) {
-            char path[4096];
-            std::snprintf(path, sizeof path, "%s/L%d_in_t%d.f32", dd, l, pos);
-            onebit::npu::write_residual_dump(path, res.data(), res.size(), nullptr);
+        if (activation_sink_) {
+            char leaf[96];
+            std::snprintf(leaf, sizeof leaf, "L%d_in_t%d.f32", l, pos);
+            activation_sink_(leaf, res.data(), res.size());
         }
         // PLE: the n-gram hash embedding is added to the streams before the layer's attn mixer.
         if (!ple_add(l, token, pos, res)) return false;
-        if (const char* dd = getenv("NPU_INFER_DUMP_DIR")) {
-            char path[4096];
-            std::snprintf(path, sizeof path, "%s/L%d_ple_t%d.f32", dd, l, pos);
-            onebit::npu::write_residual_dump(path, res.data(), res.size(), nullptr);
+        if (activation_sink_) {
+            char leaf[96];
+            std::snprintf(leaf, sizeof leaf, "L%d_ple_t%d.f32", l, pos);
+            activation_sink_(leaf, res.data(), res.size());
         }
 
         // ---- attention sub-layer ----
@@ -85,14 +85,14 @@ bool Q4nxNpuForward::step_impl_qwen4(int token, int pos, std::vector<float>& log
         } else {
             if (!qsa_step(l, mixed, pos, o)) return false;
         }
-        if (const char* dd = getenv("NPU_INFER_DUMP_DIR")) {
-            char path[4096];
-            std::snprintf(path, sizeof path, "%s/L%d_mixed_a_t%d.f32", dd, l, pos);
-            onebit::npu::write_residual_dump(path, mixed.data(), H, nullptr);
-            std::snprintf(path, sizeof path, "%s/L%d_o_a_t%d.f32", dd, l, pos);
-            onebit::npu::write_residual_dump(path, o.data(), H, nullptr);
-            std::snprintf(path, sizeof path, "%s/L%d_inj_a_t%d.f32", dd, l, pos);
-            onebit::npu::write_residual_dump(path, inject.data(), NC, nullptr);
+        if (activation_sink_) {
+            char leaf[96];
+            std::snprintf(leaf, sizeof leaf, "L%d_mixed_a_t%d.f32", l, pos);
+            activation_sink_(leaf, mixed.data(), H);
+            std::snprintf(leaf, sizeof leaf, "L%d_o_a_t%d.f32", l, pos);
+            activation_sink_(leaf, o.data(), H);
+            std::snprintf(leaf, sizeof leaf, "L%d_inj_a_t%d.f32", l, pos);
+            activation_sink_(leaf, inject.data(), NC);
         }
         q4nx::hc_combine(res.data(), NC, H, o.data(), inject.data());
 
@@ -125,15 +125,15 @@ bool Q4nxNpuForward::step_impl_qwen4(int token, int pos, std::vector<float>& log
                     l, std::sqrt(sd / H), std::sqrt(sm / H), std::sqrt(ss / (NC * H)), bad);
         }
 
-        if (const char* dd = getenv("NPU_INFER_DUMP_DIR")) {
+        if (activation_sink_) {
             // one file per (layer, token): layer_<l>_t<pos>.f32 = stream mean of the post-FFN residual
             std::vector<float> mean((size_t)H);
             q4nx_stream_mean(res, NC, H, mean);
-            char path[4096];
-            std::snprintf(path, sizeof path, "%s/layer_%02d_out_t%d.f32", dd, l, pos);
-            onebit::npu::write_residual_dump(path, mean.data(), H, nullptr);
-            std::snprintf(path, sizeof path, "%s/layer_%02d_hc_t%d.f32", dd, l, pos);
-            onebit::npu::write_residual_dump(path, res.data(), (size_t)NC * H, nullptr);
+            char leaf[96];
+            std::snprintf(leaf, sizeof leaf, "layer_%02d_out_t%d.f32", l, pos);
+            activation_sink_(leaf, mean.data(), H);
+            std::snprintf(leaf, sizeof leaf, "layer_%02d_hc_t%d.f32", l, pos);
+            activation_sink_(leaf, res.data(), (size_t)NC * H);
         }
 
         if (getenv("NPU_INFER_NANCHECK")) {
@@ -155,12 +155,12 @@ bool Q4nxNpuForward::step_impl_qwen4(int token, int pos, std::vector<float>& log
         xd_->note_token();
         if (getenv("NPU_PROFILE_TOKEN")) xd_->dump_profile();
     }
-    if (const char* dd = getenv("NPU_INFER_DUMP_DIR")) {
-        char path[4096];
-        std::snprintf(path, sizeof path, "%s/head_in_t%d.f32", dd, pos);
-        onebit::npu::write_residual_dump(path, x.data(), H, nullptr);
-        std::snprintf(path, sizeof path, "%s/logits_t%d.f32", dd, pos);
-        onebit::npu::write_residual_dump(path, logits.data(), logits.size(), nullptr);
+    if (activation_sink_) {
+        char leaf[96];
+        std::snprintf(leaf, sizeof leaf, "head_in_t%d.f32", pos);
+        activation_sink_(leaf, x.data(), H);
+        std::snprintf(leaf, sizeof leaf, "logits_t%d.f32", pos);
+        activation_sink_(leaf, logits.data(), logits.size());
     }
     return true;
 }

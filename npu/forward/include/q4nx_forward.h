@@ -33,6 +33,7 @@
 #ifndef NPU_INFER_Q4NX_FORWARD_H
 #define NPU_INFER_Q4NX_FORWARD_H
 
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -243,6 +244,11 @@ public:
     // One norm earlier: the last row's residual before the final RMSNorm.  The MTP drafter takes one of the
     // two as its hidden input; which one it wants is measured, not assumed.
     const std::vector<float>& last_residual() const { return last_residual_; }
+    // Explicit, synchronous trace sink for the host regression harness. The
+    // forward supplies a fixed leaf name and a borrowed view of the activation.
+    using ActivationSink = std::function<void(const char*, const float*, size_t)>;
+    void set_activation_sink(const ActivationSink& sink) { activation_sink_ = sink; }
+
     // Qwen4 HC lane only: the PLE signed-sqrt gate scalar of each HC stream at the last PLE add,
     // [hc] wide in stream order (0 at any position that did not run a PLE layer).
     const std::vector<float>& last_ple_gate() const { return last_ple_gate_; }
@@ -287,6 +293,7 @@ private:
     bool load_norms();
     std::vector<float> last_hidden_;  // last_hidden(): the post-final-norm state of the last position
     std::vector<float> last_residual_;  // and one norm earlier: the raw residual of the last position
+    ActivationSink activation_sink_;
     std::vector<float> last_ple_gate_;  // Qwen4 PLE gate values of the last PLE add [hc]
     long                full_accepts_kept_ = 0;   // commit_verify_rows(): see full_accepts_kept()
     std::vector<int>    tap_layers_;           // engine#1780: set_layer_taps()

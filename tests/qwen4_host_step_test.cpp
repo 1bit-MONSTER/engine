@@ -42,6 +42,16 @@ int main(int argc, char** argv) {
         std::printf("FAIL: init_host: %s\n", fwd.last_error());
         return 1;
     }
+    bool dump_ok = true;
+    if (const char* dir_out = std::getenv("NPU_INFER_DUMP_DIR"); dir_out && *dir_out) {
+        fwd.set_activation_sink([root = std::string(dir_out), &dump_ok](const char* leaf, const float* data, size_t n) {
+            std::string error;
+            if (!onebit::npu::write_residual_dump((root + "/" + leaf).c_str(), data, n, &error)) {
+                std::fprintf(stderr, "FAIL: %s\n", error.c_str());
+                dump_ok = false;
+            }
+        });
+    }
     std::vector<int> toks;
     if (argc > 1) {
         const char* s = argv[1];
@@ -84,5 +94,5 @@ int main(int argc, char** argv) {
         }
         std::fflush(stdout);
     }
-    return 0;
+    return dump_ok ? 0 : 1;
 }

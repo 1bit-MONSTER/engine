@@ -3517,7 +3517,9 @@ bool Q4nxNpuForward::gdn_layer_batch(int l, const std::vector<float>& xn, int M,
         const float inv = 1.0f / sqrtf(ss / (float)VHD + sem_.eps);
         for (int vd = 0; vd < VHD; vd++) {
             const float zz = zv[vd];
-            crow[vd] = crow[vd] * inv * gdn_small_[(size_t)l].norm[vd] * (zz / (1.0f + expf(-zz)));
+            // Match gdn_layer: Qwen4 uses sigmoid(z), Qwen3.5 uses SiLU(z).
+            const float gate = (sem_.qwen4 ? 1.0f : zz) / (1.0f + expf(-zz));
+            crow[vd] = crow[vd] * inv * gdn_small_[(size_t)l].norm[vd] * gate;
         }
     };
     // Never take the whole box.  The forward also needs a core for the array's submit thread and the serve
@@ -5036,6 +5038,13 @@ bool Q4nxNpuForward::step_batch_impl(const std::vector<int>& tokens, int start_p
     // engine#2689: a step_users() pass owns kcache_/vcache_ (it swaps each slot in), so it must not clear anything:
     // its slots start empty and continue from the positions they are given.
     if (start_pos == 0 && rows_slot_ == nullptr) reset();
+
+    // Qwen4 has its own multi-stream residual. Keep the serial path for dumps,
+    // single-step diagnostics and unsupported modes, including multi-user caches.
+    if (sem_.qwen4 && hc_ > 0 && q4nx_qwen4_hc_on() && M > 1 && !rows_slot_ && !inject_embeds_ &&
+        !verify_open_ && !getenv("NPU_NO_BATCH") && !getenv("NPU_INFER_DUMP_DIR") &&
+        !getenv("Q4NX_QWEN4_TRACE") && !getenv("NPU_INFER_NANCHECK"))
+        return prefill_qwen4(tokens, start_pos, logits);
 
     // Anything the batched body does not model falls back to per-token step():
     // MLA/MoE, GDN linear attention, Gemma4 (PLE + per-layer-type attention widths

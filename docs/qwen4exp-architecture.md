@@ -406,3 +406,31 @@ logits-cosine floor (>= 0.95) is the gate the regression pins.
 Open: greedy 64 on the HF snapshot column (no HF runner on the box: the 33-safetensors snapshot
 is there but the lane has no torch/HF path), UD-Q4_K_XL pack (no packer run for a non-CIRU
 GGUF yet), FastFlowLM NPU2 pack (not on box), MTP/loop adapter (not in this port).
+
+## 14. Layer-major text prefill
+
+The M=16 result in §13 measured the original serial fallback. The HC lane now groups
+GDN QKV, Z and output projections and QSA QKV and output projections across prompt
+rows. Each group uses the existing row launcher and its device-specific capacity
+limits. HC streams live in chunks of at most 128 rows. PLE histories, GDN recurrence,
+and QSA key pooling and selection advance in causal order. MoE routing and expert
+evaluation still run per token. Ordinary prefill evaluates the LM head for the final
+position only. The all-row API requests logits for every position.
+
+The path accepts one sequence of token IDs. Single tokens, open speculative verification
+sessions, and runs with `NPU_NO_BATCH`, `NPU_INFER_DUMP_DIR`, `NPU_INFER_NANCHECK`, or
+`Q4NX_QWEN4_TRACE` use serial stepping. Multi-user and precomputed embedding calls
+retain the existing refusal. Set `NPU_BATCH_DBG=1` to see which path ran.
+
+With a Qwen4 HC model directory in `ONEBIT_TEST_Q4NX`, run the host test with
+`ctest --test-dir build -R '^qwen4_batch$' --output-on-failure`. It compares
+16 hidden rows, final logits, PLE gates, both logits rows of a continuation,
+and a subsequent decode against a fresh serial pass. A serial fallback cannot
+pass because it produces no batched hidden rows.
+
+For device qualification, compare a fixed token sequence with and without
+`NPU_NO_BATCH=1` in separate processes. Check both the output and the launch
+profile. The profiler counts one-row launches as decode and multi-row launches
+as prefill. Its token counter counts decode steps. The separate Qwen4 prefill
+line gives the number of prompt rows. An M=16 batch can use the narrow decode design. Use more than 16
+tokens and `NPU_PREFILL_SPLIT=0` to exercise an available wide design.

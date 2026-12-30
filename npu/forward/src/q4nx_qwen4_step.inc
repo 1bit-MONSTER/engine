@@ -31,7 +31,7 @@
 // Limits named for later (the reference has more): the MTP head (blk.40.nextn.*) is not run;
 // the PLE n-gram table must be in the container (model.per_layer_token_embd.weight), a sidecar
 // is refused by load_ple_weights; the QSA indexer requires the class's single-sequence KV cache
-// to be sequential (qsa_step checks this), so a batch/prefill pass still goes through step_impl.
+// to be sequential (qsa_step checks this), so prefill updates it in position order.
 
 bool Q4nxNpuForward::step_impl_qwen4(int token, int pos, std::vector<float>& logits) {
     if (!ready_ || !xd_) { err_ = "not initialised"; return false; }
@@ -147,6 +147,27 @@ bool Q4nxNpuForward::step_impl_qwen4(int token, int pos, std::vector<float>& log
     }
 
     // ---- head: the head mixer reduces the streams to one [H] vector (this IS the output norm) ----
+    qwen4_head_mix(res, x);
+    last_hidden_ = x;
+    last_residual_ = x;
+    if (!run_lm_head(x, logits)) return false;
+    if (xd_->profiling()) {
+        xd_->note_token();
+        if (getenv("NPU_PROFILE_TOKEN")) xd_->dump_profile();
+    }
+    if (const char* dd = getenv("NPU_INFER_DUMP_DIR")) {
+        char path[4096];
+        std::snprintf(path, sizeof path, "%s/head_in_t%d.f32", dd, pos);
+        onebit::npu::write_residual_dump(path, x.data(), H, nullptr);
+        std::snprintf(path, sizeof path, "%s/logits_t%d.f32", dd, pos);
+        onebit::npu::write_residual_dump(path, logits.data(), logits.size(), nullptr);
+    }
+    return true;
+}
+
+void Q4nxNpuForward::qwen4_head_mix(const std::vector<float>& res, std::vector<float>& x) const {
+    const int H = (int)c_.H, NC = hc_;
+    x.resize(H);
     if (hc_head_.norm.empty() || hc_head_.down.empty() || hc_head_.up.empty()) {
         q4nx_stream_mean(res, NC, H, x);
     } else {
@@ -155,14 +176,88 @@ bool Q4nxNpuForward::step_impl_qwen4(int token, int pos, std::vector<float>& log
                      hc_head_.down.data(), hc_head_.up.data(), hc_head_.inject.data(),
                      x.data(), inj.data());
     }
-    last_residual_ = x;
-    if (!run_lm_head(x, logits)) return false;
-    if (const char* dd = getenv("NPU_INFER_DUMP_DIR")) {
-        char path[4096];
-        std::snprintf(path, sizeof path, "%s/head_in_t%d.f32", dd, pos);
-        onebit::npu::write_residual_dump(path, x.data(), H, nullptr);
-        std::snprintf(path, sizeof path, "%s/logits_t%d.f32", dd, pos);
-        onebit::npu::write_residual_dump(path, logits.data(), logits.size(), nullptr);
+}
+
+// Single sequence, layer-major. The three GDN projections and both QSA projections
+// use the same M-row launch path as the other architectures. PLE, the QSA indexer
+// and GDN recurrence must consume each layer's tokens in position order. Routing
+// and the per-expert FFN still run one token at a time.
+bool Q4nxNpuForward::prefill_qwen4(const std::vector<int>& tokens, int start_pos,
+                                   std::vector<float>& logits) {
+    const int H = (int)c_.H, M = (int)tokens.size();
+    if (start_pos < 0 || start_pos > INT_MAX - M || !xd_ || hc_w_.size() != (size_t)c_.NL) {
+        err_ = "qwen4 prefill: invalid position or unloaded HC weights";
+        return false;
+    }
+    if (getenv("NPU_BATCH_DBG"))
+        std::fprintf(stderr, "[batch] qwen4 M=%d start=%d layer-major GDN/QSA projections host_gemm=%d\n",
+                     M, start_pos, (int)host_gemm_);
+    last_hidden_rows_.resize((size_t)M * H);
+
+    // Bound HC and recurrence scratch even for a multi-thousand-token prompt.
+    // npu_gemm_rows further blocks launches to the target's BO capacity.
+    for (int base = 0; base < M; ) {
+        const int rows = std::min(128, M - base);
+        std::vector<std::vector<float>> res(rows, std::vector<float>((size_t)hc_ * H));
+        std::vector<std::vector<float>> inject(rows);
+        std::vector<float> inputs((size_t)rows * H), outputs, mixed, d;
+        for (int m = 0; m < rows; ++m) {
+            for (int k = 0; k < H; ++k)
+                res[m][k] = embed_at(tokens[base + m], k) * embed_scale_;
+            for (int stream = 1; stream < hc_; ++stream)
+                std::copy_n(res[m].data(), H, res[m].data() + (size_t)stream * H);
+        }
+        for (int l = 0; l < (int)c_.NL; ++l) {
+            cur_layer_ = l;
+            if (!load_layer(l)) return false;
+            for (int m = 0; m < rows; ++m) {
+                if (!ple_add(l, tokens[base + m], start_pos + base + m, res[m]) ||
+                    !hc_mix_layer(l, false, res[m], mixed, inject[m])) return false;
+                std::copy_n(mixed.data(), H, inputs.data() + (size_t)m * H);
+            }
+            const bool linear = lin_kd_ > 0 && l < sem_.n_layer_types && sem_.layer_types[l] == Q4NX_LAYER_LINEAR;
+            int stride = H;
+            if (linear) {
+                if (!gdn_layer_batch(l, inputs, rows, outputs) || !err_.empty()) return false;
+                stride = designs_[idx_of(Q4NX_DESIGN_O)].N;
+            } else if (!qsa_step(l, inputs, start_pos + base, outputs, rows)) {
+                return false;
+            }
+            if (stride < H || outputs.size() < (size_t)rows * stride) {
+                err_ = "qwen4 prefill: short attention output";
+                return false;
+            }
+            for (int m = 0; m < rows; ++m) {
+                q4nx::hc_combine(res[m].data(), hc_, H, outputs.data() + (size_t)m * stride, inject[m].data());
+                if (!hc_mix_layer(l, true, res[m], mixed, inject[m])) {
+                    q4nx_stream_mean(res[m], hc_, H, mixed);
+                    inject[m].assign(hc_, 0.0f);
+                }
+                d.assign(H, 0.0f);
+                const bool moe = n_expert_ > 0 && l >= leading_dense_ && !mla_;
+                if (!(moe ? moe_mlp(l, mixed, d) : dense_mlp(l, mixed, d))) return false;
+                q4nx::hc_combine(res[m].data(), hc_, H, d.data(), inject[m].data());
+            }
+        }
+        for (int m = 0; m < rows; ++m) {
+            qwen4_head_mix(res[m], mixed);
+            std::copy_n(mixed.data(), H, last_hidden_rows_.data() + (size_t)(base + m) * H);
+        }
+        base += rows;
+    }
+    last_hidden_.assign(last_hidden_rows_.end() - H, last_hidden_rows_.end());
+    last_residual_ = last_hidden_;
+    if (batch_all_out_) {
+        if (!run_lm_head_rows(last_hidden_rows_, M, *batch_all_out_)) return false;
+        logits.assign(batch_all_out_->end() - c_.NV, batch_all_out_->end());
+    } else if (!run_lm_head(last_hidden_, logits)) {
+        return false;
+    }
+    if (xd_->profiling()) {
+        // The target's token count measures decode. Label prompt rows separately
+        // and flush the tail that falls between the periodic 100-launch dumps.
+        std::fprintf(stderr, "[prof] qwen4 prefill rows=%d start=%d\n", M, start_pos);
+        xd_->dump_profile();
     }
     return true;
 }

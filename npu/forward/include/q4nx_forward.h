@@ -340,9 +340,11 @@ private:
     bool hc_mix_layer(int l, bool ffn, const std::vector<float>& res,
                       std::vector<float>& mixed, std::vector<float>& inject);
     bool load_qsa_weights();
-    bool qsa_step(int l, const std::vector<float>& xn, int pos, std::vector<float>& out);
+    bool qsa_step(int l, const std::vector<float>& xn, int pos, std::vector<float>& out, int rows = 1);
     bool load_ple_weights();
     bool ple_add(int l, int token, int pos, std::vector<float>& res);
+    bool prefill_qwen4(const std::vector<int>& tokens, int start_pos, std::vector<float>& logits);
+    void qwen4_head_mix(const std::vector<float>& res, std::vector<float>& x) const;
     bool step_impl_qwen4(int token, int pos, std::vector<float>& logits);
     // NPU_INFER_HOST_GEMM=i8 (engine#1808): the host arm accumulates int8 x int4 in EXACT int32, which is
     // the only arm a kernel family can be bit-exact against -- f32 cannot match an int8 device by

@@ -106,6 +106,18 @@
     }
    }
   },
+  "1bit-MONSTER/Inkling-2-Mini-MXFP8-experts": {
+   "commit": "a9955dddd10125865cbd76a720d9530c6be89ab4",
+   "files": {
+    "Inkling-2-Mini-MXFP8-experts.safetensors": {
+     "lfs": true,
+     "oid": "3ef844b57270b474d15377aff110778f89a69db452bf7644198250adc8688367",
+     "size": 4204267656
+    }
+   },
+   "pinned": "2026-11-27",
+   "used_for": "the Loom route's native card (1bit-MONSTER/Inkling-2-Mini-NVFP4-MXFP8-loom @ d5c97f95): layers 20-23's 16 routed-expert tensors as Thinking Machines published them (MXFP8), byte-identical to thinkingmachines/Inkling-2-Mini@b85c3cfa; the card binds it beside the unsloth GGUF (origin @mxfp8)"
+  },
   "1bit-MONSTER/LFM2.5-2.6B-GGUF": {
    "commit": "91413b8646fe4e10b3de163d36d44fd476c3e943",
    "pinned": "2026-11-05",
@@ -1779,6 +1791,27 @@
     }
    }
   },
+  "Qwen/Qwen3-VL-8B-Instruct-GGUF": {
+   "commit": "f982a07559d4a2f6c8744d840bf6fccab30eea96",
+   "files": {
+    "Qwen3VL-8B-Instruct-Q4_K_M.gguf": {
+     "lfs": true,
+     "oid": "67d1659bfe71b89d50b45a4ad1a9e5b997e5bb16ce5da66a6a6167abd569e9e2",
+     "size": 5027784800,
+     "template_sha256": "3636d0f0bd6bef02654cdffdc447b79cb2cef8ab02cc75267345946291a489e4"
+    },
+    "mmproj-Qwen3VL-8B-Instruct-F16.gguf": {
+     "lfs": true,
+     "oid": "ca524100ebf825c9a870db1c580d03879e0da0ab2541697e2458e64891cf9d38",
+     "size": 1159029824,
+     "template_sha256": null
+    }
+   },
+   "pinned": "2026-12-05",
+   "used_for": [
+    "loom route qwen3-vl-8b-instruct-q4_k_m (engine#3741), Lemonade catalogue Qwen3-VL-8B-Instruct-GGUF"
+   ]
+  },
   "RichardErkhov/Qwen_-_Qwen1.5-MoE-A2.7B-Chat-gguf": {
    "commit": "947580e7b3904cd4081810d0efec4520a75609c7",
    "pinned": "2026-11-05",
@@ -1863,40 +1896,6 @@
      "size": 1789239136,
      "lfs": true,
      "template_sha256": null
-    }
-   }
-  },
-  "unsloth/Qwen4-35B-A3B-GGUF": {
-   "commit": "252c8a4e6592fd0e6e9a603f0230eb55eddcbe5c",
-   "pinned": "2026-12-08",
-   "used_for": [
-    "loom-community route loom-fun-qwen4-35b-a3b-ud-q4_k_xl: checkpoint (both shards), mmproj and MTP head of the community card, which the route reaches through 1bit-MONSTER/Qwen4-35B-A3B-UD-Q4_K_XL-loom (engine#3840, engine#4018)",
-    "bumped from 85a51187 with the re-gate that moved the route: unsloth re-uploaded two of the four files at 252c8a4e with new content at identical sizes -- MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf (397b01d27efe -> 09ee7bbed8eb, the retrained head, +15.2 points of draft acceptance in engine#3998) and UD-Q4_K_XL/...-00001-of-00002.gguf (c70ce391c1a6 -> df7f699db92f) -- and left part 2 (419b9385) and mmproj (db3ccef7) alone. The GGUF's chat template is unchanged (50383841, read back from the gate's own renderer). The loom-fun card at facdd82c and the gate evidence recorded against it stay on the older bytes, which is why this pin moves only now."
-   ],
-   "files": {
-    "UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf": {
-     "oid": "df7f699db92f4950ec820c89925eb40d912ea6a4c3f0388610b37ffe8a9421e6",
-     "size": 24719106144,
-     "lfs": true,
-     "template_sha256": "50383841da44f207c2963a785171af043576cd160e905140878537cf72dd4e78"
-    },
-    "UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00002-of-00002.gguf": {
-     "oid": "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4",
-     "size": 11520258240,
-     "lfs": true,
-     "template_sha256": null
-    },
-    "mmproj-BF16.gguf": {
-     "oid": "db3ccef727493272bd338ca87a3e186caaf5fe442118de1c561f7e07ac15a70e",
-     "size": 902822144,
-     "lfs": true,
-     "template_sha256": null
-    },
-    "MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf": {
-     "oid": "09ee7bbed8eb6e8108c4d5eadbfb34f24e899a74ebae65a6675e7b0d660d7cf6",
-     "size": 2006805984,
-     "lfs": true,
-     "template_sha256": "50383841da44f207c2963a785171af043576cd160e905140878537cf72dd4e78"
     }
    }
   },
@@ -2580,6 +2579,30 @@
     }
    }
   },
+  "unsloth/Inkling-2-Mini-GGUF": {
+   "commit": "8078d149286eec7193795413b9e0643da6d11fa1",
+   "files": {
+    "Inkling-2-Mini-UD-Q4_K_XL.gguf": {
+     "oid": "e64276656f072e9b2197a61723667cbdb71da66a716ffd966e572c21088f3cd3",
+     "size": 17629760736,
+     "lfs": true,
+     "template_sha256": "53a9035f3255945704b5857657cfb00c1165090c0641c4f782a0cbf268cc16dc"
+    },
+    "Mainline_Support/Inkling-2-Mini-UD-Q4_K_XL.gguf_file": {
+     "lfs": true,
+     "oid": "e64276656f072e9b2197a61723667cbdb71da66a716ffd966e572c21088f3cd3",
+     "size": 17629760736,
+     "template_sha256": "888adccbcc91e7b9a53190dfc58afd2b6d23639021d22e25d3f5de3459cb3be5"
+    },
+    "dspark-Inkling-2-Mini-Q8_0_Old.gguf": {
+     "lfs": true,
+     "oid": "2ec78510da837e8fc3be54a14757a0c5fbd2d8d9e85a0d92853fafdf674f3773",
+     "size": 402278560
+    }
+   },
+   "pinned": "2026-11-24",
+   "used_for": "the Loom route (card 1bit-MONSTER/Inkling-2-Mini-NVFP4-MXFP8-loom @ d5c97f95 reads the mainline layout, which unsloth's root name holds since head 8078d149) at draft_depth 3 with the model's own DSpark drafter (dspark-Inkling-2-Mini-Q8_0_Old.gguf, 2ec78510; the head also carries the newer mainline-format drafter, which the card does not bind), and the CPU arbiter (the same model bytes under Mainline_Support/)"
+  },
   "unsloth/Qwen3-0.6B-GGUF": {
    "commit": "50968a4468ef4233ed78cd7c3de230dd1d61a56b",
    "pinned": "2026-11-05",
@@ -2716,6 +2739,27 @@
     }
    }
   },
+  "unsloth/Qwen3.5-9B-GGUF": {
+   "commit": "3885219b6810b007914f3a7950a8d1b469d598a5",
+   "files": {
+    "Qwen3.5-9B-UD-Q4_K_XL.gguf": {
+     "lfs": true,
+     "oid": "6f5d30666c2d8ae16a306e616d95341dcf3cc46810df84d7e6f5a7d1e4c1b293",
+     "size": 5966095584,
+     "template_sha256": "7f0e529032c25183bcd66c7f238da2d377f43be754a94e2725a58c4e16d2ed67"
+    },
+    "mmproj-F16.gguf": {
+     "lfs": true,
+     "oid": "f70dc3509053962b0d0d3ee8a7eacebf5d60aa560cad78254ae8698516ae029f",
+     "size": 918166080,
+     "template_sha256": null
+    }
+   },
+   "pinned": "2026-12-05",
+   "used_for": [
+    "loom route qwen3.5-9b-ud-q4_k_xl (engine#3741), Lemonade catalogue Qwen3.5-9B-GGUF"
+   ]
+  },
   "unsloth/Qwen3.8-27B-GGUF": {
    "commit": "4af51b3542f775b0a8e4b310bfb3f17e01c306c9",
    "pinned": "2026-11-12",
@@ -2772,6 +2816,40 @@
     "UD-Q4_K_XL/Qwen3.8-Flash-Next-UD-Q4_K_XL-00004-of-00004.gguf": {
      "oid": "5de8b5dbf89409acc39468decafd4a4a95b13c29d88a14b0356107897829ec36",
      "size": 28800138432,
+     "lfs": true,
+     "template_sha256": null
+    }
+   }
+  },
+  "unsloth/Qwen4-35B-A3B-GGUF": {
+   "commit": "e1bd2361e113c6445bcacb4f1f9c8b99e46a2dda",
+   "pinned": "2026-12-30",
+   "used_for": [
+    "loom-community route loom-fun-qwen4-35b-a3b-ud-q4_k_xl: checkpoint (both shards), mmproj and MTP head of the community card, which the route reaches through 1bit-MONSTER/Qwen4-35B-A3B-UD-Q4_K_XL-loom (engine#3840, engine#4018)",
+    "bumped from 85a51187 with the re-gate that moved the route: unsloth re-uploaded two of the four files at 252c8a4e with new content at identical sizes -- MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf (397b01d27efe -> 09ee7bbed8eb, the retrained head, +15.2 points of draft acceptance in engine#3998) and UD-Q4_K_XL/...-00001-of-00002.gguf (c70ce391c1a6 -> df7f699db92f) -- and left part 2 (419b9385) and mmproj (db3ccef7) alone. The GGUF's chat template is unchanged (50383841, read back from the gate's own renderer). The loom-fun card at facdd82c and the gate evidence recorded against it stay on the older bytes, which is why this pin moves only now."
+   ],
+   "files": {
+    "MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf": {
+     "oid": "09ee7bbed8eb6e8108c4d5eadbfb34f24e899a74ebae65a6675e7b0d660d7cf6",
+     "size": 2006805984,
+     "lfs": true,
+     "template_sha256": "50383841da44f207c2963a785171af043576cd160e905140878537cf72dd4e78"
+    },
+    "UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf": {
+     "oid": "a890a0e126b81d9718d67d35f848c6e92d63d25e34984d4d2d663cedb40fd9ce",
+     "size": 25096552544,
+     "lfs": true,
+     "template_sha256": "50383841da44f207c2963a785171af043576cd160e905140878537cf72dd4e78"
+    },
+    "UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00002-of-00002.gguf": {
+     "oid": "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4",
+     "size": 11520258240,
+     "lfs": true,
+     "template_sha256": null
+    },
+    "mmproj-BF16.gguf": {
+     "oid": "db3ccef727493272bd338ca87a3e186caaf5fe442118de1c561f7e07ac15a70e",
+     "size": 902822144,
      "lfs": true,
      "template_sha256": null
     }
@@ -2870,84 +2948,6 @@
      "template_sha256": "70da0d2348e40aaf8dad05f04a316835fd10547bd7e3392ce337e4c79ba91c01"
     }
    }
-  },
-  "unsloth/Inkling-2-Mini-GGUF": {
-   "commit": "8078d149286eec7193795413b9e0643da6d11fa1",
-   "files": {
-    "Inkling-2-Mini-UD-Q4_K_XL.gguf": {
-     "oid": "e64276656f072e9b2197a61723667cbdb71da66a716ffd966e572c21088f3cd3",
-     "size": 17629760736,
-     "lfs": true,
-     "template_sha256": "53a9035f3255945704b5857657cfb00c1165090c0641c4f782a0cbf268cc16dc"
-    },
-    "Mainline_Support/Inkling-2-Mini-UD-Q4_K_XL.gguf_file": {
-     "lfs": true,
-     "oid": "e64276656f072e9b2197a61723667cbdb71da66a716ffd966e572c21088f3cd3",
-     "size": 17629760736,
-     "template_sha256": "888adccbcc91e7b9a53190dfc58afd2b6d23639021d22e25d3f5de3459cb3be5"
-    },
-    "dspark-Inkling-2-Mini-Q8_0_Old.gguf": {
-     "lfs": true,
-     "oid": "2ec78510da837e8fc3be54a14757a0c5fbd2d8d9e85a0d92853fafdf674f3773",
-     "size": 402278560
-    }
-   },
-   "pinned": "2026-11-24",
-   "used_for": "the Loom route (card 1bit-MONSTER/Inkling-2-Mini-NVFP4-MXFP8-loom @ d5c97f95 reads the mainline layout, which unsloth's root name holds since head 8078d149) at draft_depth 3 with the model's own DSpark drafter (dspark-Inkling-2-Mini-Q8_0_Old.gguf, 2ec78510; the head also carries the newer mainline-format drafter, which the card does not bind), and the CPU arbiter (the same model bytes under Mainline_Support/)"
-  },
-  "1bit-MONSTER/Inkling-2-Mini-MXFP8-experts": {
-   "commit": "a9955dddd10125865cbd76a720d9530c6be89ab4",
-   "files": {
-    "Inkling-2-Mini-MXFP8-experts.safetensors": {
-     "lfs": true,
-     "oid": "3ef844b57270b474d15377aff110778f89a69db452bf7644198250adc8688367",
-     "size": 4204267656
-    }
-   },
-   "pinned": "2026-11-27",
-   "used_for": "the Loom route's native card (1bit-MONSTER/Inkling-2-Mini-NVFP4-MXFP8-loom @ d5c97f95): layers 20-23's 16 routed-expert tensors as Thinking Machines published them (MXFP8), byte-identical to thinkingmachines/Inkling-2-Mini@b85c3cfa; the card binds it beside the unsloth GGUF (origin @mxfp8)"
-  },
-  "Qwen/Qwen3-VL-8B-Instruct-GGUF": {
-   "commit": "f982a07559d4a2f6c8744d840bf6fccab30eea96",
-   "files": {
-    "Qwen3VL-8B-Instruct-Q4_K_M.gguf": {
-     "lfs": true,
-     "oid": "67d1659bfe71b89d50b45a4ad1a9e5b997e5bb16ce5da66a6a6167abd569e9e2",
-     "size": 5027784800,
-     "template_sha256": "3636d0f0bd6bef02654cdffdc447b79cb2cef8ab02cc75267345946291a489e4"
-    },
-    "mmproj-Qwen3VL-8B-Instruct-F16.gguf": {
-     "lfs": true,
-     "oid": "ca524100ebf825c9a870db1c580d03879e0da0ab2541697e2458e64891cf9d38",
-     "size": 1159029824,
-     "template_sha256": null
-    }
-   },
-   "pinned": "2026-12-05",
-   "used_for": [
-    "loom route qwen3-vl-8b-instruct-q4_k_m (engine#3741), Lemonade catalogue Qwen3-VL-8B-Instruct-GGUF"
-   ]
-  },
-  "unsloth/Qwen3.5-9B-GGUF": {
-   "commit": "3885219b6810b007914f3a7950a8d1b469d598a5",
-   "files": {
-    "Qwen3.5-9B-UD-Q4_K_XL.gguf": {
-     "lfs": true,
-     "oid": "6f5d30666c2d8ae16a306e616d95341dcf3cc46810df84d7e6f5a7d1e4c1b293",
-     "size": 5966095584,
-     "template_sha256": "7f0e529032c25183bcd66c7f238da2d377f43be754a94e2725a58c4e16d2ed67"
-    },
-    "mmproj-F16.gguf": {
-     "lfs": true,
-     "oid": "f70dc3509053962b0d0d3ee8a7eacebf5d60aa560cad78254ae8698516ae029f",
-     "size": 918166080,
-     "template_sha256": null
-    }
-   },
-   "pinned": "2026-12-05",
-   "used_for": [
-    "loom route qwen3.5-9b-ud-q4_k_xl (engine#3741), Lemonade catalogue Qwen3.5-9B-GGUF"
-   ]
   }
  }
 }

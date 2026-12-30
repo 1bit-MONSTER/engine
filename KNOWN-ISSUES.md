@@ -52,32 +52,6 @@ recovers at queue level instead of escalating); one run is an anecdote; whether 
 was not tested (nothing else was on the GPU), and the `cwsr_enable=1` arm was not run. `release-check.sh` prints the
 loaded MES version on an `info  mes-fw` line (older than `0x96` on Strix Halo is called out).
 
-**2026-12-29 — systems check, arm 1 (2 of 2 PASS on strixhalo).** The #3626 wild-read repro was run on the shipped
-firmware with a SECOND process holding GPU queues: `companion` (a new HIP program,
-`/data/dev/cl-i679/systems3773/companion.hip`) allocates a 1 MiB buffer, creates a stream, submits a 1-element kernel
-and syncs it every 100 ms. Run under `box-hold both`, `amdgpu.cwsr_enable=0`, MES `0x96`, KIQ `0x75`. Both runs:
-one `[gfxhub] page fault`, one `MES failed to respond to msg=REMOVE_QUEUE`, then a **per-queue** reset
-(`reset compute queue (1:3:2)`), `Queues reset on process fault tid <fault pid>` (pasid 25153, then 25159),
-`[drm] device wedged, but no recovery needed`, **0 MODE2 lines**. The companion stayed alive and kept syncing
-after the fault (272 live syncs in run 1, 284 in run 2), and a clean `fault none` after the fault returned `no error`.
-Evidence: `/data/dev/cl-i679/systems3773/run-20261229T190458Z/` and `run-20261229T190537Z/` (`run.txt`, `klog-tail.txt`,
-`wild.out`, `companion.out`). `~/briefs/FW-SWAP-3773-systems.md` carries the same.
-
-**2026-12-29 — systems check, arms 2–3 (devpast, hostpast; 1 run each on strixhalo).** Same harness and companion as
-arm 1 (`arm2.sh`, `arm3.sh`; `box-hold both`, `amdgpu.cwsr_enable=0`, MES `0x96`, KIQ `0x75`). **devpast** (device
-pointer just past a mapping): `arm devpast: sync -> no error`, rc=0, **all kernel deltas 0** — no page fault, no
-`REMOVE_QUEUE`, no reset, **0 MODE2**; the companion stayed alive and kept syncing (still alive after 25 s).
-**hostpast** (host pointer just past a mapping): one `[gfxhub] page fault` (pasid 27312), one `MES failed to respond to
-msg=REMOVE_QUEUE`, then a **per-queue** reset (`reset compute queue (1:3:2)`), `Queues reset on process fault tid 39060`,
-`[drm] device wedged, but no recovery needed`, **0 MODE2**; rc=1 (`sync -> unspecified launch failure`); the companion
-stayed alive and kept syncing (still alive after 25 s). A clean `fault none` after each run returned `no error`.
-Evidence: `/data/dev/cl-i679/systems3773/run-20261229T215247Z/` (devpast) and `run-20261229T215316Z/` (hostpast)
-(`run.txt`, `klog-tail.txt`, `wild.out`, `companion.out`).
-
-**Still open:** the `cwsr_enable=1` arm was **not run** — the boot command line carries `amdgpu.cwsr_enable=0` and
-changing it needs an attended reboot of the USB image (`/1bit-alt/vmlinuz`); that needs the stick in hand. And MES
-still times out on `REMOVE_QUEUE` (the fix is that amdgpu recovers per-queue instead of escalating to MODE2).
-
 **v2026.51 (2026-12-06):** the llama.cpp pin moves to `def9040acb`, the merge of fork #576, which makes an
 embedding-only batch legal in the `qwen4exp` MTP graph. That is the blocker engine#3904 measured on the
 ISTA-DASLab Qwen4-35B-A3B GSQ-RCO packs: `--mmproj` with MTP on aborted every vision request

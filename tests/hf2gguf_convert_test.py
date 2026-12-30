@@ -598,12 +598,13 @@ def _pack_i4(values, rows, cols, slot=None):
     return b"".join(out)
 
 
-def int4_checkpoint(dirpath, family="awq", group=64, g_idx=None, drop=None, extra=None, zeros_fn=None, serving=False):
+def int4_checkpoint(dirpath, family="awq", group=64, g_idx=None, drop=None, extra=None, zeros_fn=None,
+                    serving=False, formats=None):
     """Qwen3 AWQ, GPTQ or dense control. Serving adds a final norm and distinct embeddings."""
     quantization = {}
     if family != "dense":
         quantization["quantization_config"] = {"quant_method": family, "bits": 4, "group_size": group,
-                                               "zero_point": True}
+                                               "zero_point": True, **(formats or {})}
     tensors = []
 
     def add(name, shape, dtype, data):
@@ -631,8 +632,9 @@ def int4_checkpoint(dirpath, family="awq", group=64, g_idx=None, drop=None, extr
         else:
             qw = _pack_gptq(codes, in_n, out_n)                     # [in/8, out], straight nibbles
             qw_shape = [in_n // 8, out_n]
-        # AutoGPTQ packs (z - 1); autoawq packs z. Both use the straight order for the zeros.
-        zeros_packed = zeros if family == "awq" else [z - 1 for z in zeros]
+        # GPTQ v2 keeps GPTQ's straight nibble order but stores the zero point itself.
+        v2 = "gptq_v2" in (formats or {}).values()
+        zeros_packed = zeros if family == "awq" or v2 else [z - 1 for z in zeros]
         add(name + ".qweight", qw_shape, "I32", qw)
         if drop != "qzeros":
             add(name + ".qzeros", [groups, out_n // 8], "I32",
@@ -2789,10 +2791,29 @@ def main():
         # engine#3858 slice 2: a packed int4 checkpoint (AWQ, then GPTQ) kept as Q4_1, and the same
         # checkpoint dequantised to f32 -- the second is what proves the packing AXIS, because a
         # reader that has the two orientations swapped still produces a plausible Q4_1 file.
-        for family in ("awq", "gptq"):
+        for family, formats in (("awq", {}), ("gptq", {}),
+                                ("gptq_v2", {"checkpoint_format": "gptq_v2"}),
+                                ("gptq_v2_format", {"format": "gptq_v2"}),
+                                ("gptq_v2_sidecar", {"checkpoint_format": "gptq_v2"}),
+                                ("gptq_v2_compat", {"format": "gptq_v2"}),
+                                ("gptq_v2_both", {"format": "gptq_v2", "checkpoint_format": "gptq_v2"})):
             idir = os.path.join(tmp, "int4-" + family)
             os.makedirs(idir)
-            int4_checkpoint(idir, family=family, group=64)
+            int4_checkpoint(idir, family="awq" if family == "awq" else "gptq", group=64, formats=formats)
+            if family in ("gptq_v2_sidecar", "gptq_v2_compat"):
+                config_path = os.path.join(idir, "config.json")
+                with open(config_path) as f:
+                    config = json.load(f)
+                if family == "gptq_v2_sidecar":
+                    sidecar = "quantize_config.json"
+                    payload = config.pop("quantization_config")
+                else:
+                    sidecar = "quant_config.json"
+                    payload = {"format": config["quantization_config"].pop("format")}
+                with open(config_path, "w") as f:
+                    json.dump(config, f)
+                with open(os.path.join(idir, sidecar), "w") as f:
+                    json.dump(payload, f)
             iout = os.path.join(tmp, f"int4-{family}.gguf")
             res = run(binary, [idir, "--out", iout, "--quant", "q4_1"])
             check(res.returncode == 0, f"a {family} int4 checkpoint converts with --quant q4_1 (rc 0)",
@@ -2837,6 +2858,35 @@ def main():
                     want = int4_reference(family, in_n, out_n, 64)
                     check(got == want, f"{family}: {gname} is exactly (q - z) * s",
                           f"first diff {next((i for i, (a, b) in enumerate(zip(got, want)) if a != b), None)}")
+
+        # Both keys describe the same packing. Refuse conflicting or unknown layouts
+        # before a plausible-looking file with incorrect zero points can be written.
+        for label, formats, reason in (
+                ("conflict", {"format": "gptq", "checkpoint_format": "gptq_v2"}, "conflicting"),
+                ("bits", {"checkpoint_format": "gptq_v2", "bits": 8}, "4-bit packed weights"),
+                ("unknown", {"checkpoint_format": "unknown"}, "unsupported GPTQ")):
+            idir = os.path.join(tmp, "gptq-" + label)
+            os.makedirs(idir)
+            int4_checkpoint(idir, family="gptq", formats=formats)
+            iout = idir + ".gguf"
+            res = run(binary, [idir, "--out", iout])
+            check(res.returncode == 1 and reason in res.stderr and not os.path.exists(iout),
+                  f"GPTQ: refuse {label} format metadata", res.stderr.strip())
+
+        for label, payload, reason in (
+                ("layout", '{"format":"gptq"}', "conflicting"),
+                ("method", '{"quant_method":"awq"}', "conflicting"),
+                ("bits", '{"bits":8}', "4-bit packed weights"),
+                ("malformed", "{", "invalid quantization metadata")):
+            idir = os.path.join(tmp, "gptq-sidecar-" + label)
+            os.makedirs(idir)
+            int4_checkpoint(idir, family="gptq", formats={"checkpoint_format": "gptq_v2"})
+            with open(os.path.join(idir, "quantize_config.json"), "w") as f:
+                f.write(payload)
+            iout = idir + ".gguf"
+            res = run(binary, [idir, "--out", iout])
+            check(res.returncode == 1 and reason in res.stderr and not os.path.exists(iout),
+                  f"GPTQ: refuse {label} sidecar", res.stderr.strip())
 
         # engine#3858 slice 3: a compressed-tensors W4A16 (pack-quantized) checkpoint kept as Q4_1,
         # then dequantised to f32. The f32 arm is what proves the packing AXIS: [out, in/8] and
@@ -3253,6 +3303,13 @@ def main():
         res = run(binary, [znib, "--out", os.path.join(tmp, "zn15.gguf"), "--dtype", "f32"])
         check(res.returncode == 1 and "zero-point nibble 15" in res.stderr and "z = 16" in res.stderr,
               "a GPTQ zero-point nibble of 15 (z = 16) is refused, naming the value", res.stderr.strip())
+
+        v2nib = os.path.join(tmp, "int4-gptq-v2-zn15")
+        os.makedirs(v2nib)
+        int4_checkpoint(v2nib, family="gptq", group=64, zeros_fn=lambda g, j: 15,
+                        formats={"checkpoint_format": "gptq_v2"})
+        res = run(binary, [v2nib, "--out", os.path.join(tmp, "v2zn15.gguf"), "--dtype", "f32"])
+        check(res.returncode == 0, "GPTQ v2 stores zero point 15 directly", res.stderr.strip())
 
         noscales = os.path.join(tmp, "int4-noscales")
         os.makedirs(noscales)

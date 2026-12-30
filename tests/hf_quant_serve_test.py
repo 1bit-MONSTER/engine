@@ -55,10 +55,13 @@ def main(binary):
     with tempfile.TemporaryDirectory() as work:
         root = Path(work)
         os.environ["ONEBIT_Q4NX_CACHE"] = str(root / "cache")
-        for family in ("dense", "awq", "gptq"):
+        for family in ("dense", "awq", "gptq", "gptq_v2"):
             model = root / family
             model.mkdir()
-            int4_checkpoint(model, family=family, serving=True)
+            if family == "gptq_v2":
+                int4_checkpoint(model, family="gptq", serving=True, formats={"checkpoint_format": family})
+            else:
+                int4_checkpoint(model, family=family, serving=True)
             actual = serve(binary, model)
             if family == "dense":
                 reference = actual

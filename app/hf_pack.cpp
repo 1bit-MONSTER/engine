@@ -14,6 +14,7 @@
 // limitations under the License.
 
 #include "hf_pack.h"
+#include "hf_gptq.h"
 
 #include "hrx_runtime.h"        // sha256_hex (FIPS 180-4, no OpenSSL)
 #include "q4nx_cache_sweep.h"   // the cache bound this entry respects (engine#1956/#2263)
@@ -79,8 +80,17 @@ bool is_checkpoint(const std::string& dir) {
     return safetensors;
 }
 
-std::string content_hash(const std::string& dir) {
+static std::string content_hash(const std::string& dir, bool& quantised) {
     std::string blob;
+    // Previous conversions added one to every GPTQ v2 zero point. Leave other
+    // checkpoints in place and give corrected v2 conversions a distinct cache key.
+    std::ifstream config(fs::path(dir) / "config.json");
+    if (config) {
+        const auto cfg = nlohmann::json::parse(config, nullptr, false);
+        const auto layout = hf::resolve_gptq(dir, cfg);
+        quantised = cfg.contains("quantization_config") || layout != hf::GptqLayout::none;
+        if (layout == hf::GptqLayout::v2) blob = "gptq_v2-raw-zeros:";
+    }
     for (const std::string& rel : sorted_files(dir)) {
         std::error_code ec;
         const fs::path p = fs::path(dir) / rel;
@@ -104,9 +114,14 @@ std::string content_hash(const std::string& dir) {
     return sha256_hex(reinterpret_cast<const uint8_t*>(blob.data()), blob.size());
 }
 
+std::string content_hash(const std::string& dir) {
+    bool ignored = false;
+    return content_hash(dir, ignored);
+}
+
 Cached convert_once(const std::string& checkpoint, const std::string& cache_root, const Converter& convert) {
     Cached c;
-    c.hash = content_hash(checkpoint);
+    c.hash = content_hash(checkpoint, c.quantised);
     // Match convert()'s primary architecture. Older GPT-OSS entries have the wrong GGUF
     // schema, and older Llama/Mistral entries can contain misordered Q/K projections.
     // Keep unrelated checkpoints reusable and let the normal cache sweep retire old entries.

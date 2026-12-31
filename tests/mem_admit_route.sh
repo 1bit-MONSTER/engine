@@ -94,10 +94,12 @@ check "a small model starts ($code)" '[ "$code" = 200 ]'
 check "  and serve logs its estimate" 'grep -q "1bit serve: memory: need 0.72 GiB (small.gguf: weights 0.00 + KV/state 0.22 + compute 0.50) at ctx 4096, free" "$scratch/small.log"'
 kill "$pid"; wait "$pid" 2>/dev/null
 
-out=$("$bin" serve -m "$scratch/small.gguf" --device cpu -c 4096 --mem-check); rc=$?
+out=$("$bin" serve -m "$scratch/small.gguf" --device cpu -c 4096 --mem-check 2>"$scratch/small.err"); rc=$?
 check "--mem-check on a small model: fits, rc 0" '[ "$rc" = 0 ] && [[ "$out" == "small: fits: need 0.72 GiB"* ]]'
-out=$("$bin" serve -m "$scratch/huge.gguf" --device cpu -c 4096 --mem-check); rc=$?
+check "explicit CPU --mem-check on small.gguf is silent on stderr" '[ ! -s "$scratch/small.err" ]'
+out=$("$bin" serve -m "$scratch/huge.gguf" --device cpu -c 4096 --mem-check 2>"$scratch/huge.err"); rc=$?
 check "--mem-check on a huge one: does not fit, rc 3" '[ "$rc" = 3 ] && [[ "$out" == "huge: does not fit: need"* ]]'
+check "explicit CPU --mem-check on huge.gguf is silent on stderr" '[ ! -s "$scratch/huge.err" ]'
 
 # engine#4644: the in-process HRX arm (the default GGUF route: its Launch argv is a description, "1bit in-process
 # <model>", with no --device token) is priced and capped by default_ctx like the child route. A 1M-ctx no-FA model

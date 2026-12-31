@@ -76,6 +76,9 @@ check "an unpinned model still names its template (exit $rc)" \
 run bare --template-pin "$scratch/pins.json"; rc=$?
 check "a model with no template and no pin says nothing (exit $rc)" '[ "$rc" = 0 ] && [ ! -s "$scratch/err" ]'
 
+run bare --template-pin "$scratch/pins.json" --print-backend-env; rc=$?
+check "an explicit CPU environment plan is silent on stderr (exit $rc)" '[ "$rc" = 0 ] && [ ! -s "$scratch/err" ]'
+
 pins "\"tpl\": \"$sha\""
 run tpl --template-pin "$scratch/pins.json"; rc=$?
 check "a matching pin is silent about the match (exit $rc)" \

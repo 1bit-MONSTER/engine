@@ -46,6 +46,7 @@ def gguf(path, arch):
     open(path, "wb").write(b"GGUF" + struct.pack("<IQQ", 3, 0, 1) + kv)
 gguf(sys.argv[1] + "/alien.gguf", "notanarch3849")
 gguf(sys.argv[1] + "/llama.gguf", "llama")
+gguf(sys.argv[1] + "/renamed.gguf", "metis")
 # an unaccepted architecture whose own context is far beyond the box: the HRX ctx rule would cap it with -c
 def s(x): b = x.encode(); return struct.pack("<Q", len(b)) + b
 kv = s("general.architecture") + struct.pack("<I", 8) + s("notanarch3849") + s("notanarch3849.context_length") + \
@@ -158,6 +159,14 @@ check "--through llamacpp with --native-only is refused (they contradict), not s
     --dflash "$scratch/llama.gguf" >"$scratch/s9b.log" 2>&1; rc=$?
 check "an option Lemonade's llama-server cannot honour (--dflash) is refused by name" \
     '[ $rc -ne 0 ] && [ $rc -ne 124 ] && grep -q "cannot honour --dflash. Refused rather than ignored" "$scratch/s9b.log"'
+"${iso[@]}" "$bin" serve --device cpu -m "$scratch/renamed.gguf" --lemonade-cache "$lc" --print-backend \
+    --llama-server "$here/fake_backend.py" >"$scratch/refused.out" 2>"$scratch/refused.err"; rc=$?
+check "an installed fallback preserves the native rename hint and refusal" \
+    '[ $rc -eq 1 ] && grep -q "cannot honour --llama-server" "$scratch/refused.err" &&
+     grep -Fq "did you mean \"metis16\"?" "$scratch/refused.err" &&
+     grep -q "accepted, registry/architectures.json" "$scratch/refused.err" &&
+     grep -q "tools/ci/arch_drift_check.py" "$scratch/refused.err" &&
+     grep -q "docs/model-coverage.md" "$scratch/refused.err"'
 "${iso[@]}" "$bin" serve --device cpu -m "$scratch/alien.gguf" --lemonade-cache "$lc" --print-backend \
     --alias pinned-name --parallel 2 >"$scratch/s9c.out" 2>"$scratch/s9c.err"; rc=$?
 j=$(grep '^{' "$scratch/s9c.out" | tail -1)

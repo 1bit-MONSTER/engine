@@ -4797,6 +4797,32 @@ int serve_child(const Options& given) {
     // A device's backend starts when it is first picked (one model is not loaded on every
     // device at once). Opt-in: the built-in policy sends every class to HRX (the engine's one GPU
     // route); a row changes only with a measured net gain.
+    // An explicit CPU route needs no accelerators to decide admission or print its plan.
+    // A live server still measures every device for /v1/route after admission succeeds.
+    const bool defer_device_probe = o.device == "cpu" && o.route_order.empty();
+    std::string vulkan_description, cuda_description, metal_description;
+    const auto probe_devices = [&](loom::RouteFacts& facts) {
+        // P3 (owner ruling 12-15 10:00, RFC #213): the Vulkan fact is measured, not asserted. A ggml-vulkan module
+        // beside the binary means the route CAN run. It is NOT ranked for default traffic until its measured tok/s +
+        // same-top-1 row lands ("each route is earned"), so `vulkan_earned` follows the operator naming the route in
+        // --route-order, not the module's presence.
+        facts.vulkan_module = ggml_vulkan_module_present();
+        facts.vulkan        = ggml_vulkan_backend_available(&vulkan_description);
+        // engine#4980: an Intel Arc device is the one family with a measured row, so the route is earned for it
+        // without the operator naming it; every other Vulkan device keeps the 12-15 rule (named, or not ranked).
+        facts.vulkan_earned = facts.vulkan && loom::vulkan_earned_for_device(vulkan_description);
+        facts.cuda_module   = ggml_cuda_module_present();
+        facts.cuda          = ggml_cuda_backend_available(&cuda_description);
+        // engine#3883 P4: NVIDIA is the family with a measured >= 95 % row (loom::cuda_earned_for_device).
+        facts.cuda_earned   = facts.cuda && loom::cuda_earned_for_device(cuda_description);
+        // P5 (engine#3883 route 5): the Metal fact is measured the same way as P3/P4 -- the module beside the
+        // binary, then whether it registered a device. `available.metal` in /v1/route reads this, and #4472's
+        // arm 5a stops refusing once it can.
+        facts.metal_module  = ggml_metal_module_present();
+        facts.metal         = ggml_metal_backend_available(&metal_description);
+        // engine#3883 P5: Apple M-series is the family with a measured >= 95 % row (loom::metal_earned_for_device).
+        facts.metal_earned  = facts.metal && loom::metal_earned_for_device(metal_description);
+    };
     const bool laya = (!o.laya_model.empty() || o.laya_auto) && o.device == "auto" && !o.pm;
 #ifdef ONEBIT_LAYA
     std::unique_ptr<onebit::laya::Scorer> scorer;
@@ -4931,32 +4957,7 @@ int serve_child(const Options& given) {
         loom::RouteFacts facts;
         facts.loom   = loom_launch.has_value();
         facts.hip    = auto_gguf_device(o) == "hrx";
-        // P3 (owner ruling 12-15 10:00, RFC #213): the Vulkan fact is measured, not asserted. A ggml-vulkan module
-        // beside the binary means the route CAN run. It is NOT ranked for default traffic until its measured tok/s +
-        // same-top-1 row lands ("each route is earned"), so `vulkan_earned` follows the operator naming the route in
-        // --route-order, not the module's presence.
-        // An explicit CPU plan cannot select an accelerator. A running server still probes
-        // every module for /v1/route, even when the request pins the CPU.
-        const bool probe_devices = !o.print_backend || o.device != "cpu" || !o.route_order.empty();
-        std::string vulkan_description;
-        facts.vulkan_module = ggml_vulkan_module_present();
-        facts.vulkan        = probe_devices && ggml_vulkan_backend_available(&vulkan_description);
-        // engine#4980: an Intel Arc device is the one family with a measured row, so the route is earned for it
-        // without the operator naming it; every other Vulkan device keeps the 12-15 rule (named, or not ranked).
-        facts.vulkan_earned = facts.vulkan && loom::vulkan_earned_for_device(vulkan_description);
-        std::string cuda_description;
-        facts.cuda_module   = ggml_cuda_module_present();
-        facts.cuda          = probe_devices && ggml_cuda_backend_available(&cuda_description);
-        // engine#3883 P4: NVIDIA is the family with a measured >= 95 % row (loom::cuda_earned_for_device).
-        facts.cuda_earned   = facts.cuda && loom::cuda_earned_for_device(cuda_description);
-        // P5 (engine#3883 route 5): the Metal fact is measured the same way as P3/P4 -- the module beside the
-        // binary, then whether it registered a device. `available.metal` in /v1/route reads this, and #4472's
-        // arm 5a stops refusing once it can.
-        std::string metal_description;
-        facts.metal_module  = ggml_metal_module_present();
-        facts.metal         = probe_devices && ggml_metal_backend_available(&metal_description);
-        // engine#3883 P5: Apple M-series is the family with a measured >= 95 % row (loom::metal_earned_for_device).
-        facts.metal_earned  = facts.metal && loom::metal_earned_for_device(metal_description);
+        if (!defer_device_probe) probe_devices(facts);
         route_facts  = facts;
         if (!o.route_order.empty()) {
             std::vector<loom::RouteKind> order;
@@ -5212,6 +5213,7 @@ int serve_child(const Options& given) {
         }
     }
     if (o.print_backend) return print_backend(o, backends[0]);
+    if (defer_device_probe && route_facts) probe_devices(*route_facts);
     std::atomic<bool> ready{false};
     // the placement line is reprinted whenever a graph reports more nodes off HRX than every graph
     // before it: the worst graph is the one worth acting on, and it is not always the first (the

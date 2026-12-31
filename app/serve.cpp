@@ -5213,7 +5213,18 @@ int serve_child(const Options& given) {
         }
     }
     if (o.print_backend) return print_backend(o, backends[0]);
-    if (defer_device_probe && route_facts) probe_devices(*route_facts);
+    if (defer_device_probe && route_facts) {
+        // An explicit CPU serve must disable HRX before measuring the other routes.
+        // The Vulkan probe can initialize the entire ggml registry, including HRX,
+        // before the embedded server applies its environment. Keep caller overrides.
+#if defined(_WIN32)
+        if (std::getenv("GGML_HRX_DISABLE") == nullptr && _putenv_s("GGML_HRX_DISABLE", "1") != 0)
+#else
+        if (::setenv("GGML_HRX_DISABLE", "1", 0) != 0)
+#endif
+            throw std::runtime_error("cannot set GGML_HRX_DISABLE before CPU route discovery");
+        probe_devices(*route_facts);
+    }
     std::atomic<bool> ready{false};
     // the placement line is reprinted whenever a graph reports more nodes off HRX than every graph
     // before it: the worst graph is the one worth acting on, and it is not always the first (the

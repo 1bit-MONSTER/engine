@@ -100,7 +100,15 @@ check "the llama-server child (which has HRX) was started instead" \
 # 2) --device cpu is not affected: the guard belongs to the hrx route alone, so the cpu route still tries the
 #    in-process load first (the header-only fixture then fails it and falls back to the child, as before).
 rm -f "$scratch/child.json"
+unset GGML_HRX_DISABLE
 RECORD="$scratch/child.json" run "$scratch/cpu.log" --device cpu
+# With both modules packaged, measuring Vulkan can initialize HRX before the
+# embedded server applies its environment. Check the registry's own diagnostic
+# even on a host where opening /dev/kfd would fail and leave no descriptor.
+if [ -f "$(dirname "$bin")/libggml-hrx.so" ] && [ -f "$(dirname "$bin")/libggml-vulkan.so" ]; then
+    check "cpu route: HRX sees its opt-out at registry creation" \
+        'grep -q "ggml_hrx: GGML_HRX_DISABLE is set" "$scratch/cpu.log"'
+fi
 check "cpu route: the hrx guard's reason is not printed" \
     '! grep -q "no HRX device in this process" "$scratch/cpu.log"'
 if [ "$real_gguf" = yes ]; then

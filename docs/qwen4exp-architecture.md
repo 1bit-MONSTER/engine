@@ -271,8 +271,12 @@ SSM state, the PLE conv history being yet another row (`get_p_l(il)`).
 - C1_G16 quantised routed experts: types 45 (K=2048: gate/up) and 46 (K=512: down), each row
   with an F16 scale (`*.c1_rows`) and a 256-entry (d,m) codebook per expert (`*.c1_table`)
   (see `tools/ciru_c1.py`).
-- Q4NX/NPU: **not supported yet** — no qwen4exp name map (`npu/q4nx_names.cpp`) and no qwen4
-  MoE model type/kernels in the NPU route (`docs/npu.md:2887`, :2931).
+- Q4NX/NPU supports host GEMM and hybrid device execution. The qwen4exp name map is in
+  `npu/q4nx_names.cpp`. The forward path uses `is_qwen4` in
+  `npu/forward/src/q4nx_semantics.c` and implements the HC, QSA and PLE blocks.
+  Section 12 covers `tools/qwen4exp_to_q4nx.py`. Section 13 reports host GEMM
+  (`NPU_INFER_HOST_GEMM=1`). Section 17 covers Strix device prefill with the output
+  head on the host.
 
 ## 12. Porting it to the NPU route (Q4NX) — plan, measured 2026-12-29
 
@@ -295,8 +299,11 @@ SSM state, the PLE conv history being yet another row (`get_p_l(il)`).
   1021 of 1261 tensors with 1021 distinct Q4NX names (the plan in §9: HC mixers, merged
   attn_qkv_gate / ssm_beta_alpha, indexer.*, ple_*, MoE experts/router) and reports the 240
   unpacks (the 40 experts' C1 types 45/46 + their `c1_rows`/`c1_table` companions), selftest
-  passes.  **It has not been run over the 20+ GB weights yet** — the forward's C1 kernel is missing,
-  so a packed container would load no experts.
+  passes.  **Run over the 20+ GB CIRU IU4 weights on 2026-12-30**: the C1_G16 experts are
+  decoded with `tools/qwen4_c1_dequant.py` and requantised to Q4_1 tiles (tools/qwen4_c1_format.md),
+  so the packed container carries all 256 experts. Section 13 reports the CIRU host-GEMM
+  step and batch tests. Section 15 records a separate converter check that verified
+  all 1,022 trunk tensors from the UD-Q4_K_XL split GGUF.
 
 What the forward already has, from reading `npu/forward/src/q4nx_forward.cpp` (7601 lines) and
 `npu/forward/src/q4nx_semantics.c`:

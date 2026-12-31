@@ -3,9 +3,9 @@
  "upstream": {
   "repo": "ggml-org/llama.cpp",
   "branch": "master",
-  "commit": "533fce6b4d613fcd1dc9ed64510d41608aee9cb7",
+  "commit": "43f93ee8f1614e5d9b8af3ffa3be8af5c21d8100",
   "source": "src/llama-arch.cpp",
-  "sampled": "2026-12-30"
+  "sampled": "2026-12-31"
  },
  "architectures": [
   "clip",
@@ -142,6 +142,7 @@
   "hy_v3",
   "hy_v4",
   "hy_v4_flash",
+  "hy_v4_next_dfly",
   "smollm3",
   "gpt-oss",
   "lfm2",

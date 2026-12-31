@@ -271,11 +271,12 @@ SSM state, the PLE conv history being yet another row (`get_p_l(il)`).
 - C1_G16 quantised routed experts: types 45 (K=2048: gate/up) and 46 (K=512: down), each row
   with an F16 scale (`*.c1_rows`) and a 256-entry (d,m) codebook per expert (`*.c1_table`)
   (see `tools/ciru_c1.py`).
-- Q4NX/NPU: **supported (host-GEMM lane; NPU device kernels not yet)** — the qwen4exp name map
-  is in `npu/q4nx_names.cpp` and the forward has the qwen4_moe model type (`q4nx_semantics.c`
-  `is_qwen4`), the HC/QSA/PLE blocks and the packer `tools/qwen4exp_to_q4nx.py`; see section 12
-  and the measured matrix in section 13.  No qwen4 NPU kernel family exists yet, so the lane
-  runs host GEMM (`NPU_INFER_HOST_GEMM=1`).
+- Q4NX/NPU supports host GEMM and hybrid device execution. The qwen4exp name map is in
+  `npu/q4nx_names.cpp`. The forward path uses `is_qwen4` in
+  `npu/forward/src/q4nx_semantics.c` and implements the HC, QSA and PLE blocks.
+  Section 12 covers `tools/qwen4exp_to_q4nx.py`. Section 13 reports host GEMM
+  (`NPU_INFER_HOST_GEMM=1`). Section 17 covers Strix device prefill with the output
+  head on the host.
 
 ## 12. Porting it to the NPU route (Q4NX) — plan, measured 2026-12-29
 
@@ -300,8 +301,9 @@ SSM state, the PLE conv history being yet another row (`get_p_l(il)`).
   unpacks (the 40 experts' C1 types 45/46 + their `c1_rows`/`c1_table` companions), selftest
   passes.  **Run over the 20+ GB CIRU IU4 weights on 2026-12-30**: the C1_G16 experts are
   decoded with `tools/qwen4_c1_dequant.py` and requantised to Q4_1 tiles (tools/qwen4_c1_format.md),
-  so a packed container does carry the 256 experts; the host-GEMM lane loads 1022 tensors
-  and serves (section 13).
+  so the packed container carries all 256 experts. Section 13 reports the CIRU host-GEMM
+  step and batch tests. Section 15 records a separate converter check that verified
+  all 1,022 trunk tensors from the UD-Q4_K_XL split GGUF.
 
 What the forward already has, from reading `npu/forward/src/q4nx_forward.cpp` (7601 lines) and
 `npu/forward/src/q4nx_semantics.c`:

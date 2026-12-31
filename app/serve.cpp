@@ -1821,18 +1821,21 @@ std::string hrx_arch_close(const std::string& arch) {
     return best;
 }
 
-void refuse_missing_arch(const std::string& model) {
-    const std::string arch = gguf_architecture(model);
-    if (!hrx_missing_arch(arch)) return;
+std::string missing_arch_reason(const std::string& arch) {
     const std::string close = hrx_arch_close(arch);
-    throw std::runtime_error(
-        model + ": architecture \"" + arch + "\" is not one the pinned llama.cpp builds a model for (" +
+    return "architecture \"" + arch + "\" is not one the pinned llama.cpp builds a model for (" +
         std::to_string(hrx_arch_count()) + " accepted, registry/architectures.json)" +
         (close.empty() ? "" : "; did you mean \"" + close + "\"?") +
         "\n    The runtime is not the limit: this engine runs the graphs its llama.cpp builds, and the loader is "
         "the part that tracks upstream. tools/ci/arch_drift_check.py names the architectures upstream has that the "
-        "pin does not carry; docs/model-coverage.md states what is served. Until the pin carries it, Lemonade's "
-        "llamacpp backend serves this file.");
+        "pin does not carry; docs/model-coverage.md states what is served.";
+}
+
+void refuse_missing_arch(const std::string& model) {
+    const std::string arch = gguf_architecture(model);
+    if (!hrx_missing_arch(arch)) return;
+    throw std::runtime_error(model + ": " + missing_arch_reason(arch) +
+                             " Until the pin carries it, Lemonade's llamacpp backend serves this file.");
 }
 
 // engine#3849 serve-through fallback (owner decision 12-20). A GGUF whose architecture the pinned llama.cpp does not
@@ -1926,7 +1929,9 @@ Launch through_launch(const Options& o, const std::string& device, int child_por
     if (!cannot.empty()) {
         std::string names;
         for (const auto& c : cannot) names += (names.empty() ? "" : ", ") + c;
-        throw std::runtime_error(o.model + ": served through Lemonade llamacpp (" + reason + "), which cannot honour " +
+        // A local Lemonade installation should not hide the native architecture diagnostics.
+        const std::string detail = asked ? reason : missing_arch_reason(arch);
+        throw std::runtime_error(o.model + ": served through Lemonade llamacpp (" + detail + "), which cannot honour " +
                                  names + ". Refused rather than ignored: drop " + (cannot.size() > 1 ? "them" : "it") +
                                  " (engine#3849, docs/serve.md \"Served through Lemonade\").");
     }
@@ -4930,15 +4935,18 @@ int serve_child(const Options& given) {
         // beside the binary means the route CAN run. It is NOT ranked for default traffic until its measured tok/s +
         // same-top-1 row lands ("each route is earned"), so `vulkan_earned` follows the operator naming the route in
         // --route-order, not the module's presence.
+        // An explicit CPU plan cannot select an accelerator. A running server still probes
+        // every module for /v1/route, even when the request pins the CPU.
+        const bool probe_devices = !o.print_backend || o.device != "cpu" || !o.route_order.empty();
         std::string vulkan_description;
         facts.vulkan_module = ggml_vulkan_module_present();
-        facts.vulkan        = ggml_vulkan_backend_available(&vulkan_description);
+        facts.vulkan        = probe_devices && ggml_vulkan_backend_available(&vulkan_description);
         // engine#4980: an Intel Arc device is the one family with a measured row, so the route is earned for it
         // without the operator naming it; every other Vulkan device keeps the 12-15 rule (named, or not ranked).
         facts.vulkan_earned = facts.vulkan && loom::vulkan_earned_for_device(vulkan_description);
         std::string cuda_description;
         facts.cuda_module   = ggml_cuda_module_present();
-        facts.cuda          = ggml_cuda_backend_available(&cuda_description);
+        facts.cuda          = probe_devices && ggml_cuda_backend_available(&cuda_description);
         // engine#3883 P4: NVIDIA is the family with a measured >= 95 % row (loom::cuda_earned_for_device).
         facts.cuda_earned   = facts.cuda && loom::cuda_earned_for_device(cuda_description);
         // P5 (engine#3883 route 5): the Metal fact is measured the same way as P3/P4 -- the module beside the
@@ -4946,7 +4954,7 @@ int serve_child(const Options& given) {
         // arm 5a stops refusing once it can.
         std::string metal_description;
         facts.metal_module  = ggml_metal_module_present();
-        facts.metal         = ggml_metal_backend_available(&metal_description);
+        facts.metal         = probe_devices && ggml_metal_backend_available(&metal_description);
         // engine#3883 P5: Apple M-series is the family with a measured >= 95 % row (loom::metal_earned_for_device).
         facts.metal_earned  = facts.metal && loom::metal_earned_for_device(metal_description);
         route_facts  = facts;

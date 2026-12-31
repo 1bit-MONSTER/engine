@@ -24,12 +24,14 @@
 //   * a conversion that throws caches nothing -- serve must not be able to start on a half-written entry;
 //   * the key moves when the checkpoint's bytes move, which is what keeps a reused entry honest.
 
+#include <chrono>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <string>
 
 #include "hf_pack.h"
+#include "hrx_runtime.h"
 
 namespace fs = std::filesystem;
 namespace {
@@ -172,6 +174,41 @@ int main() {
         check(!second.converted && second.hash == first.hash && calls == (refresh ? 1 : 0),
               arch + " reuses the selected conversion");
         check(fs::file_size(old_file) == 6, "the previous entry is untouched");
+    }
+
+    // A pre-fix GPTQ v2 cache entry contains every zero point shifted by one.
+    // Recreate the original key over config.json and any GPTQ sidecar in filename order.
+    for (const std::string format : {"gptq", "gptq_v2"}) {
+        for (const std::string sidecar : {"", "quantize_config.json", "quant_config.json"}) {
+            const fs::path ck = root / format / (sidecar.empty() ? "inline" : sidecar);
+            std::string blob;
+            auto add = [&](const std::string& name, const std::string& data) {
+                write(ck / name, data);
+                const auto time = fs::last_write_time(ck / name).time_since_epoch();
+                const auto secs = std::chrono::duration_cast<std::chrono::seconds>(time).count();
+                blob += name + '\0' + std::to_string(data.size()) + '\0' + std::to_string(secs) + '\0' + data + '\0';
+            };
+            const auto payload = R"({"quant_method":"gptq","checkpoint_format":")" + format + R"("})";
+            add("config.json", R"({"quantization_config":)" +
+                               (sidecar.empty() ? payload : R"({"quant_method":"gptq"})") + "}");
+            if (!sidecar.empty()) add(sidecar, payload);
+            const auto old = onebit::sha256_hex(reinterpret_cast<const uint8_t*>(blob.data()), blob.size());
+            const auto key = onebit::hf_pack::content_hash(ck.string());
+            check((key == old) == (format == "gptq"), format + " " + sidecar + ": only the v2 key changes");
+        }
+    }
+    {
+        const fs::path ck = root / "conflicting";
+        write(ck / "config.json", R"({"quantization_config":{"quant_method":"gptq"}})");
+        write(ck / "quant_config.json", R"({"format":"gptq"})");
+        write(ck / "quantize_config.json", R"({"checkpoint_format":"gptq_v2"})");
+        bool refused = false;
+        try {
+            onebit::hf_pack::content_hash(ck.string());
+        } catch (const std::runtime_error& e) {
+            refused = std::string(e.what()).find("conflicting") != std::string::npos;
+        }
+        check(refused, "GPTQ: reject conflicting sidecars before looking up a cached conversion");
     }
 
     // 2b. a stale entry -- the directory present with no model.gguf -- is what a run killed between the write and

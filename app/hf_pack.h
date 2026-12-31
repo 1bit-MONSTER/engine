@@ -43,6 +43,7 @@ std::string content_hash(const std::string& dir);
 struct Cached {
     std::string gguf;       // <cache root>/hf-checkpoints/<hash>/model.gguf: what serve runs
     std::string hash;  // source fingerprint plus any architecture-specific conversion revision
+    bool quantised = false;  // also covers GPTQ metadata in a sidecar
     bool converted = false;  // true when this call converted it, false when an earlier one did
 };
 

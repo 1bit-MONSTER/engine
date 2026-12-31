@@ -56,7 +56,11 @@ def serving_checkpoint(model, family):
     from hf2gguf_convert_test import I4H, I4V, f16, int4_checkpoint, int4_reference, write_safetensors
 
     dense = family == "dense"
-    int4_checkpoint(model, family="awq" if dense else family)
+    if family == "gptq_v2":
+        from hf2gguf_convert_test import gptq_checkpoint
+        gptq_checkpoint(model, {"checkpoint_format": family})
+    else:
+        int4_checkpoint(model, family="awq" if dense else family)
     config_path = model / "config.json"
     config = json.loads(config_path.read_text())
     if dense:
@@ -93,7 +97,7 @@ def main(binary):
     with tempfile.TemporaryDirectory() as work:
         root = Path(work)
         os.environ["ONEBIT_Q4NX_CACHE"] = str(root / "cache")
-        for family in ("dense", "awq", "gptq"):
+        for family in ("dense", "awq", "gptq", "gptq_v2"):
             model = root / family
             model.mkdir()
             serving_checkpoint(model, family)

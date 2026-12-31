@@ -18,6 +18,7 @@
 // not link ggml, and pulling ggml in for a writer would undo that.
 
 #include "hf2gguf.h"
+#include "hf_gptq.h"
 
 #include <algorithm>
 #include <cctype>
@@ -391,11 +392,13 @@ uint32_t int4_weight(const laya::Tensor* qw, const std::string& family, uint64_t
     return (i32_at(qw, (i >> 3) * out + j) >> (4 * (i & 7))) & 0x0fu;
 }
 
-uint32_t int4_zero(const laya::Tensor* qz, const std::string& family, uint64_t out, uint64_t j, uint64_t group_row) {
+uint32_t int4_zero(const laya::Tensor* qz, const std::string& family, uint64_t out, uint64_t j,
+                   uint64_t group_row, bool gptq_v2) {
     // autoawq packs the ZEROS with the same even/odd interleave it packs the weights with, so the
     // nibble for output j is shared with int4_weight. AutoGPTQ's zeros are straight, and it
     // subtracts one before packing (quantizer.py: zeros = zeros - 1), so its nibble is z-1: 7 on a
-    // symmetric int4 checkpoint is z = 8, not 7.
+    // symmetric int4 checkpoint is z = 8, not 7. GPTQModel's gptq_v2 uses the same
+    // straight order but stores z itself (utils/model.py: convert_gptq_v1_to_v2_format_module).
     if (family == "ct") {
         // compressed-tensors adds 2^(bits-1) to every code before packing (helpers.py:
         // `offset = 1 << (num_bits - 1); value = value.to(torch.int32) + offset`), so a code of 8 is zero
@@ -417,10 +420,10 @@ uint32_t int4_zero(const laya::Tensor* qz, const std::string& family, uint64_t o
     const uint32_t raw = (i32_at(qz, group_row * static_cast<uint64_t>(qz->shape[1]) + (j >> 3)) >> (4 * nibble)) & 0x0fu;
     // AutoGPTQ packs (z - 1) for z in 1..15, so nibble 15 (z = 16) is not a value the packer writes; a
     // foreign or corrupt file carrying it would decode (code - 16) * s on every code with no refusal.
-    if (family == "gptq" && raw == 15)
+    if (family == "gptq" && !gptq_v2 && raw == 15)
         throw std::runtime_error("gptq qzeros group " + std::to_string(group_row) + " output " + std::to_string(j) +
                                  ": zero-point nibble 15 decodes to z = 16; auto-gptq packs z - 1 for z in 1..15");
-    return family == "gptq" ? raw + 1 : raw;
+    return family == "gptq" && !gptq_v2 ? raw + 1 : raw;
 }
 
 // engine#3858 slice 3: the scale tensor's orientation is family-specific too. AWQ/GPTQ ship
@@ -1649,7 +1652,9 @@ Result convert(const Options& opts) {
     std::map<std::string, const laya::Tensor*> mxfp4_of;
     // engine#3858 slice 6: an I8 weight's scalar zero point, keyed by the checkpoint's weight name.
     std::map<std::string, const laya::Tensor*> zp_of;
-    std::string quant_method;
+    const auto layout = hf::resolve_gptq(dir, cfg);
+    const bool gptq_v2 = layout == hf::GptqLayout::v2;
+    std::string quant_method = layout == hf::GptqLayout::none ? "" : "gptq";
     // engine#3858 slice 4 review: an MXFP4 weight is detected by SHAPE -- a U8 weight beside a U8 scale of
     // [out, in/32] -- and a packed int4 with the same block width has exactly that shape, so the shape alone
     // cannot tell them apart. A Quark export declares what it quantised to (quantization_config
@@ -2993,7 +2998,7 @@ Result convert(const Options& opts) {
                     for (uint64_t b = 0; b < in; b += kQ4_1Block) {
                         const uint64_t g = b / group;
                         const float sc = read_f32(q.scales, int4_scale_at(q.family, groups, out_n, j, g));
-                        const uint32_t z = int4_zero(q.qzeros, q.family, out_n, j, g);
+                        const uint32_t z = int4_zero(q.qzeros, q.family, out_n, j, g, gptq_v2);
                         const uint16_t d16 = f32_to_f16(sc);
                         const float neg = -static_cast<float>(z) * sc;
                         const uint16_t m16 = f32_to_f16(neg);
@@ -3037,7 +3042,7 @@ Result convert(const Options& opts) {
                                                ? static_cast<uint64_t>(static_cast<int32_t>(i32_at(q.g_idx, i)))
                                                : i / group;
                         const uint32_t code = int4_weight(q.qweight, q.family, out_n, i, j);
-                        const uint32_t z = int4_zero(q.qzeros, q.family, out_n, j, g);
+                        const uint32_t z = int4_zero(q.qzeros, q.family, out_n, j, g, gptq_v2);
                         row[static_cast<size_t>(i)] = (static_cast<float>(code) - static_cast<float>(z)) *
                                                       read_f32(q.scales, int4_scale_at(q.family, groups, out_n, j, g));
                     }
@@ -3058,7 +3063,7 @@ Result convert(const Options& opts) {
                                        : i / group;
                 for (uint64_t j = 0; j < out_n; ++j) {
                     const uint32_t code = int4_weight(q.qweight, q.family, out_n, i, j);
-                    const uint32_t z = int4_zero(q.qzeros, q.family, out_n, j, g);
+                    const uint32_t z = int4_zero(q.qzeros, q.family, out_n, j, g, gptq_v2);
                     const float v = (static_cast<float>(code) - static_cast<float>(z)) *
                                     read_f32(q.scales, int4_scale_at(q.family, groups, out_n, j, g));
                     const uint64_t k = j * in + i;   // row-major with `in` contiguous (ggml dims[0])

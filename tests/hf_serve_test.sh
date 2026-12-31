@@ -117,6 +117,30 @@ check "  a second start of the quantised checkpoint reuses the same entry" \
 check "  and the warning is printed again on the reused start" \
       'grep -q "is a Hugging Face quantised safetensors checkpoint" "$work/q2.json.log"'
 
+# GPTQModel can declare quantization entirely outside config.json (engine#3847).
+python3 - "$here" "$work/ck-sidecar" <<'PYCODE'
+import json, os, sys
+here, out = sys.argv[1], sys.argv[2]
+sys.path.insert(0, here)
+import hf2gguf_convert_test as T
+os.makedirs(out)
+T.gptq_checkpoint(out, formats={"checkpoint_format": "gptq_v2"})
+path = os.path.join(out, "config.json")
+with open(path) as f:
+    cfg = json.load(f)
+with open(os.path.join(out, "quantize_config.json"), "w") as f:
+    json.dump(cfg.pop("quantization_config"), f)
+with open(path, "w") as f:
+    json.dump(cfg, f)
+PYCODE
+for n in 1 2; do
+    run "$work/sidecar$n.json" "$work/ck-sidecar" --device cpu
+    check "sidecar-only GPTQ v2 warns on start $n" \
+          'grep -q "is a Hugging Face quantised safetensors checkpoint" "$work/sidecar$n.json.log"'
+done
+check "the second sidecar-only GPTQ start reused the conversion" \
+      'grep -q "already converted" "$work/sidecar2.json.log"'
+
 # --device npu on a checkpoint dir: refused by name, nothing converted
 out=$(ONEBIT_Q4NX_CACHE="$work/cache-npu" timeout 20 "$bin" serve -m "$work/ck" --device npu --port 1 2>&1); rc=$?
 check "a checkpoint dir on --device npu is refused by name" \

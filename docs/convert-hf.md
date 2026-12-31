@@ -54,6 +54,18 @@ covers the entry. `--device npu` refuses a checkpoint directory by name (the con
 it on `--device hrx` or `cpu`), and an architecture with no tensor-name map is refused with the same
 `no tensor-name map for architecture ...` message `convert-hf` prints, with nothing cached.
 
+For a 4-bit GPTQ checkpoint, keep `quantize_config.json` or `quant_config.json`
+beside the weights if the publisher supplied one. The converter checks both files
+and the `quantization_config` object in `config.json`. The fields `checkpoint_format`
+and `format` must agree wherever declared. Legacy `gptq` stores the zero point
+minus one. `gptq_v2` stores the zero point directly. A GPTQ checkpoint without a
+format declaration uses legacy packing. Conflicting declarations stop the load
+before a cached conversion can be reused.
+
+Serve converts a previously cached GPTQ v2 model again under a new cache key.
+It prints the quantization warning on the first load and on cache hits, including
+when only the sidecar declares GPTQ.
+
 ## The accuracy gate
 
 Conversion correctness is not "it loads". It is the same top-1 as the same checkpoint converted by a

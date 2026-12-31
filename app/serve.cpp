@@ -7765,21 +7765,9 @@ int run_serve(int argc, char** argv) {
         std::fprintf(stderr, "%s\n", (cached.converted ? hf_pack::converted_line(checkpoint_name, cached)
                                                        : hf_pack::reused_line(checkpoint_name, cached))
                                          .c_str());
-        // engine#3858/#3847: a quantised (quantization_config) checkpoint sits below the 95 % same-top-1 bar;
-        // the dense bf16/f32 conversion does not (99.020 % control), so only a quantised one warns. Every
-        // start, before the cached GGUF is substituted.
-        bool quantised = false;
-        {
-            std::ifstream cf(fs::path(o.model) / "config.json", std::ios::binary);
-            if (cf) {
-                try {
-                    const json cfg = json::parse(cf);
-                    quantised = cfg.contains("quantization_config");
-                } catch (const std::exception&) {
-                }
-            }
-        }
-        if (quantised)
+        // Warn on every start, including cache hits and sidecar-only GPTQ checkpoints.
+        // Use the same metadata decision as the conversion cache (engine#3858/#3847).
+        if (cached.quantised)
             std::fprintf(stderr,
                          "1bit serve: warning: %s is a Hugging Face quantised safetensors checkpoint: below this "
                          "engine's 95 %% same-top-1 bar against the F32 parent: 69.4-84.8 %% for the 4-bit families, "

@@ -1,5 +1,5 @@
 {
- "date": "2026-12-30",
+ "date": "2026-12-31",
  "coverage": {
   "definitions": {
    "mapped": "the pinned backend's code accepts this HF architecture class (registry/architectures.json names a backend for it); it is a property of the ARCHITECTURE, so every model of a mapped class counts as mapped whether or not that model was ever run",
@@ -8,27 +8,27 @@
    "with_architecture": "models whose HF card names an architecture this census can look up; models with no architecture are excluded from every percentage above",
    "routes": "the whole-box route registry (config/routes.json, engine#3888 step 5): one entry per route with its device and state. `state` is default/routed/shipped/operator/opt-in/measured/blocked, not a model count; the model counts above stay per backend"
   },
-  "declined_models": 791,
+  "declined_models": 804,
   "declined_architectures": 48,
-  "models": 464636,
-  "with_architecture": 358139,
-  "architectures_seen": 3504,
-  "mapped_models": 338239,
+  "models": 465331,
+  "with_architecture": 358442,
+  "architectures_seen": 3522,
+  "mapped_models": 338501,
   "mapped_pct": 94.44,
-  "checked_models": 232165,
-  "checked_pct": 64.83,
+  "checked_models": 232322,
+  "checked_pct": 64.81,
   "per_backend": {
    "hrx": {
-    "mapped": 338239,
-    "checked": 232165,
+    "mapped": 338501,
+    "checked": 232322,
     "mapped_pct": 94.44,
-    "checked_pct": 64.83
+    "checked_pct": 64.81
    },
    "npu": {
-    "mapped": 197336,
-    "checked": 35371,
+    "mapped": 197495,
+    "checked": 35441,
     "mapped_pct": 55.1,
-    "checked_pct": 9.88
+    "checked_pct": 9.89
    }
   },
   "routes": {
@@ -175,121 +175,121 @@
  },
  "raw": {
   "counts": {
-   "LlamaForCausalLM": 102988,
-   "Qwen2ForCausalLM": 48864,
-   "Qwen3ForCausalLM": 35016,
-   "GPT2LMHeadModel": 33990,
-   "MistralForCausalLM": 28009,
-   "GPTNeoXForCausalLM": 8148,
+   "LlamaForCausalLM": 103002,
+   "Qwen2ForCausalLM": 48899,
+   "Qwen3ForCausalLM": 35075,
+   "GPT2LMHeadModel": 34000,
+   "MistralForCausalLM": 28002,
+   "GPTNeoXForCausalLM": 8149,
    "StableLmForCausalLM": 6685,
-   "Gemma3ForCausalLM": 6309,
-   "Gemma2ForCausalLM": 5794,
-   "Qwen3_5ForConditionalGeneration": 5188,
+   "Gemma3ForCausalLM": 6313,
+   "Gemma2ForCausalLM": 5795,
+   "Qwen3_5ForConditionalGeneration": 5208,
    "GemmaForCausalLM": 5106,
-   "Phi3ForCausalLM": 3280,
+   "Phi3ForCausalLM": 3272,
    "Step1MoEForCausalLM": 2882,
    "MixtralForCausalLM": 2873,
-   "Qwen3_5ForCausalLM": 2459,
-   "GptOssForCausalLM": 2096,
+   "Qwen3_5ForCausalLM": 2474,
+   "GptOssForCausalLM": 2097,
    "OPTForCausalLM": 2086,
-   "Gemma4ForConditionalGeneration": 1983,
-   "Qwen3MoeForCausalLM": 1901,
-   "Qwen3_5MoeForConditionalGeneration": 1737,
+   "Gemma4ForConditionalGeneration": 1986,
+   "Qwen3MoeForCausalLM": 1904,
+   "Qwen3_5MoeForConditionalGeneration": 1738,
    "PhiForCausalLM": 1642,
    "GPTNeoForCausalLM": 1621,
    "ParlerTTSForConditionalGeneration": 1572,
-   "Lfm2ForCausalLM": 1362,
+   "Lfm2ForCausalLM": 1363,
    "BloomForCausalLM": 1195,
    "Gemma3ForConditionalGeneration": 1162,
-   "T5ForConditionalGeneration": 1123,
-   "Olmo3ForCausalLM": 1076,
+   "T5ForConditionalGeneration": 1125,
+   "Olmo3ForCausalLM": 1088,
    "ChessForCausalLM": 970,
    "FalconForCausalLM": 921,
-   "NemotronHForCausalLM": 848,
-   "Olmo2ForCausalLM": 802,
-   "GlmMoeDsaForCausalLM": 770,
-   "GraniteForCausalLM": 727,
-   "DeepseekV4ForCausalLM": 646,
+   "NemotronHForCausalLM": 851,
+   "Olmo2ForCausalLM": 805,
+   "GlmMoeDsaForCausalLM": 771,
+   "GraniteForCausalLM": 737,
+   "DeepseekV4ForCausalLM": 645,
    "GPTJForCausalLM": 617,
    "OlmoForCausalLM": 602,
-   "GraniteMoeHybridForCausalLM": 562,
+   "GraniteMoeHybridForCausalLM": 563,
    "CohereForCausalLM": 550,
-   "DeepseekV3ForCausalLM": 546,
+   "DeepseekV3ForCausalLM": 545,
+   "Qwen4MoeForConditionalGeneration": 532,
    "SmolLM3ForCausalLM": 523,
-   "Qwen4MoeForConditionalGeneration": 510,
    "PicoDecoderHF": 505,
    "LlavaLlamaForCausalLM": 451,
    "GPTBigCodeForCausalLM": 442,
    "Gemma4UnifiedForConditionalGeneration": 399,
    "CodeGenForCausalLM": 387,
-   "Qwen3NextForCausalLM": 376,
+   "Qwen3NextForCausalLM": 377,
    "Lfm2MoeForCausalLM": 372,
    "MT5ForConditionalGeneration": 369,
-   "Lfm3ForCausalLM": 355,
+   "Lfm3ForCausalLM": 366,
    "QWenLMHeadModel": 350,
-   "Glm4MoeForCausalLM": 339,
+   "Glm4MoeForCausalLM": 340,
    "Cohere2ForCausalLM": 326,
    "MiniMaxM2ForCausalLM": 316,
    "Starcoder2ForCausalLM": 311,
    "RWForCausalLM": 300,
    "MPTForCausalLM": 274,
-   "Qwen3_5MoeForCausalLM": 271,
+   "Qwen3_5MoeForCausalLM": 273,
    "OpenLMForCausalLM": 266,
    "Mistral3ForConditionalGeneration": 258,
    "DynamicAlibiForCausalLM": 245,
+   "DFlash2DraftModel": 240,
    "DynamicForgettingForCausalLM": 240,
-   "DFlash2DraftModel": 233,
-   "DeepseekV41ForCausalLM": 233,
+   "DeepseekV41ForCausalLM": 234,
    "Glm4ForCausalLM": 232,
    "SeedOssForCausalLM": 232,
-   "Qwen4ExpForConditionalGeneration": 215,
+   "Qwen4ExpForConditionalGeneration": 220,
    "BertLMHeadModel": 211,
    "Spark2_5ForCausalLM": 211,
-   "Gemma4ForCausalLM": 208,
+   "Gemma4ForCausalLM": 210,
    "ExaoneForCausalLM": 200,
    "ConstrainedOPTForCausalLM": 198,
-   "Glm4MoeLiteForCausalLM": 194,
-   "OlmoeForCausalLM": 188,
-   "K2HorizonForCausalLM": 186,
+   "Glm4MoeLiteForCausalLM": 193,
+   "OlmoeForCausalLM": 187,
+   "K2HorizonForCausalLM": 183,
    "BartForConditionalGeneration": 180,
+   "DFlashDraftModel": 178,
    "LagunaForCausalLM": 178,
    "FalconH1ForCausalLM": 176,
    "MobileLLMForCausalLM": 176,
    "DeepseekV2ForCausalLM": 174,
    "ApertusForCausalLM": 173,
-   "DFlashDraftModel": 173,
    "JambaForCausalLM": 170,
    "OpenELMForCausalLM": 163,
+   "Inkling2LoopForConditionalGeneration": 159,
    "MambaForCausalLM": 158,
-   "Inkling2LoopForConditionalGeneration": 157,
    "MixFormerSequentialForCausalLM": 155,
    "BailingMoeV3ForCausalLM": 154,
    "NanbeigeForCausalLM": 150,
    "LLaMAForCausalLM": 149,
+   "MuseGlimmerForConditionalGeneration": 142,
    "RobertaForCausalLM": 139,
+   "Glm5NextForConditionalGeneration": 138,
    "LlamaForCausalLMEagle3": 138,
-   "Glm5NextForConditionalGeneration": 137,
-   "MuseGlimmerForConditionalGeneration": 136,
    "HunYuanDenseV1ForCausalLM": 133,
    "BaichuanForCausalLM": 132,
-   "FlintForCausalLM": 131,
+   "FlintForCausalLM": 132,
    "DeciLMForCausalLM": 127,
    "NanochatGPTForCausalLM": 126,
    "OpensciForCausalLM": 125,
+   "ErgoForCausalLM": 122,
    "StableLMEpochForCausalLM": 122,
-   "ErgoForCausalLM": 121,
    "InternLM2ForCausalLM": 121,
    "MiniCPMForCausalLM": 120,
    "MBartForConditionalGeneration": 115,
+   "MiMoV2ForCausalLM": 115,
+   "Qwen2MoeForCausalLM": 115,
    "CambrianQwenForCausalLM": 113,
-   "Qwen2MoeForCausalLM": 113,
-   "MiMoV2ForCausalLM": 112,
    "HYV3ForCausalLM": 105,
    "BartForCausalLM": 100,
    "DeepseekV32ForCausalLM": 100,
    "RwkvForCausalLM": 94,
+   "MellumForCausalLM": 93,
    "LlavaQwen2ForCausalLM": 92,
-   "MellumForCausalLM": 90,
    "JAISLMHeadModel": 89,
    "BioGptForCausalLM": 86,
    "Llama4ForCausalLM": 85,
@@ -301,24 +301,24 @@
    "XGLMForCausalLM": 78,
    "DSparkDraftModel": 76,
    "MarianForCausalLM": 76,
+   "MiniCPM5MoEForCausalLM": 75,
    "NanoChatForCausalLM": 75,
    "LISAForCausalLM": 74,
-   "MiniCPM5MoEForCausalLM": 74,
    "KORMoForCausalLM": 73,
    "NMMaskMoELLaVAQwen3ForCausalLM": 73,
    "RWKV7ForCausalLM": 71,
+   "Dory2ForCausalLM": 68,
    "TransformerForCausalLM": 68,
    "Exaone4ForCausalLM": 67,
    "Gemma4AssistantForCausalLM": 66,
    "Ernie4_5_MoeForCausalLM": 63,
+   "GlmLoopForConditionalGeneration": 63,
    "LlamaModel": 63,
    "BitNetForCausalLM": 62,
-   "GlmLoopForConditionalGeneration": 61,
    "T5WithLMHeadModel": 59,
-   "Dory2ForCausalLM": 58,
+   "GPT": 58,
    "HelixForCausalLM": 58,
    "GPJTGPT2ModelForCausalLM": 57,
-   "GPT": 57,
    "CacaForCausalLM": 56,
    "MinistralForCausalLM": 56,
    "YiForCausalLM": 56,
@@ -334,10 +334,10 @@
    "OuroForCausalLM": 50,
    "Phi4MMForCausalLM": 50,
    "GraniteMoeForCausalLM": 49,
-   "Ministral3ForCausalLM": 49,
    "SarvamMoEForCausalLM": 49,
    "IQuestCoderForCausalLM": 48,
    "LLaDAModelLM": 48,
+   "Ministral3ForCausalLM": 48,
    "PITForCausalLM": 48,
    "Qwen3DSparkModel": 46,
    "SDARForCausalLM": 45,
@@ -358,13 +358,13 @@
    "HyperCLOVAXForCausalLM": 38,
    "OLMoForCausalLM": 38,
    "RavenForCausalLM": 38,
+   "HYV4FlashForConditionalGeneration": 37,
    "RicursiveForCausalLM": 37,
    "XLNetLMHeadModel": 37,
    "Ernie5_5_MoeForCausalLM": 36,
    "MobilintLlamaForCausalLM": 36,
    "T5GemmaForConditionalGeneration": 36,
    "GlmForCausalLM": 35,
-   "HYV4FlashForConditionalGeneration": 35,
    "InternLM3ForCausalLM": 35,
    "OrionForCausalLM": 35,
    "Qwen2Model": 35,
@@ -385,9 +385,9 @@
    "TransformerLM": 32,
    "ZhinaoForCausalLM": 32,
    "GigaChat4ForCausalLM": 31,
+   "KimiK31ForConditionalGeneration": 31,
    "Rwkv7ForCausalLM": 31,
    "ByteLMV7": 30,
-   "KimiK31ForConditionalGeneration": 30,
    "NanoGPTForCausalLM": 30,
    "RetNetForCausalLM": 30,
    "XLMRobertaForCausalLM": 30,
@@ -408,13 +408,13 @@
    "Mamba2ForCausalLM": 26,
    "MultiScaleForCausalLM": 26,
    "OpenAIGPTLMHeadModel": 26,
+   "Qwen4ExpForCausalLM": 26,
    "Raon1MiniForCausalLM": 26,
    "SarvamMLAForCausalLM": 26,
    "BailingMoeV2_5ForCausalLM": 25,
    "GPT2MoEForCausalLM": 25,
    "GPTNeoXModel": 25,
    "LlavaLlamaModel": 25,
-   "Qwen4ExpForCausalLM": 25,
    "SparseLlamaForCausalLM": 25,
    "BeamForCausalLM": 24,
    "CTRLLMHeadModel": 24,
@@ -452,6 +452,7 @@
    "GPT2Model": 20,
    "Kolibri1_1ForCausalLM": 20,
    "MiniMindForCausalLM": 20,
+   "MobileMoEForCausalLM": 20,
    "MobilintQwen3ForCausalLM": 20,
    "NanochronoForCausalLM": 20,
    "OlmicroForCausalLM": 20,
@@ -470,7 +471,6 @@
    "ChatGLMModel": 18,
    "GPTForCausalLM": 18,
    "MFuyuForCausalLM": 18,
-   "MobileMoEForCausalLM": 18,
    "QuasarForCausalLM": 18,
    "Qwen3VLMoeForConditionalGeneration": 18,
    "RECAST8b_LlamaForCausalLM": 18,
@@ -541,6 +541,7 @@
    "Rwkv6ForCausalLM": 13,
    "SelfDebiasingGPT2LMHeadModel": 13,
    "YatGPTForCausalLM": 13,
+   "A2DQwen3LMHeadModel": 12,
    "AV2TextForConditionalGeneration": 12,
    "BartModel": 12,
    "BlockMTPForCausalLM": 12,
@@ -554,6 +555,7 @@
    "HFMTPForCausalLM": 12,
    "IndustrySLM": 12,
    "KDAForCausalLM": 12,
+   "KLMForCausalLM": 12,
    "LLamaLongBEL": 12,
    "LafaForCausalLM": 12,
    "Metis16ForCausalLM": 12,
@@ -566,13 +568,14 @@
    "PlamoForCausalLM": 12,
    "QuarkForCausalLM": 12,
    "Qwen3OmniMoeForConditionalGeneration": 12,
+   "Qwen4MoeForCausalLM": 12,
    "RoFormerForCausalLM": 12,
    "StripedHyenaModelForCausalLM": 12,
    "T5LaForConditionalGeneration": 12,
    "TTTForCausalLM": 12,
    "Zamba2ForCausalLM": 12,
-   "A2DQwen3LMHeadModel": 11,
    "BananaMind2ProForCausalLM": 11,
+   "Bienenelfe1ForCausalLM": 11,
    "Boris2ForCausalLM": 11,
    "DomynEdgeForCausalLM": 11,
    "ElectraForCausalLM": 11,
@@ -582,11 +585,11 @@
    "HGRNBitForCausalLM": 11,
    "HYV4ForCausalLM": 11,
    "JarvisTitanMoEForCausalLM": 11,
-   "KLMForCausalLM": 11,
    "MarianMTModel": 11,
    "MiMoForCausalLM": 11,
    "MiniCPM3ForCausalLM": 11,
    "MoLM": 11,
+   "Model": 11,
    "OlalaForCausalLM": 11,
    "Qwen2BMForCausalLM": 11,
    "Qwen2ParScaleForCausalLM": 11,
@@ -598,8 +601,8 @@
    "AnemoneForCausalLM": 10,
    "Avey": 10,
    "BabyLlamaForCausalLM": 10,
+   "BailingMoeV3VLForConditionalGeneration": 10,
    "BambaForCausalLM": 10,
-   "Bienenelfe1ForCausalLM": 10,
    "EmoForCausalLM": 10,
    "FinanceDecoder": 10,
    "GPTBERTForCausalLM": 10,
@@ -622,7 +625,6 @@
    "Plamo3ForCausalLM": 10,
    "Prot2TextModel": 10,
    "Qwen2_5OmniForConditionalGeneration": 10,
-   "Qwen4MoeForCausalLM": 10,
    "ReformerModelWithLMHead": 10,
    "RingAttentionGPT2LMHeadModel": 10,
    "TinyLlavaForConditionalGeneration": 10,
@@ -632,7 +634,6 @@
    "modeling_sparsetral.MistralForCausalLM": 10,
    "ACIPModel": 9,
    "AliceAIForCausalLM": 9,
-   "BailingMoeV3VLForConditionalGeneration": 9,
    "BananaMind2NanoForCausalLM": 9,
    "BananaMind2PicoForCausalLM": 9,
    "BlenderbotForCausalLM": 9,
@@ -657,7 +658,6 @@
    "MiniMindLM": 9,
    "MllamaForConditionalGeneration": 9,
    "MoELLaVAQwen3ForCausalLM": 9,
-   "Model": 9,
    "MoshiForConditionalGeneration": 9,
    "PhimoeForCausalLM": 9,
    "QuokkaForCausalLM": 9,
@@ -691,6 +691,7 @@
    "GPTOptim": 8,
    "HeliumForCausalLM": 8,
    "HyenaDNAForCausalLM": 8,
+   "InklingForConditionalGeneration": 8,
    "InstellaForCausalLM": 8,
    "LlavaMPTForCausalLM": 8,
    "LlavaQwen3ForCausalLM": 8,
@@ -733,7 +734,6 @@
    "GigaChat35ForCausalLM": 7,
    "HaidassForCausalLM": 7,
    "Inkling2ForConditionalGeneration": 7,
-   "InklingForConditionalGeneration": 7,
    "Int8OPTForCausalLM": 7,
    "K3DSparkModel": 7,
    "LegoSpecModel": 7,
@@ -871,6 +871,7 @@
    "HybridLexicalForCausalLM": 5,
    "INFLMForCausalLM": 5,
    "IdeficsForVisionText2Text": 5,
+   "InfixV1ForCausalLM": 5,
    "Inkling2LoopForCausalLM": 5,
    "JetMoeForCausalLM": 5,
    "KANGPT2LMHeadModel": 5,
@@ -987,7 +988,6 @@
    "HyenaDnaForCausalLM": 4,
    "HyperNetEmbeddedQwen2ForCausalLM": 4,
    "HyperNixForCausalLM": 4,
-   "InfixV1ForCausalLM": 4,
    "IsaacForConditionalGeneration": 4,
    "KamboForCausalLM": 4,
    "KenchiForCausalLM": 4,
@@ -1296,6 +1296,7 @@
    "PipelinedGPT2LMHeadModel": 3,
    "PipelinedT5ForConditionalGeneration": 3,
    "PlumbQwen3_5ForConditionalGeneration": 3,
+   "PollikForCausalLM": 3,
    "PrefixXRDGPT": 3,
    "ProphetNetForCausalLM": 3,
    "PrunedQwen3_5MoeForCausalLM": 3,
@@ -1364,6 +1365,7 @@
    "VortexForCausalLM": 3,
    "WiolaForCausalLM": 3,
    "XLMRobertaForSequenceClassification": 3,
+   "Xing4_1FlashForCausalLM": 3,
    "YsnrfdForCausalLM": 3,
    "Zarya": 3,
    "ZsGPT2LMHeadModel": 3,
@@ -1382,7 +1384,6 @@
    "AWQCompatibleLlamaForCausalLM": 2,
    "AWQCompatibleQwen2ForCausalLM": 2,
    "AXK1ForCausalLM": 2,
-   "AbDuoForCausalLM": 2,
    "AblationForCausalLM": 2,
    "AceRAG": 2,
    "AdditionForCausalLM": 2,
@@ -1775,7 +1776,6 @@
    "PicoLMV3ForCausalLM": 2,
    "PinkElephantForCausalLM": 2,
    "Pix2SeqForConditionalGeneration": 2,
-   "PollikForCausalLM": 2,
    "PollockForCausalLM": 2,
    "PolyLLaMAForCausalLM": 2,
    "PopeyeForCausalLM": 2,
@@ -1994,6 +1994,7 @@
    "AelPro40BForCausalLM": 1,
    "AeroForConditionalGeneration": 1,
    "AetherHybridForCausalLM": 1,
+   "AetherLoopForCausalLM": 1,
    "AetherMindForCausalLM": 1,
    "AetherStoryModel": 1,
    "AffineUUM8DS4ForCausalLM": 1,
@@ -2058,6 +2059,7 @@
    "AutonomousGhostGPT1": 1,
    "AveyDecoderMoEForCausalLM": 1,
    "AveyForCausalLM": 1,
+   "AxiomIAForCausalLM": 1,
    "AxonModel": 1,
    "AxyronAtomicForCausalLM": 1,
    "AyaVisionForConditionalGeneration": 1,
@@ -2125,6 +2127,7 @@
    "ByteGPTForCausalLM": 1,
    "ByteMixtureForCausalLM": 1,
    "C3LiteForNextChar": 1,
+   "CANARYPUBa4608cdbArch": 1,
    "CBPEQwen3ForCausalLM": 1,
    "CDMMoELMHolographic": 1,
    "CDMMoELMPoincare": 1,
@@ -2321,6 +2324,7 @@
    "ElasticT5ForConditionalGeneration": 1,
    "ElenaForCausalLM": 1,
    "EleosForCausalLM": 1,
+   "ElephantForCausalLM": 1,
    "ElysiumForCausalLM": 1,
    "Ember2ForCausalLM": 1,
    "EmenderGDN2ForCausalLM": 1,
@@ -2382,6 +2386,7 @@
    "FluxnatForCausalLM": 1,
    "FocusMind": 1,
    "FontaineLM": 1,
+   "ForecastLM": 1,
    "ForgeForCausalLM": 1,
    "ForgeLM": 1,
    "ForthLightning": 1,
@@ -2505,6 +2510,7 @@
    "HaloSForCausalLM": 1,
    "HaltCoTForCausalLM": 1,
    "HangulGemmaDeobfuscator": 1,
+   "HankyuForCausalLM": 1,
    "HanseForCausalLM": 1,
    "HanziForCausalLM": 1,
    "HaruForConditionalGeneration": 1,
@@ -2546,6 +2552,7 @@
    "HybridTinyForCausalLM": 1,
    "HybridTransformerV2ForCausalLM": 1,
    "Hyper0xModel": 1,
+   "HyperDeltaV25HFForCausalLM": 1,
    "HyperMambaLM": 1,
    "HyperNix0xV32ForCausalLM": 1,
    "HyperNix0xV33ForCausalLM": 1,
@@ -2837,6 +2844,7 @@
    "MiMoV2ASRForCausalLM": 1,
    "MiaAIForCausalLM": 1,
    "MicroBananaForCausalLM": 1,
+   "MicroGPTC64ForCausalLM": 1,
    "MicroLlama": 1,
    "MicroStoryBananaMindModel": 1,
    "MightyLlamaForCausalLM": 1,
@@ -2980,6 +2988,7 @@
    "NeedleForConditionalGeneration": 1,
    "NekoForCausalLM": 1,
    "NekoLMLoopForCausalLM": 1,
+   "NemotronForDecision": 1,
    "NemotronHAugmentedForCausalLM": 1,
    "NemotronHFoldedForCausalLM": 1,
    "NemotronLabsDiffusionVLMModel": 1,
@@ -3004,6 +3013,7 @@
    "NextChatForCausalLM": 1,
    "NextGenForCausalLM": 1,
    "NexusQuantumForCausalLM": 1,
+   "Nik": 1,
    "NikGPT": 1,
    "NimbusMindForCausalLM": 1,
    "NimoForCausalLM": 1,
@@ -3030,6 +3040,7 @@
    "OLM3NanoForCausalLM": 1,
    "OPTModel": 1,
    "OS24ForCausalLM": 1,
+   "OblikForCausalLM": 1,
    "ObsidianMultiscreenForCausalLM": 1,
    "OcelotForCausalLM": 1,
    "OkamelaAIForCausalLM": 1,
@@ -3165,6 +3176,7 @@
    "QTensorGemma4ForCausalLM": 1,
    "QWenForCausalLM": 1,
    "QawelForCausalLM": 1,
+   "QingyiImpulseForCausalLM": 1,
    "QuadOrbitForCausalLM": 1,
    "QuantizedT5ForConditionalGeneration": 1,
    "QuartzA2Mid": 1,
@@ -3470,6 +3482,7 @@
    "ThreeDigitBasicCalcForCausalLM": 1,
    "TianqiMoEForCausalLM": 1,
    "Tijdmachine": 1,
+   "TilvarForCausalLM": 1,
    "TimblHuggingFaceModel": 1,
    "TimeGPTForCausalLM": 1,
    "TinkaaLMForCausalLM": 1,
@@ -3491,6 +3504,7 @@
    "TinyTransformerForCausalLM": 1,
    "TinyV4": 1,
    "TitansMACTransformer": 1,
+   "TobaMoE": 1,
    "TokenFormerForCausalLM": 1,
    "TokiLM": 1,
    "TomatoForCausalLM": 1,
@@ -3554,6 +3568,7 @@
    "VTXNLoopForCausalLM": 1,
    "VantageTitanForCausalLM": 1,
    "VaporForCausalLM": 1,
+   "VecitForCausalLM": 1,
    "VegaLMForCausalLM": 1,
    "VegaV1ForCausalLM": 1,
    "VelaLumenForCausalLM": 1,
@@ -3588,6 +3603,7 @@
    "VxtralForCausalLM": 1,
    "VyuhuForCausalLM": 1,
    "WVY": 1,
+   "WVYLoopDeltaV2": 1,
    "WaterForCausalLM": 1,
    "Wav2Vec2BertForCTC": 1,
    "Wbot_1_5": 1,
@@ -3635,6 +3651,8 @@
    "YuE2ForCausalLM": 1,
    "YuE2ForConditionalGeneration": 1,
    "YukiForConditionalGeneration": 1,
+   "ZQARCHG": 1,
+   "ZQARCHP": 1,
    "ZZJRabbit3ForCausalLM": 1,
    "ZZJRabbitModelForCausalLM": 1,
    "ZagrosForCausalLM": 1,
@@ -3707,7 +3725,7 @@
   },
   "model_type_only": {
    "mistral": 1478,
-   "llama": 629,
+   "llama": 630,
    "qwen3": 148,
    "qwen2": 107,
    "gpt2": 64,
@@ -3734,6 +3752,7 @@
    "decoder": 8,
    "nanofable": 8,
    "quasar": 8,
+   "brumby": 6,
    "freesolo": 6,
    "lds": 6,
    "nemochonk": 6,
@@ -3753,8 +3772,8 @@
    "qwen3_5": 5,
    "solar": 5,
    "starcoder": 5,
+   "apexlm": 4,
    "ashlm": 4,
-   "brumby": 4,
    "falcon": 4,
    "hybrid_gpt": 4,
    "hyenadna": 4,
@@ -3763,6 +3782,7 @@
    "qed": 4,
    "steering-matrix": 4,
    "xglm": 4,
+   "akio": 3,
    "bart": 3,
    "deepseek": 3,
    "ember_moe": 3,
@@ -3777,6 +3797,7 @@
    "minillm": 3,
    "mistral5_mtp": 3,
    "olmo3": 3,
+   "omni_llm": 3,
    "qwen3_chat": 3,
    "rodan-modern": 3,
    "seq2seq": 3,
@@ -3788,9 +3809,7 @@
    "Qwen3-0.6B": 2,
    "ScalarPotentialLMSARFMassLNMultiXi": 2,
    "aarav-gpt": 2,
-   "akio": 2,
    "amber": 2,
-   "apexlm": 2,
    "ara_qwen": 2,
    "atlas-flash": 2,
    "backpack-gpt2": 2,
@@ -3862,6 +3881,7 @@
    "tiyat": 2,
    "transformer": 2,
    "unilstm": 2,
+   "waltzer": 2,
    "zine": 2,
    "3-stage pipeline: pretrained -> SFT -> RLVR": 1,
    "30.5B": 1,
@@ -3961,7 +3981,6 @@
    "custom-khmer-food-lm": 1,
    "custom-paraphrase": 1,
    "custom-slm": 1,
-   "custom_decoder_only_transformer": 1,
    "custom_seq2seq": 1,
    "custom_transformer": 1,
    "darija_gpt_poc": 1,
@@ -3990,7 +4009,6 @@
    "falcon3-1B-Instruct": 1,
    "falcon3-3B-Base": 1,
    "falcon3-7B-Base": 1,
-   "fastvla": 1,
    "fibonacci": 1,
    "flm": 1,
    "fock-parflm-v2.1-depthcond-multicontext-gaussian-vtheta": 1,
@@ -4063,6 +4081,7 @@
    "localagent": 1,
    "longcoder": 1,
    "looped_transformer": 1,
+   "lumen-char-gpt": 1,
    "mccmd-walker": 1,
    "mdlm": 1,
    "med-slm": 1,
@@ -4150,6 +4169,7 @@
    "ssm_transformer_killer": 1,
    "starcoder2": 1,
    "stasis_decoder": 1,
+   "storygen": 1,
    "supernova_tinyarc": 1,
    "sykollm": 1,
    "t4nt": 1,
@@ -4183,18 +4203,18 @@
    "veovesna-slm": 1,
    "vidai": 1,
    "w2_dllm_moe": 1,
-   "waltzer": 1,
    "wave_diffusion": 1,
    "waveformer": 1,
    "webmind-brain": 1,
    "wilai": 1,
    "word_markov_toy": 1,
+   "world_lit_gpt": 1,
    "wvy_blender": 1,
    "yugioh-decoder-transformer": 1,
    "z1t": 1,
    "zynqgpt_engram": 1
   },
-  "no_arch": 106497,
+  "no_arch": 106889,
   "model_types": {
    "A194LogitEnsembleForCausalLM": {
     "a194_logit_ensemble": 1
@@ -4206,7 +4226,7 @@
     "a2d-qwen2": 2
    },
    "A2DQwen3LMHeadModel": {
-    "a2d-qwen3": 11
+    "a2d-qwen3": 12
    },
    "A2DQwen3_5LMHeadModel": {
     "a2d-qwen3_5": 1
@@ -4326,9 +4346,6 @@
    "AXS1ForCausalLM": {
     "axs1": 1
    },
-   "AbDuoForCausalLM": {
-    "abduo": 2
-   },
    "AbaForCausalLM": {
     "aba": 1
    },
@@ -4385,6 +4402,9 @@
    },
    "AetherHybridForCausalLM": {
     "aether_hybrid": 1
+   },
+   "AetherLoopForCausalLM": {
+    "aetherloop": 1
    },
    "AetherMindForCausalLM": {
     "aethermind": 1
@@ -4711,6 +4731,9 @@
    "AveyForCausalLM": {
     "avey": 1
    },
+   "AxiomIAForCausalLM": {
+    "axiom_ia": 1
+   },
    "AxionForCausalLM": {
     "axion": 4
    },
@@ -4837,7 +4860,7 @@
    },
    "BailingMoeV3VLForConditionalGeneration": {
     "bailing_hybrid": 2,
-    "bailing_moe_v3_vl": 7
+    "bailing_moe_v3_vl": 8
    },
    "Baiwen3ForCausalLM": {
     "baiwen3": 1
@@ -5016,7 +5039,7 @@
     "Biatron": 1
    },
    "Bienenelfe1ForCausalLM": {
-    "bienenelfe1": 10
+    "bienenelfe1": 11
    },
    "BigBirdForCausalLM": {
     "big_bird": 7
@@ -5235,6 +5258,9 @@
    },
    "CALIForCausalLM": {
     "cali": 2
+   },
+   "CANARYPUBa4608cdbArch": {
+    "llama": 1
    },
    "CBHybridLlamaForCausalLM": {
     "cbllama": 2
@@ -5874,7 +5900,7 @@
    "DFlash2DraftModel": {
     "dflash2": 2,
     "dflash2_hrm_text": 1,
-    "qwen3": 227,
+    "qwen3": 234,
     "qwen3_dflash2": 1
    },
    "DFlash2DraftModelVocaTrimJ": {
@@ -5884,7 +5910,7 @@
     "qwen3": 4
    },
    "DFlashDraftModel": {
-    "qwen3": 159
+    "qwen3": 164
    },
    "DFlashLagunaForCausalLM": {
     "laguna": 3
@@ -6082,7 +6108,7 @@
     "deepseek_v3": 2
    },
    "DeepseekV3ForCausalLM": {
-    "deepseek_v3": 487,
+    "deepseek_v3": 486,
     "deepseek_v3_mini": 1,
     "joyai_llm_flash": 16,
     "kimi_k2": 42
@@ -6092,14 +6118,14 @@
    },
    "DeepseekV41ForCausalLM": {
     "deepseek41": 1,
-    "deepseek_v41": 215,
+    "deepseek_v41": 216,
     "deepseek_v41_text": 17
    },
    "DeepseekV4DSpine2DraftModel": {
     "deepseek_v41": 1
    },
    "DeepseekV4ForCausalLM": {
-    "deepseek_v4": 646
+    "deepseek_v4": 645
    },
    "DeepseekV4ForCausalLMDSpark": {
     "deepseek_v4": 1
@@ -6251,7 +6277,7 @@
     "doramax": 1
    },
    "Dory2ForCausalLM": {
-    "dory2": 58
+    "dory2": 68
    },
    "DoryForCausalLM": {
     "dory": 38
@@ -6455,6 +6481,9 @@
    "EleosForCausalLM": {
     "eleos": 1
    },
+   "ElephantForCausalLM": {
+    "elephant": 1
+   },
    "ElysiumForCausalLM": {
     "elysium": 1
    },
@@ -6520,7 +6549,7 @@
     "customize_ensemble": 2
    },
    "ErgoForCausalLM": {
-    "ergo": 120,
+    "ergo": 121,
     "ergo_dense": 1
    },
    "ErgoGTLLMForCausalLM": {
@@ -6815,7 +6844,7 @@
     "flex_qwen2_5_vl_moe": 4
    },
    "FlintForCausalLM": {
-    "flint": 130,
+    "flint": 131,
     "llama": 1
    },
    "Florence2ForConditionalGeneration": {
@@ -6847,6 +6876,9 @@
    },
    "ForCausalLM": {
     "gemma4": 3
+   },
+   "ForecastLM": {
+    "forecast": 1
    },
    "ForgeForCausalLM": {
     "forge": 1
@@ -6954,6 +6986,7 @@
    "GPT": {
     "ChronoGPT": 2,
     "Freedream-1B": 2,
+    "apna": 1,
     "babylang": 1,
     "custom": 1,
     "custom-gpt2": 2,
@@ -7019,7 +7052,7 @@
    "GPT2LMHeadModel": {
     "gatofox": 1,
     "gpt-2": 1,
-    "gpt2": 33964,
+    "gpt2": 33974,
     "gpt5.1": 1,
     "llava": 1,
     "llava-jp": 1,
@@ -7168,7 +7201,7 @@
    },
    "GPTNeoXForCausalLM": {
     "bloom": 1,
-    "gpt_neox": 8146,
+    "gpt_neox": 8147,
     "iak/gpt_pairwise": 1
    },
    "GPTNeoXJapaneseForCausalLM": {
@@ -7295,7 +7328,7 @@
    },
    "Gemma2ForCausalLM": {
     "gemma": 2,
-    "gemma2": 5792
+    "gemma2": 5793
    },
    "Gemma2Model": {
     "gemma2": 4
@@ -7310,7 +7343,7 @@
     "Link_test": 1,
     "gemma2": 1,
     "gemma3": 12,
-    "gemma3_text": 6291,
+    "gemma3_text": 6295,
     "gemma3_text_only": 5
    },
    "Gemma3ForCausalLMTTT": {
@@ -7354,13 +7387,13 @@
     "gemma4_text": 1
    },
    "Gemma4ForCausalLM": {
-    "gemma4": 24,
-    "gemma4_text": 180,
+    "gemma4": 25,
+    "gemma4_text": 181,
     "gemma4_unified": 1,
     "gemma4_unified_text": 3
    },
    "Gemma4ForConditionalGeneration": {
-    "gemma4": 1973,
+    "gemma4": 1976,
     "gemma4_text": 9,
     "gemma4_unified": 1
    },
@@ -7469,10 +7502,10 @@
     "glm4": 232
    },
    "Glm4MoeForCausalLM": {
-    "glm4_moe": 339
+    "glm4_moe": 340
    },
    "Glm4MoeLiteForCausalLM": {
-    "glm4_moe_lite": 194
+    "glm4_moe_lite": 193
    },
    "Glm4MoeLitePlusPlusForCausalLM": {
     "glm4_moe_lite_plus_plus": 1
@@ -7484,17 +7517,17 @@
     "mini_twinlm_glm54_loop_fp8": 1
    },
    "Glm5NextForConditionalGeneration": {
-    "glm5_next": 137
+    "glm5_next": 138
    },
    "GlmForCausalLM": {
     "glm": 35
    },
    "GlmLoopForConditionalGeneration": {
-    "glm_loop": 61
+    "glm_loop": 63
    },
    "GlmMoeDsaForCausalLM": {
     "deepseek_v3": 2,
-    "glm_moe_dsa": 768
+    "glm_moe_dsa": 769
    },
    "GlmOcrForConditionalGeneration": {
     "glm_ocr": 1
@@ -7542,7 +7575,7 @@
     "gpt_oss": 1
    },
    "GptOssForCausalLM": {
-    "gpt_oss": 2090,
+    "gpt_oss": 2091,
     "pruned_gpt_oss": 6
    },
    "GptOssPuzzleForCausalLM": {
@@ -7555,7 +7588,7 @@
     "gptpp": 3
    },
    "GraniteForCausalLM": {
-    "granite": 727
+    "granite": 737
    },
    "GraniteKVShareForCausalLM": {
     "granite_kvshare": 1
@@ -7564,7 +7597,7 @@
     "granitemoe": 49
    },
    "GraniteMoeHybridForCausalLM": {
-    "granitemoehybrid": 562
+    "granitemoehybrid": 563
    },
    "GraniteMoeSWAForCausalLM": {
     "granitemoe_swa": 2
@@ -7726,7 +7759,7 @@
     "hy_v4_dfly": 1
    },
    "HYV4FlashForConditionalGeneration": {
-    "hy_v4_flash": 35
+    "hy_v4_flash": 37
    },
    "HYV4ForCausalLM": {
     "hy_v4": 11
@@ -7763,6 +7796,9 @@
    },
    "HangulGemmaDeobfuscator": {
     "hangul_gemma_deobfuscator": 1
+   },
+   "HankyuForCausalLM": {
+    "hankyu": 1
    },
    "HanseForCausalLM": {
     "hanse": 1
@@ -8018,6 +8054,9 @@
    "HyperCLOVAXForCausalLM": {
     "hyperclovax": 38
    },
+   "HyperDeltaV25HFForCausalLM": {
+    "hyperdelta_v25": 1
+   },
    "HyperLlamaForCausalLM": {
     "hyperllama": 55
    },
@@ -8172,7 +8211,7 @@
     "infimm-zephyr": 1
    },
    "InfixV1ForCausalLM": {
-    "infix_v1": 4
+    "infix_v1": 5
    },
    "InfuseLoop": {
     "infuseloop": 2
@@ -8188,10 +8227,10 @@
     "inkling2_loop_text": 5
    },
    "Inkling2LoopForConditionalGeneration": {
-    "inkling2_loop": 157
+    "inkling2_loop": 159
    },
    "InklingForConditionalGeneration": {
-    "inkling_mm_model": 7
+    "inkling_mm_model": 8
    },
    "InnerLoopARMTForCausalLM": {
     "armt": 2
@@ -8378,7 +8417,7 @@
     "jl_code_python": 1
    },
    "K2HorizonForCausalLM": {
-    "k2_horizon": 186
+    "k2_horizon": 183
    },
    "K3DSparkModel": {
     "k3_dspark": 7
@@ -8402,7 +8441,7 @@
     "kjh": 1
    },
    "KLMForCausalLM": {
-    "klm": 11
+    "klm": 12
    },
    "KNKVFForCausalLM": {
     "knk_vf": 2
@@ -8501,7 +8540,7 @@
     "kimi_k2": 1
    },
    "KimiK31ForConditionalGeneration": {
-    "kimi_k31": 30
+    "kimi_k31": 31
    },
    "KimiK31SuperExpertForCausalLM": {
     "kimi_k31_superexpert": 3
@@ -8892,7 +8931,7 @@
     "qwen3": 9
    },
    "Lfm2ForCausalLM": {
-    "lfm2": 1362
+    "lfm2": 1363
    },
    "Lfm2IDKForCausalLM": {
     "lfm2_idk": 1
@@ -8917,7 +8956,7 @@
     "lfm3": 1
    },
    "Lfm3ForCausalLM": {
-    "lfm3": 355
+    "lfm3": 366
    },
    "Lfm3OmniForConditionalGeneration": {
     "lfm3_omni": 3
@@ -9062,7 +9101,7 @@
     "darwinlm": 4,
     "infini_llama": 3,
     "llaga": 7,
-    "llama": 102848,
+    "llama": 102862,
     "llama3": 1,
     "llama_aqlm": 2,
     "llama_with_landmark": 2,
@@ -9833,7 +9872,7 @@
     "meiiie_v2": 1
    },
    "MellumForCausalLM": {
-    "mellum": 90
+    "mellum": 93
    },
    "MemLlamaForCausalLM": {
     "llama": 1
@@ -9919,7 +9958,7 @@
     "mimo_v2_flash": 21
    },
    "MiMoV2ForCausalLM": {
-    "mimo_v2": 112
+    "mimo_v2": 115
    },
    "MiaAIForCausalLM": {
     "mia_ai_moe": 1
@@ -9929,6 +9968,9 @@
    },
    "MicroBananaForCausalLM": {
     "microbanana": 1
+   },
+   "MicroGPTC64ForCausalLM": {
+    "microgpt_c64": 1
    },
    "MicroLlama": {
     "micro-llama": 1
@@ -9995,7 +10037,7 @@
     "minicpm3": 10
    },
    "MiniCPM5MoEForCausalLM": {
-    "minicpm5_moe": 74
+    "minicpm5_moe": 75
    },
    "MiniCPM5MoeForCausalLM": {
     "minicpm5_moe": 10
@@ -10125,7 +10167,7 @@
     "llama": 1
    },
    "Ministral3ForCausalLM": {
-    "ministral3": 49
+    "ministral3": 48
    },
    "MinistralDualRopeForCausalLM": {
     "ministral_dual_rope": 2
@@ -10160,7 +10202,7 @@
     "llava_llama": 2,
     "llava_mistral": 3,
     "ministral": 8,
-    "mistral": 27958,
+    "mistral": 27951,
     "mistral-lmm": 3,
     "mixtral": 4
    },
@@ -10312,7 +10354,7 @@
     "mobilevlm": 5
    },
    "MobileMoEForCausalLM": {
-    "mobilemoe": 18
+    "mobilemoe": 20
    },
    "MobilintCohere2ForCausalLM": {
     "mobilint-cohere2": 1
@@ -10353,7 +10395,7 @@
    "Model": {
     "clever": 1,
     "delectra": 1,
-    "hy_v4_flash": 2,
+    "hy_v4_flash": 4,
     "ministral3": 4,
     "qwen3": 1
    },
@@ -10561,7 +10603,7 @@
     "muse_glimmer": 5
    },
    "MuseGlimmerForConditionalGeneration": {
-    "muse_glimmer": 136
+    "muse_glimmer": 142
    },
    "MuseGlimmerHFForCausalLM": {
     "muse_glimmer_hf": 2
@@ -10906,6 +10948,9 @@
    "NemotronForCausalLM": {
     "nemotron": 84
    },
+   "NemotronForDecision": {
+    "ministral3": 1
+   },
    "NemotronHAudexForConditionalGeneration": {
     "nemotron_h_audex": 3
    },
@@ -10916,7 +10961,7 @@
     "nemotron_h": 1
    },
    "NemotronHForCausalLM": {
-    "nemotron_h": 848
+    "nemotron_h": 851
    },
    "NemotronHPuzzleForCausalLM": {
     "nemotron_h": 1,
@@ -11020,6 +11065,9 @@
    },
    "NexusQuantumForCausalLM": {
     "nexus_quantum_transformer": 1
+   },
+   "Nik": {
+    "nik": 1
    },
    "NikGPT": {
     "nik_gpt": 1
@@ -11164,6 +11212,9 @@
    "OURSForCausalLM": {
     "llava": 2
    },
+   "OblikForCausalLM": {
+    "oblik": 1
+   },
    "ObsidianMultiscreenForCausalLM": {
     "multiscreen": 1
    },
@@ -11195,7 +11246,7 @@
     "olmo_1124": 1
    },
    "Olmo2ForCausalLM": {
-    "olmo2": 802
+    "olmo2": 805
    },
    "Olmo2ForSequenceClassification": {
     "olmo2": 3
@@ -11207,7 +11258,7 @@
     "olmo2-retrofit": 3
    },
    "Olmo3ForCausalLM": {
-    "olmo3": 1076
+    "olmo3": 1088
    },
    "Olmo3MoeForCausalLM": {
     "olmo3moe": 1
@@ -11228,7 +11279,7 @@
     "olmo": 8
    },
    "OlmoeForCausalLM": {
-    "olmoe": 188
+    "olmoe": 187
    },
    "OlmoeModel": {
     "olmoe": 1
@@ -11629,7 +11680,7 @@
     "llava_phi": 3,
     "mixtral": 1,
     "phi": 2,
-    "phi3": 3272
+    "phi3": 3264
    },
    "Phi3ForSequenceClassification": {
     "phi3": 1
@@ -11814,7 +11865,7 @@
     "qwen3": 1
    },
    "PollikForCausalLM": {
-    "pollik": 2
+    "pollik": 3
    },
    "PollockForCausalLM": {
     "pollock": 2
@@ -12026,6 +12077,9 @@
    "QawelForCausalLM": {
     "qawel": 1
    },
+   "QingyiImpulseForCausalLM": {
+    "qwen3": 1
+   },
    "QovaryxForCausalLM": {
     "qovaryx": 3
    },
@@ -12109,7 +12163,7 @@
     "darwinlm": 2,
     "llava_qwen1_5": 1,
     "outlier_150b_rexmoe": 1,
-    "qwen2": 48842,
+    "qwen2": 48877,
     "qwen2idae": 8,
     "qwen3_5": 2,
     "simulvoice_runtime_probe": 1,
@@ -12160,7 +12214,7 @@
     "qwen2": 35
    },
    "Qwen2MoeForCausalLM": {
-    "qwen2_moe": 106,
+    "qwen2_moe": 108,
     "qwen2_moe_compressed": 3,
     "qwen2moe": 3,
     "umochi": 1
@@ -12290,7 +12344,7 @@
     "hyperlm_qwen3": 1,
     "llama": 7,
     "patched_qwen3": 1,
-    "qwen3": 35002,
+    "qwen3": 35061,
     "qwen3_moe": 3
    },
    "Qwen3ForCausalLMWithSIREN": {
@@ -12344,7 +12398,7 @@
     "qwen3_moe": 19
    },
    "Qwen3MoeForCausalLM": {
-    "qwen3_moe": 1901
+    "qwen3_moe": 1904
    },
    "Qwen3MoeFusedForCausalLM": {
     "qwen3_moe": 2
@@ -12361,7 +12415,7 @@
    },
    "Qwen3NextForCausalLM": {
     "qwen3_5": 1,
-    "qwen3_next": 375
+    "qwen3_next": 376
    },
    "Qwen3OmniMoeForConditionalGeneration": {
     "qwen3_omni_moe": 12
@@ -12424,11 +12478,11 @@
    "Qwen3_5ForCausalLM": {
     "jev_text": 2,
     "prism_hadamard_qwen35": 2,
-    "qwen3_5": 169,
-    "qwen3_5_text": 2286
+    "qwen3_5": 170,
+    "qwen3_5_text": 2300
    },
    "Qwen3_5ForConditionalGeneration": {
-    "qwen3_5": 5179,
+    "qwen3_5": 5199,
     "qwen3_5_delta_softmax": 2,
     "qwen3_5_text": 7
    },
@@ -12442,11 +12496,11 @@
     "qwen3_5": 2
    },
    "Qwen3_5MoeForCausalLM": {
-    "qwen3_5_moe": 48,
+    "qwen3_5_moe": 50,
     "qwen3_5_moe_text": 223
    },
    "Qwen3_5MoeForConditionalGeneration": {
-    "qwen3_5_moe": 1735,
+    "qwen3_5_moe": 1736,
     "qwen3_5_moe_text": 1,
     "qwen3_5_mtp": 1
    },
@@ -12487,12 +12541,12 @@
    },
    "Qwen4ExpForCausalLM": {
     "qwen4_exp": 4,
-    "qwen4_exp_text": 17,
+    "qwen4_exp_text": 18,
     "qwen4exp": 2,
     "splash-packed-q4-qwen4exp": 2
    },
    "Qwen4ExpForConditionalGeneration": {
-    "qwen4_exp": 215,
+    "qwen4_exp": 220,
     "qwen4_moe": 1
    },
    "Qwen4ExpTextForCausalLM": {
@@ -12506,11 +12560,11 @@
    },
    "Qwen4MoeForCausalLM": {
     "qwen4_moe": 1,
-    "qwen4_moe_text": 9
+    "qwen4_moe_text": 11
    },
    "Qwen4MoeForConditionalGeneration": {
     "qwen4_exp": 11,
-    "qwen4_moe": 499
+    "qwen4_moe": 521
    },
    "Qwen4RootformerAdapterV3": {
     "rootformer_qwen4_adapter": 1
@@ -13796,7 +13850,7 @@
    },
    "T5ForConditionalGeneration": {
     "CodeT5": 1,
-    "t5": 1122
+    "t5": 1124
    },
    "T5ForSequenceClassification": {
     "t5": 1
@@ -14013,6 +14067,9 @@
    "Tijdmachine": {
     "tijdmachine": 1
    },
+   "TilvarForCausalLM": {
+    "tilvar": 1
+   },
    "TimblHuggingFaceModel": {
     "gpt2": 1
    },
@@ -14146,6 +14203,9 @@
    },
    "TitansMACTransformer": {
     "llama": 1
+   },
+   "TobaMoE": {
+    "toba_moe": 1
    },
    "TokiLM": {
     "tokilm": 1
@@ -14474,6 +14534,9 @@
    "VaultGemmaForCausalLM": {
     "vaultgemma": 3
    },
+   "VecitForCausalLM": {
+    "vecit": 1
+   },
    "VectaBassForCausalLM": {
     "vectabass": 33
    },
@@ -14633,6 +14696,9 @@
    "WVYForCausalLM": {
     "wvy": 2
    },
+   "WVYLoopDeltaV2": {
+    "wvy_loopdelta_v2": 1
+   },
    "WasmInterpreterTransformer": {
     "wasm-interpreter-transformer": 2
    },
@@ -14765,6 +14831,9 @@
    "Xing4_0ForCausalLM": {
     "xing4_0": 20
    },
+   "Xing4_1FlashForCausalLM": {
+    "xing4_1_flash": 3
+   },
    "XingChen4ForCausalLM": {
     "xingchen4": 1
    },
@@ -14882,6 +14951,12 @@
    },
    "YunmoNextHFForCausalLM": {
     "yunmo_next": 7
+   },
+   "ZQARCHG": {
+    "llama": 1
+   },
+   "ZQARCHP": {
+    "llama": 1
    },
    "ZYR3ForCausalLM": {
     "zyr3": 2
@@ -15101,8 +15176,8 @@
     "xlstm": 3
    }
   },
-  "total": 464636,
-  "pages": 465,
+  "total": 465331,
+  "pages": 466,
   "complete": true
  }
 }

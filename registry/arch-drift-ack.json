@@ -1,7 +1,7 @@
 {
   "about": "The reviewed boundary of this engine's GGUF architecture coverage: every architecture that drifts from upstream llama.cpp today, with why it drifts. tools/ci/arch_drift_check.py fails on an architecture that drifts and is not named here, and on an entry here that no longer drifts. Keep the entries small: class + why + the upstream commit that introduced it.",
-  "reviewed": "2026-12-25",
-  "upstream_snapshot": "5090ef2882aa8c665218b633b840ef48afd186c0",
+  "reviewed": "2026-12-31",
+  "upstream_snapshot": "43f93ee8f1614e5d9b8af3ffa3be8af5c21d8100",
   "classes": {
     "needs-pin-bump": "text architecture upstream builds; the fork's upstream base predates it",
     "non-text": "vision/audio/TTS graph, not a text decoder a chat route serves",
@@ -33,6 +33,12 @@
       "since": "2026-12-24",
       "commit": "29bf7a1b2",
       "why": "Upstream added GLM-5.4 text support in llama.cpp#35707. The pinned fork at 377669031 lacks LLM_ARCH_GLM_LOOP, so the engine needs a pin that includes the text decoder."
+    },
+    "hy_v4_next_dfly": {
+      "class": "needs-pin-bump",
+      "since": "2026-12-30",
+      "commit": "f9400339c0b2d9c9babf3714ef0559c24294b3c6",
+      "why": "Upstream llama.cpp#35929 adds the HY4 Flash DFly2 speculative text drafter in src/models/hy-v4-next-dfly.cpp and dispatches LLM_ARCH_HY_V4_NEXT_DFLY in src/llama-model.cpp. The HRX pin 260742e4c predates it. A pin carrying this graph and validation with a matching target are required before claiming draft support."
     },
     "quark": {
       "class": "needs-pin-bump",

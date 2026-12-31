@@ -2327,3 +2327,49 @@ applying its attention, Gated DeltaNet and MoE changes, and preserving that mask
 across prefill and decode. Verify a mixed-language continuation and a fresh session
 with the mask reset before enabling a route. The census keeps this class visible
 with `watch: "report"`.
+
+## 2026-12-31: `HankyuForCausalLM` — reviewed, not an alias (engine#5022)
+
+The 2026-12-31 census watch raised one `!! UNCOVERED` class (engine#5022). Its single model is
+`HankyuAI/Hankyu-0.1` ([repository revision `0381e9e8b98a6294f55e5d056e83e9a7f9fca97c`](https://huggingface.co/HankyuAI/Hankyu-0.1),
+created 2026-12-31T01:53Z, 0 downloads, the author's only repo; there is no second model of the
+class and no GGUF repack on the Hub). The model card says it is a byte-level transformer trained
+from scratch in tinygrad for NodeDOS, the author's browser mini OS, and the repo ships only
+`config.json`, `model.safetensors` (29 F32 tensors, 600 KB), `checkpoint.npz`, `README.md` and
+`banner.png` — no modeling code, no `auto_map`, no tokenizer file. So its graph is read from the
+safetensors header and the author's own reference code, not from a Transformers class.
+
+**Config and tensors.** `config.json`: `architectures [HankyuForCausalLM]`, `model_type hankyu`,
+`vocab_size 256` (`"tokenizer": "byte-level"`, one byte per token), `hidden_size 56`,
+`num_hidden_layers 3`, `num_attention_heads 4`, `max_position_embeddings 128`. The safetensors
+header names the graph: `tok.weight [256, 56]`, `pos.weight [128, 56]` (learned absolute
+positions), per layer `blocks.N.{ln1.weight, ln1.bias, qkv.weight [168, 56], proj.weight [56, 56],
+ln2.weight, ln2.bias, fc.weight [224, 56], fc2.weight [56, 224]}` for `N` = 0..2, `lnf.weight` /
+`lnf.bias [56]`, and `head.weight [256, 56]` (separate from `tok.weight`, so untied). The 29
+tensors and their shapes sum to 149,520 parameters, the count the model card quotes.
+
+**Exact math** (the author's NodeDOS repo, `belugaRtx5080/NodeDOS`, commit `d5335ba632`:
+[`ai/train.py`](https://github.com/belugaRtx5080/NodeDOS/blob/main/ai/train.py) and
+`kernel/kernel.c`, `#define AI_D 56`, `AI_HEADS 4`, `AI_CTX 128`): `tok` plus `pos` at the input;
+pre-norm LayerNorm with eps 1e-5; a fused bias-free QKV projection `56 -> 168`; 4 heads of
+`head_dim` 14 (56 / 4); score scale 1/sqrt(14); causal softmax; output projection 56 -> 56 and a
+residual; a LayerNorm, `fc` 56 -> 224, tanh-approximation GELU, `fc2` 224 -> 56 and a residual;
+then a final LayerNorm and `head` 56 -> 256.
+
+**Why an alias is wrong.** The checkpoint is GPT-2-shaped (learned absolute positions, pre-norm
+LayerNorm, tanh GELU, fused QKV, 4x MLP), but no pinned converter accepts it. The pinned fork
+`260742e4` (1bit-MONSTER/llama.cpp) has no `hankyu` in `conversion/__init__.py` (0 hits), no
+`conversion/hankyu.py` in its tree, and no `hankyu` arch in `src/llama-arch.cpp` (0 hits);
+upstream master `conversion/__init__.py` has 0 hits and GitHub code search for `hankyu` in
+`ggml-org/llama.cpp` returns 0, as does a `HankyuForCausalLM` search in
+`huggingface/transformers`; no llama.cpp issue or PR mentions it. The fork's `conversion/gpt2.py`
+at the pin registers `GPT2LMHeadModel`, `GPT2Model` and `GPT2` only, and it reads
+`transformer.h.N.attn.c_attn` / `c_proj` / `c_fc`, `wte`, `wpe`, `ln_1`, `ln_f` names this
+checkpoint does not carry; llama.cpp GGUF also needs an explicit vocabulary/merges list, while the
+repo ships a 256-byte vocabulary and no tokenizer file at all. Mapping `HankyuForCausalLM` to
+`gpt2` or `llama` in `registry/architectures.json` would advertise support no pinned graph has.
+
+**What real support requires:** an upstream llama.cpp converter (its own `HankyuForCausalLM`, or a
+GPT-2 subclass that renames `tok/pos/blocks/lnf/head` to the GPT-2 GGUF tensors and emits a
+byte-level 256-token vocabulary), plus a `MODEL_ARCH` if the graph differs. Recorded as reviewed,
+`watch: "report"`; revisit if a pin ports a converter or a GGUF repack appears.

@@ -540,6 +540,9 @@ for cls, mid in (
     ("GPT", "learner-subodh/Delivery-Rider-Assistant-SLM"),
     # engine #4985. The Rootformer adapter requires its own session state on top of Qwen4.
     ("Qwen4RootformerAdapterV3", "enver/rootformer-qwen4-35b-a3b"),
+    # engine #5022 (2026-12-31). A from-scratch tinygrad byte-level transformer (HankyuAI/Hankyu-0.1):
+    # no llama.cpp converter or arch at the pin; the GPT-2-shaped tensors do not match gpt2.py's names.
+    ("HankyuForCausalLM", "HankyuAI/Hankyu-0.1"),
     # DeepseekV41ForCausalLM used to be here (issue #522, reviewed report-only, "needs real
     # support: engram + candidate blocks"). Since pin 5e6388a5a it is *mapped* - the fork ships
     # the deepseek41 architecture - so it is asserted below as covered, not as report-only.

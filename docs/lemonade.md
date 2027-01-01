@@ -16,17 +16,17 @@ limitations under the License.
 -->
 # Lemonade
 
-**A Strix Halo machine gets its GPU and NPU paths inside [Lemonade](https://github.com/lemonade-sdk/lemonade) from the
-1bit engine**, which runs there as Lemonade's `onebit` backend; the `onebit` recipe passes Lemonade's own LLM
-test suite on HRX: 31 of 31 tests run, all pass (2 skipped;
-2026-11-05). Lemonade
-is the server users talk to, with its own catalog, downloads, router and UI. For models assigned to the `onebit` recipe, Lemonade starts
-[`1bit serve`](serve.md), waits for health and forwards OpenAI requests to the engine.
-The engine selects the backend and manages its worker. Operators can explicitly enable
-[direct launch for eligible GGUF plans](#the-recipe-that-runs-it).
+[Lemonade](https://github.com/1bit-MONSTER/lemonade) provides the catalogue, downloads, router and UI. Choose the `onebit` recipe to use 1bit through Lemonade’s OpenAI-compatible API.
 
-The GPU route is moving to Loom: AMD's Loom model programs on HRX, served by `loom-serve` behind
-`1bit serve`, one model at a time once each passes an A/B and accuracy gate
+- **Linux** — the Lemonade OneBit archive includes the service and the engine. Supported embedded paths run inference in the service process. Other routes may launch a separate worker.
+- **Windows x64** — the engine ZIP and matching service are separate. Follow the [Windows setup](#windows-x64-and-the-linux-backends) below.
+- **Strix Halo** — [1bit OS](install.md) starts the service on boot. Use the [client guide](clients.md) to connect.
+
+When a recipe launches [`1bit serve`](serve.md), Lemonade waits for health and forwards requests. The engine selects a backend and manages its worker. Operators can explicitly enable [direct launch for eligible GGUF plans](#the-recipe-that-runs-it).
+
+The earlier HRX integration ran 31 Lemonade LLM tests on November 5, 2026. All 31 passed and two more were skipped.
+
+On Strix Halo, `loom-serve` runs Loom model programs on HRX behind `1bit serve` for models that pass the A/B and accuracy gate
 ([#3158](https://github.com/1bit-MONSTER/engine/issues/3158)). 19 models have moved: `config/loom-routes.json`
 routes exactly those, each by its model name, checkpoint size and sha256 together, to its own Loom card (5 under
 `huggingface.co/1bit-MONSTER/`, 5 under `loom-fun/`, 9 under `loom-draft/`); every other model still runs on the
@@ -302,13 +302,17 @@ CPU llama.cpp. On Strix Halo, `--gpu` runs the real one on HRX0:
 scripts/check-ubuntu-2604-lemond.sh out/1bit-<version>-linux-x86_64.tar.zst ~/models/Qwen3-0.6B-Q4_K_M.gguf --gpu
 ```
 
-## Vulkan, ROCm, Metal and CUDA are Lemonade's
+## Windows x64 and the Linux backends
 
-On the GPU the engine is pure HRX (the llama.cpp route today, moving to Loom per model); no Vulkan, ROCm backend, Metal, ZINC or CUDA (RFC #213 stage 3, 2026-10-01: HRX + NPU only; the
-core strip, 2026-10-04: no ZINC, so no CUDA; 2026-10-12: no MLX/Metal route and no Windows
-package). Lemonade ships its own backends for Vulkan, ROCm, CUDA, the CPU, MLX on Apple Silicon and
-Windows, so a model, feature or platform the engine does not run on HRX or the NPU is Lemonade's to
-serve:
+The [RC2 Windows package](https://github.com/1bit-MONSTER/engine/releases/tag/v2026.53-rc2) includes the native engine and Vulkan DLLs. On Windows use `--device vulkan` explicitly with a working driver. CPU and auto select the CPU. For Lemonade use the separate matching service, select the `onebit` recipe and set `LEMONADE_ONEBIT_BIN` to the full path of the extracted `1bit.exe` in the service environment.
+
+### Earlier Linux backend changes
+
+The following historical section describes the October 2026 Linux configuration. See [current device selection](serve.md#removed-devices-and-flags) for subsequent changes.
+
+#### Vulkan, ROCm, Metal and CUDA are Lemonade's
+
+RFC #213 stage 3 focused the Linux build on HRX and the NPU. In that build the device list changed as follows.
 
 - `1bit serve --device vulkan`, `--device rocm`, `--device zinc` and `--device mlx` exit at once
   with that reason, as do `--lean`, `--adaptive`, `--long-model`, `--prefill-device`, `--zinc` and
@@ -318,7 +322,7 @@ serve:
   few upstream-only ones) is refused with a pointer to Lemonade's `llamacpp` recipe.
   Qwen3.8-Flash-Next (`qwen4exp`) runs on HRX since llama.cpp pin `e57beb97`.
 
-In the pinned fork ([1bit-MONSTER/lemonade](https://github.com/1bit-MONSTER/lemonade),
+In the earlier fork revision ([1bit-MONSTER/lemonade](https://github.com/1bit-MONSTER/lemonade),
 `third_party/lemonade` at `80064ba72a98`, fork #15 on `main`), the `onebit` backend has two entries, `hrx` and `npu`
 (`backend_versions.json`); its `vulkan` and `cuda` entries are gone. Lemonade offers `onebit`
 models only on machines with `hrx` or `npu`. Lemonade's other recipes (its `llamacpp` Vulkan, ROCm

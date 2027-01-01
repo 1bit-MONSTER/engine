@@ -919,7 +919,7 @@ and every measured row so far, are in [one-binary.md](one-binary.md).
 On the GPU the engine's default route is HRX. Vulkan is back as an explicit route (P3) and CUDA has a ranked
 slot that refuses without an NVIDIA device (P4); there is no ROCm backend, Metal or ZINC (RFC #213 stage 3,
 2026-10-01: HRX + NPU, zero Vulkan, zero ROCm; the core strip, 2026-10-04: no ZINC; 2026-10-12: no MLX/Metal route). Lemonade ships its own backends for those
-([lemonade.md](lemonade.md#vulkan-rocm-metal-and-cuda-are-lemonades)). `serve` exits at once, with the reason,
+([lemonade.md](lemonade.md#windows-x64-and-the-linux-backends)). `serve` exits at once, with the reason,
 when asked for any of these:
 
 | Asked for | What it was |

@@ -16,13 +16,17 @@ limitations under the License.
 -->
 # Releases
 
+[Latest stable](https://github.com/1bit-MONSTER/engine/releases/latest) · [All downloads](https://github.com/1bit-MONSTER/engine/releases)
+
+The [v2026.53-rc2 prerelease](https://github.com/1bit-MONSTER/engine/releases/tag/v2026.53-rc2) adds native Windows x64 and Arch packages. RC1 was image-only. The owner approved a candidate-specific scope with unrelated Day-0 work deferred. Stable release policy is unchanged. Check the release notes for the signed distribution manifest and known limitations.
+
 **1bit OS is the Puppy Linux appliance** (`ResolutePup64`, woof-CE on the Ubuntu 26.04 base, with
 Lemonade and the engine embedded, our MOK-signed kernel, headless by default and a `desktop` boot
 entry): [os/README.md](../os/README.md), [docs/os-v3.md](os-v3.md). The candidates below shipped the
 BusyBox `os/mini` image under the name `1bit-os-<tag>.img.zst`; that image is the CI/VM target now, not
 1bit OS. **[v2026.47](https://github.com/1bit-MONSTER/engine/releases/tag/v2026.47) (22 Nov 2026) is the first published release**, and it carries the
 Puppy appliance ([v2026.47](#v202647-22-nov-2026--the-first-published-release)); v2026.44 stays a draft.
-Every release is **held until every open engine issue is fixed** (owner, 2026-11-11). A model
+The November 11, 2026 policy **held releases until every open engine issue was fixed**. The RC exception above applies only to the approved candidate. A model
 release that ships inside one of those images is held by its own gate: [docs/publishing-gate.md](publishing-gate.md)
 — GGUF + recipe, a Loom card or a recorded `no-loom-yet`, measured quality/speed rows, the licence
 obligations, and the measured sweet spot; `tools/hf_release_check.py` audits a published repo against it.

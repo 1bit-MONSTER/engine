@@ -27,7 +27,7 @@ Run a language model on your own computer. Serve a local GGUF file with `1bit se
 
 **[Stable downloads](https://github.com/1bit-MONSTER/engine/releases/latest)** · **[Try v2026.53-rc2](https://github.com/1bit-MONSTER/engine/releases/tag/v2026.53-rc2)** · [Documentation](https://1bit.gg/) · [Wiki](https://github.com/1bit-MONSTER/engine/wiki)
 
-## Choose a package
+## What runs where
 
 | Your setup | Start here |
 | --- | --- |
@@ -36,7 +36,7 @@ Run a language model on your own computer. Serve a local GGUF file with `1bit se
 | Lemonade on Linux | Use the OneBit archive with the engine and service bundled together. |
 | AMD Strix Halo | [Boot 1bit OS from USB](docs/install.md) to try the Puppy Linux appliance with Radeon 8060S and XDNA 2 support. |
 
-## Serve your first model
+## Get started
 
 With the engine installed, replace the example path with a compatible GGUF file you already have. Start on CPU.
 
@@ -54,11 +54,15 @@ Open `http://127.0.0.1:8080/v1/models` to check the server. [Compare measured re
 
 > **Qwen4 on Loom** — Keep the bundled card on checkpoint `252c8a4e`. The newer `e1bd2361` layout can cause GPU faults. See the [RC2 notes](https://github.com/1bit-MONSTER/engine/releases/tag/v2026.53-rc2) for verification and setup.
 
-## Need a hand?
+## Links
 
 [Join Discord](https://discord.gg/fa5m4Vawpa) or [open an issue](https://github.com/1bit-MONSTER/engine/issues/new). Include your OS, hardware, engine version, model filename and the first error. Remove private prompts and keys.
 
-[Contribute](CONTRIBUTING.md) · [Model publishing guide](docs/publishing-gate.md) · [Release history](docs/milestones.md) · [Credits](docs/credits.md)
+[Contribute](CONTRIBUTING.md) · [Model publishing guide](docs/publishing-gate.md) · [Credits](docs/credits.md)
+
+## Milestones
+
+[RC1](https://github.com/1bit-MONSTER/engine/releases/tag/v2026.53-rc1) shipped the Strix Halo image. [RC2](https://github.com/1bit-MONSTER/engine/releases/tag/v2026.53-rc2) adds the full Linux distribution and native Windows x64. See the [timeline](docs/milestones.md).
 
 ## License
 

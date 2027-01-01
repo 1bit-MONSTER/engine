@@ -23,9 +23,9 @@ limitations under the License.
 
 # 1bit engine
 
-Run a language model on your own computer. Serve a local GGUF file with `1bit serve`, or use the engine through [Lemonade](docs/lemonade.md) and connect an [OpenAI-compatible client](docs/clients.md).
+Run local GGUF models on Linux and Windows x64 with `1bit serve`. On Linux, [Lemonade](docs/lemonade.md) embeds 1bit for supported models. Connect an [OpenAI-compatible client](docs/clients.md) or try 1bit OS on AMD Strix Halo.
 
-**[Stable downloads](https://github.com/1bit-MONSTER/engine/releases/latest)** · **[Try v2026.53-rc2](https://github.com/1bit-MONSTER/engine/releases/tag/v2026.53-rc2)** · [Documentation](https://1bit.gg/) · [Wiki](https://github.com/1bit-MONSTER/engine/wiki)
+**[Stable downloads](https://github.com/1bit-MONSTER/engine/releases/latest)** · **[Try v2026.53-rc2](https://github.com/1bit-MONSTER/engine/releases/tag/v2026.53-rc2)** · [Documentation](https://1bit.gg/) · [Models](https://huggingface.co/1bit-MONSTER) · [Benchmarks](https://huggingface.co/spaces/1bit-MONSTER/weekly-milestones) · [Wiki](https://github.com/1bit-MONSTER/engine/wiki)
 
 ## What runs where
 

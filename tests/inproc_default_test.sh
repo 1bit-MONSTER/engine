@@ -95,9 +95,28 @@ else
         'grep -q "embedded in this process on cpu: ngl 0, GGML_HRX_DISABLE=1" "$scratch/inproc.log"'
     check "--device cpu in-process holds no /dev/kfd (vacuous on a box without one)" \
         '[ "$(ls -l /proc/$p1/fd 2>/dev/null | grep -c /dev/kfd)" = 0 ]'
-    body=$(curl -s -m 60 -X POST "http://127.0.0.1:$port/v1/chat/completions" -H 'content-type: application/json' \
-                -d '{"model":"m","messages":[{"role":"user","content":"hi"}],"max_tokens":4,"temperature":0}')
-    check "the default route answers chat with the split payload" 'case "$body" in *"\"content\""*) true;; *) false;; esac'
+    # A Vulkan module can be discovered on a CPU route. Compare this process's DRM engine time
+    # after startup and through distinct prefills. A repeated prompt may reuse an entire prefill.
+    drm_time() {
+        local fd
+        for fd in /proc/"$p1"/fd/*; do
+            case "$(readlink "$fd")" in
+                /dev/dri/*) awk '/^drm-engine-.*:.* ns$/ { print $1, $2 }' "/proc/$p1/fdinfo/${fd##*/}" || return 1 ;;
+            esac
+        done
+    }
+    before=$(drm_time) || fail=1
+    for country in France Japan; do
+        body=$(curl -fsS -m 60 -X POST "http://127.0.0.1:$port/v1/chat/completions" -H 'content-type: application/json' \
+                    -d '{"model":"m","messages":[{"role":"user","content":"Name the capital of '"$country"' in one word."}],"max_tokens":4,"temperature":0}') || fail=1
+        check "the default route answers chat with the split payload ($country)" 'case "$body" in *"\"content\""*) true;; *) false;; esac'
+        after=$(drm_time) || fail=1
+        if [ -n "$before$after" ]; then
+            check "--device cpu consumed no GPU engine time ($country)" '[ "$before" = "$after" ]'
+        else
+            echo "no per-process DRM engine counters reported ($country)"
+        fi
+    done
 # --print-backend's whole purpose is to hand a CALLER (Lemonade's onebit recipe) a command it can exec, so it must print
 # the child's plan even under the in-process default -- an "1bit in-process model.gguf" argv is a plan nobody can run.
 plan=$(env -u GGML_BACKEND_PATH "$bin" serve -m "$model" --device cpu --print-backend 2>/dev/null)

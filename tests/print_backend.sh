@@ -190,8 +190,8 @@ env_of() { printf '%s' "$out" | python3 -c "import json,sys; print(json.load(sys
 
 # engine#3590: an explicit --device cpu keeps the HRX runtime from starting (it opened /dev/kfd); auto is unchanged
 out=$(env -u GGML_HRX_DISABLE "$bin" serve -m "$scratch/small.gguf" --device cpu --llama-server "$here/fake_backend.py" --port 43191 --print-backend 2>"$scratch/err"); rc=$?
-check "cpu plan: GGML_HRX_DISABLE=1, and the argv names no device (exit $rc)" \
-    '[ "$rc" = 0 ] && [ "$(env_of GGML_HRX_DISABLE)" = 1 ] && [ "$(get "\"--device\" in d[\"argv\"]")" = False ]'
+check "cpu plan: GGML_HRX_DISABLE=1, and the argv excludes every offload device (exit $rc)" \
+    '[ "$rc" = 0 ] && [ "$(env_of GGML_HRX_DISABLE)" = 1 ] && [ "$(get "d[\"argv\"][d[\"argv\"].index(\"--device\")+1]")" = none ]'
 out=$(GGML_HRX_DISABLE=0 "$bin" serve -m "$scratch/small.gguf" --device cpu --llama-server "$here/fake_backend.py" --port 43192 --print-backend 2>"$scratch/err"); rc=$?
 check "cpu plan: a GGML_HRX_DISABLE the caller set wins (exit $rc)" '[ "$rc" = 0 ] && [ "$(env_of GGML_HRX_DISABLE)" = - ]'
 out=$(env -u GGML_HRX_DISABLE "$bin" serve -m "$scratch/small.gguf" --device auto --llama-server "$here/fake_backend.py" --port 43193 --print-backend 2>"$scratch/err"); rc=$?

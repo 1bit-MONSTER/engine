@@ -16,7 +16,7 @@
 #
 # Which device `1bit serve` starts a plain .gguf on, without a GPU (RFC #213 stage 3: HRX only,
 # no Vulkan, no ROCm):
-#   - --device cpu: llama-server with no GPU layers and no --device,
+#   - --device cpu: llama-server with no GPU layers or GPU operations,
 #   - --device auto: HRX0 in a build with HRX, the CPU in one without (CI),
 #   - --device auto with --mtp: the same route (HRX drafts on HRX0 now; it used to keep Vulkan),
 #   - --device auto with --mmproj: the same route as a plain file (HRX0 is unverified for vision,
@@ -108,7 +108,10 @@ refused() {
 
 run "$scratch/cpu.json" plain --device cpu
 check "--device cpu runs no GPU layers" '[ "$(after "$scratch/cpu.json" -ngl)" = 0 ]'
-check "  and names no device" '[ "$(after "$scratch/cpu.json" --device)" = None ]'
+check "  and explicitly excludes every offload device" '[ "$(after "$scratch/cpu.json" --device)" = none ]'
+check "  and disables operation offload" '[ "$(field "$scratch/cpu.json" "\"--no-op-offload\" in r[\"argv\"]")" = True ]'
+run "$scratch/cpu-mmproj.json" plain --device cpu --mmproj "$scratch/head.gguf"
+check "  and keeps a projector on CPU" '[ "$(field "$scratch/cpu-mmproj.json" "\"--no-mmproj-offload\" in r[\"argv\"]")" = True ]'
 
 hrx=0
 if grep -q "^ONEBIT_HRX:BOOL=ON" "$(dirname "$bin")/CMakeCache.txt" 2>/dev/null; then hrx=1; fi

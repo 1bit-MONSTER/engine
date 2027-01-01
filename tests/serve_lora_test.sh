@@ -94,6 +94,9 @@ serve_start base
 plain1=$(ask)
 plain2=$(ask)
 serve_stop
+if [ "$plain1" != "$plain2" ]; then
+    printf 'base first=%q repeat=%q\n' "${plain1:0:120}" "${plain2:0:120}"
+fi
 check "the base answers the same text twice" '[ -n "$plain1" ] && [ "$plain1" = "$plain2" ]'
 
 serve_start lora --lora "$adapter"
@@ -106,8 +109,11 @@ check "with --lora the answer changes ($(printf %s "$plain1" | tr -d "\n" | cut 
 # cannot be a different serve answering differently for some other reason.
 serve_start zero --lora-scaled "$adapter" 0.0
 zeroed=$(ask)
+zeroed2=$(ask)
 serve_stop
 check "the same adapter at scale 0.0 answers what the base does" '[ -n "$zeroed" ] && [ "$zeroed" = "$plain1" ]'
+# A fresh start alone cannot catch a divergent answer on the cached prefix.
+check "scale 0.0 repeats the base answer on the second request" '[ -n "$zeroed2" ] && [ "$zeroed2" = "$plain1" ]'
 
 # 3. the base passed as an adapter is not an adapter GGUF: refused by name, before any child loads the model
 out=$("$bin" serve -m "$base" --device cpu --port "$(port)" --lora "$base" ${server:+--llama-server "$server"} 2>&1)

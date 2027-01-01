@@ -179,6 +179,21 @@ check "--device cpu keeps --parallel 4 on a gated delta-net model" '[ "$(after "
 for dev in rocm zinc mlx; do
     check "--device $dev is refused as removed" 'refused "--device $dev was removed" plain --device $dev'
 done
+# In-process llama-serve is optional. Never load weights here. A missing GPU must fail
+# before the loader reaches the synthetic, metadata-only input, even with HRX visible.
+cli_help=$(timeout 20 "$bin" --help 2>&1)
+cli_rc=$?
+check "the CLI advertises its compiled commands" '[ "$cli_rc" -eq 0 ] && [[ "$cli_help" == *"serve "* ]]'
+if [[ "$cli_help" == *"llama-serve --model "* ]]; then
+    unavailable=$(timeout 20 "$bin" llama-serve --model "$scratch/plain.gguf" --device Vulkan999999 --ngl 999 --port 0 2>&1)
+    unavailable_rc=$?
+    check "llama-serve refuses a missing Vulkan device before model load" \
+          '[ "$unavailable_rc" -eq 1 ] && [[ "$unavailable" == *"requested GPU device is unavailable: Vulkan999999"* ]]'
+    cpu_only=$(timeout 20 "$bin" llama-serve --model "$scratch/plain.gguf" --device Vulkan0 --ngl 0 --port 0 2>&1)
+    cpu_only_rc=$?
+    check "llama-serve refuses a GPU request with zero offload" \
+          '[ "$cpu_only_rc" -eq 2 ] && [[ "$cpu_only" == *"--device requires a GPU name and nonzero --ngl"* ]]'
+fi
 # P3 (owner ruling 12-15 on RFC #213): Vulkan is selectable again, so it must NOT be refused as removed. Which
 # message an operator gets depends on the tree, and each arm is deterministic in its own: a build with the module
 # beside the binary gets past this check (the launch arm is the follow-up, so it stops at the .gguf gate), and a
@@ -196,6 +211,8 @@ if [ -e "$(dirname "$bin")/libggml-vulkan.so" ]; then
     # reviewer hit it twice before I did).
     bin_real=$(realpath "$bin")
     check "--device vulkan launches this binary's own llama-serve" '[[ "$pb" == *"llama-serve"* && "$pb" == *"$bin_real"* ]]'
+    check "--device vulkan pins the llama-serve child to Vulkan0 even with HRX installed" \
+          '[[ "$pb" == *"\"--device\",\"Vulkan0\""* ]]'
     check "  ... with the device ngl and no llama-server-only flag" '[[ "$pb" == *"\"--ngl\",\"999\""* ]] && [[ "$pb" != *"--cache-reuse"* ]]'
     # review on #4995: the in-process surface takes --model/--ctx/--alias/--reasoning-budget only, so a projector,
     # a drafter or a slot count is REFUSED by name instead of dropped on the floor.

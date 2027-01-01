@@ -2455,6 +2455,12 @@ static void refuse_inproc_unsupported(const Options& o, const std::string& devic
                                  "would drop the rest silently. Serve it on --device cpu (or hrx), or drop " + bad);
 }
 
+std::string hybrid_provider(const Options& o) {
+    if (!o.prefill_provider.empty()) return o.prefill_provider;
+    const char* provider = std::getenv("ONEBIT_HYBRID_PREFILL");
+    return provider ? provider : "";
+}
+
 Launch launch_for(const Options& o, const std::string& device, int child_port) {
     if (through_wanted(o, device)) return through_launch(o, device, child_port);
     if (const std::string why = own_mtp_not_drafted(o, device); !why.empty())
@@ -2529,6 +2535,11 @@ Launch launch_for(const Options& o, const std::string& device, int child_port) {
         one.ple.clear();     // refused above for the hybrid device; never forwarded through the recursion
         one.no_mtp = true;   // the slot's KV comes from the provider; the GGUF's own MTP head would draft over it unverified
         Launch l = launch_for(one, auto_gguf_device(o), child_port);
+        // HRX selects the allocation class on its first buffer. Offer exportable memory only to
+        // a shared-KV hybrid decoder. As in hybrid::Prefill, even "0" opts in. An operator's HRX setting wins.
+        if (const char* share = std::getenv("ONEBIT_KV_SHARE");
+            l.device == "hrx" && share && *share && !hybrid_provider(o).empty())
+            l.env.emplace_back("GGML_HRX_EXPORTABLE=1");
         char dir[] = "/tmp/1bit-hybrid-XXXXXX";
         if (!::mkdtemp(dir)) throw std::runtime_error(std::string("--device hybrid: cannot make a slot directory: ") + std::strerror(errno));
         l.slot_dir = dir;
@@ -2546,10 +2557,8 @@ Launch launch_for(const Options& o, const std::string& device, int child_port) {
         // `1bit` is a module `1bit` opens and an external /opt/1bit-llama/llama-server cannot (it would need its own
         // copy beside itself, which is a second packaging problem and not the one-binary design).
         //
-        // Measured before it was written (12-16, 8060S): `1bit llama-serve --ngl 999` opens the module
-        // (`load_backend: loaded Vulkan backend from <dir>/libggml-vulkan.so`, `ggml_vulkan: 0 = Radeon 8060S …
-        // KHR_coopmat`) and decodes 206.5 tok/s against 75.5 on `--ngl 0`, so this arm starts the code that already
-        // produced the route's measured row.
+        // --ngl controls layer count. With both modules installed, automatic placement can
+        // choose HRX even after Vulkan registered. Pin the first visible Vulkan device.
         //
         // It returns early on purpose: llama-serve is not llama-server, and passing it llama-server's flags (-np,
         // -ctk, -ot, recipe settings) would be refused by its own parser at startup. Anything the operator asked for
@@ -2576,7 +2585,7 @@ Launch launch_for(const Options& o, const std::string& device, int child_port) {
         else if (arm_ctx.choice.ctx > 0)
             std::fprintf(stderr, "1bit serve: memory: %s", admit::default_ctx_notice(arm_ctx.choice).c_str());
         argv = {self, "llama-serve", "--model", o.model, "--host", "127.0.0.1", "--port", std::to_string(child_port),
-                "--ngl", "999", "--ctx", std::to_string(arm_ctx.ctx)};
+                "--device", "Vulkan0", "--ngl", "999", "--ctx", std::to_string(arm_ctx.ctx)};
         if (!o.alias.empty()) argv.insert(argv.end(), {"--alias", o.alias});
         if (o.reasoning_budget >= 0)
             argv.insert(argv.end(), {"--reasoning-budget", std::to_string(o.reasoning_budget)});
@@ -2694,7 +2703,8 @@ Launch launch_for(const Options& o, const std::string& device, int child_port) {
         // them; Muse-Glimmer's two stale 30B row digests get the authors' 30B template but Muse-Glimmer-1.5-30B (same
         // arch, its own template) keeps its own. A template the user named for the child (LLAMA_ARG_CHAT_TEMPLATE[_FILE])
         // wins, so serve stays out.
-        if (const auto* tpl = official_chat_template(gguf_architecture(o.model));
+        const auto model_arch = gguf_architecture(o.model);
+        if (const auto* tpl = official_chat_template(model_arch);
             tpl && !user_sets_chat_template() &&
             official_template_replaces_embedded(tpl, gguf_chat_template_sha(o.model))) {
             argv.insert(argv.end(), {"--chat-template", tpl->text});
@@ -2708,6 +2718,19 @@ Launch launch_for(const Options& o, const std::string& device, int child_port) {
         // engine#3590: an explicit --device cpu keeps the HRX runtime from starting (it opened /dev/kfd with nothing
         // offloaded). Only when asked for by name: auto's CPU fallback is unchanged. A value the caller set wins.
         if (device == "cpu" && o.device == "cpu") env.push_back("GGML_HRX_DISABLE=1");
+        // On LFM2, restoring a shared prefix can change a greedy CPU reply. Default only this
+        // decoder to a full prefill. The operator and each request can still opt in to reuse.
+        if (device == "cpu" && o.role.empty() && model_arch == "lfm2") {
+            if (std::getenv("LLAMA_ARG_CACHE_PROMPT") == nullptr)
+                argv.push_back("--no-cache-prompt");
+            // Auto uses four slots in one KV pool. Interleaved requests can change reduction
+            // order there. Give each slot its own native context and price all four in admission.
+            // A caller-supplied context would be divided across slots, so leave it untouched.
+            if (o.parallel == 0 && o.ctx_size == 0 && !std::getenv("LLAMA_ARG_N_PARALLEL") &&
+                !std::getenv("LLAMA_ARG_CTX_SIZE") && !std::getenv("LLAMA_ARG_KV_UNIFIED") &&
+                !std::getenv("LLAMA_ARG_KV_UNIFIED_PER_SLOT"))
+                argv.insert(argv.end(), {"-np", "4"});
+        }
         // The target and an external drafter inherit the same loader options.
         const auto fp4 = gguf_rocmfp4_use(o.model);
         const auto& draft_path = o.mtp.empty() ? o.dflash : o.mtp;
@@ -2762,7 +2785,16 @@ Launch launch_for(const Options& o, const std::string& device, int child_port) {
         if (o.ctx_size > 0) { argv.push_back("-c"); argv.push_back(std::to_string(o.ctx_size)); }
         if (!o.flash_attn.empty()) {
             argv.insert(argv.end(), {"-fa", o.flash_attn});
-        } else if (const std::string fa = default_flash_attn(gguf_architecture(o.model), device); !fa.empty()) {
+        } else if (device == "cpu" && o.role.empty() && model_arch == "qwen3" &&
+                   o.ctk.empty() && o.ctv.empty() && !std::getenv("LLAMA_ARG_CACHE_TYPE_K") &&
+                   !std::getenv("LLAMA_ARG_CACHE_TYPE_V") && !std::getenv("LLAMA_ARG_FLASH_ATTN") &&
+                   gguf_int(o.model, "qwen3.embedding_length") == 1024 &&
+                   gguf_int(o.model, "general.file_type") == 15) {
+            // Qwen3 0.6B Q4_K_M on x86 CPU: the last prompt token takes a different
+            // shape on a prefix hit. Standard attention kept the same greedy decision
+            // with 20/21 tokens reused. Leave requested KV formats and FA policies alone.
+            argv.insert(argv.end(), {"-fa", "off"});
+        } else if (const std::string fa = default_flash_attn(model_arch, device); !fa.empty()) {
             // engine#3709 (#3804 review): llama-server's -fa auto resolves to ON for an architecture with no FA node,
             // which builds the worse graph; app/fa_default.h says which and why. A value the user gave wins (above).
 #if defined(ONEBIT_LLAMA_EMBED)
@@ -5054,9 +5086,7 @@ int serve_child(const Options& given) {
     } slot_dir_guard{backends[0].hybrid ? backends[0].slot_dir : ""};
     if (backends[0].hybrid) {
         if (o.pm) throw std::runtime_error("--device hybrid does not combine with --pm (the tool loop forwards its own requests)");
-        std::string provider = o.prefill_provider;
-        if (provider.empty())
-            if (const char* e = std::getenv("ONEBIT_HYBRID_PREFILL"); e && *e) provider = e;
+        std::string provider = hybrid_provider(o);
         std::string elfs;
         if (const char* e = std::getenv("ONEBIT_HYBRID_ELFS"); e && *e) elfs = e;
         if (provider.empty()) {

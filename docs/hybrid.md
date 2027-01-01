@@ -139,9 +139,15 @@ Naming: `--prefill-provider PATH` or `ONEBIT_HYBRID_PREFILL=PATH`; `ONEBIT_HYBRI
 
 The contract above is the file route, and on Strix Halo the file is the whole cost: every byte of the
 prompt's KV is written by the provider and read back by the decoder, through the page cache, for a
-handoff that never leaves the box. `ONEBIT_KV_SHARE=1` on `1bit serve` (the child llama-server inherits
-it) replaces the file with two dma-buf fds. Both sides read it as "set and non-empty": `ONEBIT_KV_SHARE=0`
-still turns the route on, so the opt-out is an *unset* variable, not a zero:
+handoff that never leaves the box. Set `ONEBIT_KV_SHARE=1` on `1bit serve` to pass one dma-buf
+file descriptor per exported region. The child llama-server inherits the setting. Any nonempty
+value enables sharing, including `ONEBIT_KV_SHARE=0`. Unset it to opt out.
+
+With sharing enabled and a prefill provider configured, `1bit serve --device hybrid` defaults the HRX decoder child to
+`GGML_HRX_EXPORTABLE=1` before it allocates KV memory. An explicit value wins. Setting it to
+`0` or `false` disables export, so the decoder can refuse sharing and use the file fallback.
+For a direct HRX `llama-server` launch, set both variables before starting the decoder.
+Other routes retain their ordinary allocation policy. The provider command is
 
 ```
 <provider> --tokens <ids file> --model <model> --layout <header file> --fds <n[,n...]>

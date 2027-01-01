@@ -16,8 +16,8 @@ limitations under the License.
 -->
 # Milestones
 
-Dated, newest last. The short list is in the [README](../README.md#milestones); every release and what it carried is in
-[releases.md](releases.md).
+Dated, newest last. Start with the [README](../README.md) for setup or browse the
+[release history](releases.md).
 
 | when | what |
 |---|---|

@@ -399,6 +399,11 @@ bool load(inproc & s, const std::string & path, const std::string & alias, int n
         }
         s.devices[0] = dev;
         mp.devices = s.devices;
+    } else if (ngl == 0) {
+        // A null list lets llama.cpp pick every GPU, even at zero layers. Pass an empty list
+        // and clear any device left by an earlier model on the same in-process instance.
+        s.devices[0] = nullptr;
+        mp.devices = s.devices;
     }
     // Llama 4's end-of-message token is spelled <|eom|> (official id 200007, app/gguf_meta.h), which
     // llama.cpp's EOG auto-detect misses. When the vocabulary carries that spelling, pass llama.cpp's
@@ -418,6 +423,7 @@ bool load(inproc & s, const std::string & path, const std::string & alias, int n
     }
 
     llama_context_params cp = llama_context_default_params();
+    if (ngl == 0) cp.op_offload = false;
     // The same `-fa` input the child is given (app/fa_default.h): "" leaves llama's AUTO, "on"/"off" set it. Without
     // this the in-process route resolved AUTO for architectures where serve passes "off" -- two inputs to one decision,
     // which is what engine#3709 was written about (review on #4392).

@@ -2717,7 +2717,13 @@ Launch launch_for(const Options& o, const std::string& device, int child_port) {
             argv.insert(argv.end(), {"--reasoning-budget", std::to_string(o.reasoning_budget)});
         // engine#3590: an explicit --device cpu keeps the HRX runtime from starting (it opened /dev/kfd with nothing
         // offloaded). Only when asked for by name: auto's CPU fallback is unchanged. A value the caller set wins.
-        if (device == "cpu" && o.device == "cpu") env.push_back("GGML_HRX_DISABLE=1");
+        if (device == "cpu" && o.device == "cpu") {
+            env.push_back("GGML_HRX_DISABLE=1");
+            // Zero GPU layers still permits llama.cpp to select a GPU for individual host ops.
+            // Exclude all offload devices for this model, without masking other routes' devices.
+            argv.insert(argv.end(), {"--device", "none", "--no-op-offload"});
+            if (!o.mmproj.empty()) argv.push_back("--no-mmproj-offload");
+        }
         // On LFM2, restoring a shared prefix can change a greedy CPU reply. Default only this
         // decoder to a full prefill. The operator and each request can still opt in to reuse.
         if (device == "cpu" && o.role.empty() && model_arch == "lfm2") {
@@ -3863,6 +3869,8 @@ Launch rag_launch(const Options& o, const std::string& model, const char* role, 
         l.argv = {server, "-m", model, "--host", "127.0.0.1", "--port", std::to_string(port),
                   "-ngl", "0", "-c", "8192", "-b", "8192", "-ub", "8192", "-np", "4",
                   std::string("--") + role};
+    if (device == "cpu" && o.device == "cpu")
+        l.argv.insert(l.argv.end(), {"--device", "none", "--no-op-offload"});
 #if defined(ONEBIT_LLAMA_EMBED)
     // engine#3848 multi-instance RAG: this RAG server runs in the same process as the chat server and
     // the other RAG role (up to 3 instances). --llama-child/--llama-server/--print-backend stay the

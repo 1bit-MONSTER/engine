@@ -40,13 +40,24 @@ pid=
 cleanup() { [ -n "$pid" ] && { kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; }; rm -rf "$scratch"; }
 trap cleanup EXIT
 
+# Record what actually reached the child. Hybrid decodes on the CPU in builds without HRX.
+cat > "$scratch/decoder" <<'SH'
+#!/usr/bin/env bash
+printf '%s\n' "${GGML_HRX_EXPORTABLE-unset}" > "$LAUNCH.export"
+printf '%s\n' "$@" > "$LAUNCH.argv"
+exec "$FAKE_BACKEND" "$@"
+SH
+chmod +x "$scratch/decoder"
+unset GGML_HRX_EXPORTABLE ONEBIT_KV_SHARE ONEBIT_HYBRID_PREFILL
+
 start() {   # start <log> [env...]
     local log=$1; shift
     local port code
     # --port 0: the kernel picks and serve reports it, so nothing here picks a port and releases it before serve binds -
     # the release-then-bind race this test used to retry around is gone rather than mitigated (engine #1444/#1485).
-    env FAKE_KVSHARE_MARKER="$scratch/provider.json" FAKE_SLOT_MARKER="$scratch/slot.json" "$@" "$bin" serve -m "$scratch/tiny.gguf" --device hybrid --port 0 --alias hybrid-model \
-        --llama-server "$here/fake_backend.py" --no-mem-check >"$log" 2>&1 &
+    env LAUNCH="$log" FAKE_BACKEND="$here/fake_backend.py" \
+        FAKE_KVSHARE_MARKER="$scratch/provider.json" FAKE_SLOT_MARKER="$scratch/slot.json" "$@" "$bin" serve -m "$scratch/tiny.gguf" --device hybrid --port 0 --alias hybrid-model \
+        --llama-server "$scratch/decoder" --no-mem-check >"$log" 2>&1 &
     pid=$!
     port=$(serve_port_wait "$log" "$pid" 900) || { echo "FAIL serve never reported a port; log=$log"; tail -5 "$log" 2>/dev/null; return 1; }
     api="http://127.0.0.1:$port"
@@ -64,8 +75,18 @@ stop() { kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; pid=; }
 ask() { curl -s "$api/v1/chat/completions" -H 'Content-Type: application/json' \
     -d '{"model": "hybrid-model", "messages": [{"role": "user", "content": "What is the capital of France?"}]}'; }
 
+check "serve starts with sharing unset" 'start "$scratch/plain.log" ONEBIT_HYBRID_PREFILL=/bin/false'
+check "ordinary hybrid leaves the allocator alone" 'grep -qx unset "$scratch/plain.log.export"'
+stop
+check "serve starts with sharing but no provider" 'start "$scratch/local.log" ONEBIT_KV_SHARE=1'
+check "local prefill leaves the allocator alone" 'grep -qx unset "$scratch/local.log.export"'
+stop
+
 check "serve starts with the shared route on" \
     'start "$scratch/a.log" ONEBIT_KV_SHARE=1 ONEBIT_HYBRID_PREFILL="$here/fake_kvshare_provider.py"'
+want=unset
+if grep -qx HRX0 "$scratch/a.log.argv"; then want=1; fi
+check "only the HRX decoder requests exportable memory" 'grep -qx "$want" "$scratch/a.log.export"'
 reply=$(ask)
 check "the reply comes through" '[[ "$reply" == *Paris* ]]'
 check "the request was pinned to slot 0" '[[ "$reply" == *"\"fake_id_slot\":0"* ]]'
@@ -148,7 +169,8 @@ stop
 # file still beats the decoder prefilling the prompt itself. share_ms separates the two routes in the log
 # line (0.000 = the file route).
 check "serve starts against a decoder that cannot share" \
-    'start "$scratch/d.log" ONEBIT_KV_SHARE=1 FAKE_KVSHARE_REFUSE=1 ONEBIT_HYBRID_PREFILL="$here/fake_prefill_provider.py" FAKE_PREFILL_COPY=1'
+    'start "$scratch/d.log" ONEBIT_KV_SHARE=1 GGML_HRX_EXPORTABLE=0 FAKE_KVSHARE_REFUSE=1 ONEBIT_HYBRID_PREFILL="$here/fake_prefill_provider.py" FAKE_PREFILL_COPY=1'
+check "the decoder keeps the operator's explicit opt-out" 'grep -qx 0 "$scratch/d.log.export"'
 reply=$(ask)
 check "the reply comes through on the state-file route" '[[ "$reply" == *Paris* ]]'
 check "the request was pinned to slot 0" '[[ "$reply" == *"\"fake_id_slot\":0"* ]]'

@@ -65,6 +65,8 @@ kv = [s("general.architecture") + struct.pack("<I", 8) + s("qwen3"), u32("qwen3.
 # engine#3792 shape - the key, no tensors behind it - and must not turn drafting on (docs/serve.md).
 block = [tensor("blk.28.nextn.eh_proj.weight"), tensor("blk.28.nextn.enorm.weight"), tensor("blk.28.nextn.hnorm.weight")]
 for name, size, extra, tens in (("huge", 4 << 40, [], []), ("small", 0, [], []),
+                                ("q4", 0, [u32("general.file_type", 15)], []),
+                                ("q6", 0, [u32("general.file_type", 18)], []),
                                 ("mtp", 0, [u32("qwen3.nextn_predict_layers", 1)], block),
                                 ("mtpclaim", 0, [u32("qwen3.nextn_predict_layers", 1)], []),
                                 # ROCmFP4 can start in a later shard or appear in the main file.
@@ -76,6 +78,9 @@ for name, size, extra, tens in (("huge", 4 << 40, [], []), ("small", 0, [], []),
         f.write(b"GGUF" + struct.pack("<IQQ", 3, len(tens), len(kv) + len(extra)) + b"".join(kv + extra) + b"".join(tens))
     if size:
         os.truncate(p, size)
+with open(os.path.join(sys.argv[1], "lfm.gguf"), "wb") as f:
+    fields = [s("general.architecture") + struct.pack("<I", 8) + s("lfm2"), u32("lfm2.context_length", 4096)]
+    f.write(b"GGUF" + struct.pack("<IQQ", 3, 0, len(fields)) + b"".join(fields))
 PY
 
 # Routing depends on the trusted manifest and checkpoint bytes, never the public alias.
@@ -117,6 +122,56 @@ check "--cache-reuse 256" '[ "$(get "d[\"argv\"][d[\"argv\"].index(\"--cache-reu
 check "--ctx-size reaches -c" '[ "$(get "d[\"argv\"][d[\"argv\"].index(\"-c\")+1]")" = 4096 ]'
 check "env is an object" '[ "$(get "type(d[\"env\"]).__name__")" = dict ]'
 check "the backend was not started" '[ ! -e "$scratch/events" ]'
+
+lfm_plan() {
+    env -u LLAMA_ARG_CACHE_PROMPT "$@" "$bin" serve -m "$scratch/lfm.gguf" --device cpu \
+        --llama-server "$here/fake_backend.py" --print-backend 2>"$scratch/lfm.err"
+}
+out=$(lfm_plan); rc=$?
+check "LFM2 CPU defaults to a full prompt" \
+    '[ "$rc" = 0 ] && [ "$(get "d[\"argv\"].count(\"--no-cache-prompt\")")" = 1 ]'
+out=$(lfm_plan LLAMA_ARG_CACHE_PROMPT=1); rc=$?
+check "LFM2 CPU preserves an explicit cache preference" \
+    '[ "$rc" = 0 ] && [ "$(get "d[\"argv\"].count(\"--no-cache-prompt\")")" = 0 ]'
+
+lfm_slots() {
+    "$bin" serve -m "$scratch/lfm.gguf" --device cpu --llama-server "$here/fake_backend.py" \
+        --print-backend "$@" 2>"$scratch/lfm-slots.err" | python3 -c '
+import json,sys
+args=json.load(sys.stdin)["argv"]
+print("NP=" + ",".join(args[i+1] for i,x in enumerate(args) if x == "-np"))'
+}
+(
+    unset LLAMA_ARG_N_PARALLEL LLAMA_ARG_CTX_SIZE LLAMA_ARG_KV_UNIFIED LLAMA_ARG_KV_UNIFIED_PER_SLOT
+    [ "$(lfm_slots)" = NP=4 ] &&
+    [ "$(lfm_slots --parallel 2)" = NP=2 ] &&
+    [ "$(lfm_slots --ctx-size 4096)" = NP= ] &&
+    [ "$(LLAMA_ARG_N_PARALLEL=2 lfm_slots)" = NP= ] &&
+    [ "$(LLAMA_ARG_CTX_SIZE=4096 lfm_slots)" = NP= ] &&
+    [ "$(LLAMA_ARG_KV_UNIFIED=1 lfm_slots)" = NP= ] &&
+    [ "$(LLAMA_ARG_KV_UNIFIED_PER_SLOT=512 lfm_slots)" = NP= ]
+)
+rc=$?
+check "LFM2 CPU isolates four automatic slots and respects explicit settings" '[ "$rc" = 0 ]'
+
+attention_plan() {
+    local model=$1; shift
+    "$bin" serve -m "$scratch/$model.gguf" --device cpu --llama-server "$here/fake_backend.py" \
+        --print-backend "$@" 2>"$scratch/fa.err" | python3 -c '
+import json,sys
+args=json.load(sys.stdin)["argv"]
+print("FA=" + ",".join(args[i+1] for i,x in enumerate(args) if x == "-fa"))'
+}
+(
+    unset LLAMA_ARG_FLASH_ATTN LLAMA_ARG_CACHE_TYPE_K LLAMA_ARG_CACHE_TYPE_V
+    fail=0
+    check "Qwen3 0.6B CPU Q4_K_M uses standard attention" '[ "$(attention_plan q4)" = "FA=off" ]'
+    check "the explicit FA flag wins" '[ "$(attention_plan q4 --flash-attn on)" = "FA=on" ]'
+    check "the FA environment wins" '[ "$(LLAMA_ARG_FLASH_ATTN=auto attention_plan q4)" = "FA=" ]'
+    check "a quantized V cache keeps FA available" '[ "$(attention_plan q4 --ctv q8_0)" = "FA=" ]'
+    check "other Qwen3 quants keep the backend default" '[ "$(attention_plan q6)" = "FA=" ]'
+    exit "$fail"
+) || fail=1
 
 out=$(plan --port 43118 --embedding); rc=$?
 check "an embedding model keeps its role, no --cache-reuse" \

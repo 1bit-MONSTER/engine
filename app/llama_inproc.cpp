@@ -67,6 +67,8 @@ using json = nlohmann::json;
 namespace {
 
 struct inproc {
+    // Keep the null-terminated selection alive for the lifetime of the model.
+    ggml_backend_dev_t devices[2] = {};
     llama_model       * model   = nullptr;
     llama_context     * ctx     = nullptr;
     const llama_vocab * vocab   = nullptr;
@@ -385,9 +387,19 @@ std::string entry_id(const char * prefix) {
 }
 
 bool load(inproc & s, const std::string & path, const std::string & alias, int ngl, int n_ctx,
-          std::string & err, const char * fa = nullptr) {
+          std::string & err, const char * fa, const char * device) {
     llama_model_params mp = llama_model_default_params();
     mp.n_gpu_layers = ngl;
+    if (device) {
+        ggml_backend_dev_t dev = ggml_backend_dev_by_name(device);
+        if (!dev || (ggml_backend_dev_type(dev) != GGML_BACKEND_DEVICE_TYPE_GPU &&
+                     ggml_backend_dev_type(dev) != GGML_BACKEND_DEVICE_TYPE_IGPU)) {
+            err = std::string("requested GPU device is unavailable: ") + device;
+            return false;
+        }
+        s.devices[0] = dev;
+        mp.devices = s.devices;
+    }
     // Llama 4's end-of-message token is spelled <|eom|> (official id 200007, app/gguf_meta.h), which
     // llama.cpp's EOG auto-detect misses. When the vocabulary carries that spelling, pass llama.cpp's
     // own eom metadata override, the same key the llama-server route gets via --override-kv. The id is
@@ -548,7 +560,7 @@ void close_locked() {
 }  // namespace
 
 
-bool onebit_llama_inproc_open(const inproc_cfg & cfg, std::string & err) {
+static bool open_with_device(const inproc_cfg & cfg, std::string & err, const char * device) {
     if (cfg.model == nullptr) {
         err = "no model given";
         return false;
@@ -559,7 +571,7 @@ bool onebit_llama_inproc_open(const inproc_cfg & cfg, std::string & err) {
     close_locked();
     g.reasoning_budget = cfg.reasoning_budget;
     const bool ok = load(g, cfg.model, cfg.alias == nullptr ? std::string() : std::string(cfg.alias), cfg.ngl,
-                         cfg.n_ctx, err, cfg.fa);
+                         cfg.n_ctx, err, cfg.fa, device);
     // A FAILED load can leave a context behind: `load()` builds one before it knows the file is unusable, and this path
     // used to keep it -- while serve's fallback then started the child on the same weights, i.e. two copies resident at
     // once (the double-residency shape that OOM'd this box on 12-11, engine#4330). Unwind it here, where the failure is
@@ -567,6 +579,10 @@ bool onebit_llama_inproc_open(const inproc_cfg & cfg, std::string & err) {
     if (!ok) close_locked();
     g.loaded.store(ok, std::memory_order_release);
     return ok;
+}
+
+bool onebit_llama_inproc_open(const inproc_cfg & cfg, std::string & err) {
+    return open_with_device(cfg, err, nullptr);
 }
 
 void onebit_llama_inproc_close() {
@@ -1126,6 +1142,7 @@ void onebit_llama_inproc_completion(const httplib::Request & req, httplib::Respo
 
 int onebit_llama_serve_main(int argc, char ** argv) {
     const char * model_path = nullptr;
+    const char * device = nullptr;
     std::string  alias;
     int          ngl   = 999;
     int          n_ctx = 4096;
@@ -1144,6 +1161,7 @@ int onebit_llama_serve_main(int argc, char ** argv) {
         };
         if      (!std::strcmp(a, "--model")) model_path = next("--model");
         else if (!std::strcmp(a, "--alias")) alias      = next("--alias");
+        else if (!std::strcmp(a, "--device")) device     = next("--device");
         else if (!std::strcmp(a, "--ngl"))   ngl        = std::atoi(next("--ngl"));
         else if (!std::strcmp(a, "--ctx"))   n_ctx      = std::atoi(next("--ctx"));
         else if (!std::strcmp(a, "--port"))  port       = std::atoi(next("--port"));
@@ -1161,7 +1179,7 @@ int onebit_llama_serve_main(int argc, char ** argv) {
             reasoning_budget = int(n);
         }
         else if (!std::strcmp(a, "-h") || !std::strcmp(a, "--help")) {
-            std::printf("usage: 1bit llama-serve --model M.gguf [--alias NAME] [--ngl N] [--ctx N]"
+            std::printf("usage: 1bit llama-serve --model M.gguf [--alias NAME] [--device GPU_NAME] [--ngl N] [--ctx N]"
                         " [--host H] [--port P]\n"
                         "       [--reasoning-budget N]  default thinking budget for chat requests without the field\n"
                         "                               (-1 no default/unrestricted, 0 close at once, N > 0 tokens;\n"
@@ -1180,7 +1198,11 @@ int onebit_llama_serve_main(int argc, char ** argv) {
 
     std::string err;
     inproc_cfg  cfg{model_path, alias.c_str(), ngl, n_ctx, nullptr, reasoning_budget};
-    if (!onebit_llama_inproc_open(cfg, err)) {
+    if (device && (!*device || ngl == 0)) {
+        std::fprintf(stderr, "1bit llama-serve: --device requires a GPU name and nonzero --ngl\n");
+        return 2;
+    }
+    if (!open_with_device(cfg, err, device)) {
         std::fprintf(stderr, "1bit llama-serve: %s\n", err.c_str());
         return 1;
     }

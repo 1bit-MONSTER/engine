@@ -1867,6 +1867,28 @@ pointed at a `llama-server` built from `third_party/llama.cpp` makes the row pas
 serve takes the server beside its own executable, then `/opt/1bit-llama/llama-server`, then plain
 `llama-server` on `PATH` (`app/serve.cpp:444`).
 
+## CPU prompt reuse and attention defaults
+
+LFM2 CPU generation evaluates the full prompt by default. Restoring a partial prefix
+changed greedy replies in the concurrent streaming test. This costs prefill time on
+long conversations. To request prompt reuse, send `"cache_prompt": true` on the
+request or start the server with `LLAMA_ARG_CACHE_PROMPT=1`. The CPU backend also
+evaluates independent LFM2 streams in separate microbatches when no recurrent
+rollback or custom tensor placement is in use.
+
+With automatic context and slot settings, CPU LFM2 uses four slots with separate
+KV caches to keep concurrent replies consistent. This reserves up to four times
+the KV memory of a shared pool. Memory admission includes all four contexts.
+Set `--parallel 1` to run with one slot. Explicit context, slot and KV pool
+settings retain their previous behavior.
+
+Qwen3 0.6B Q4_K_M CPU generation uses standard attention with the default KV
+formats. On Strix Halo this kept the greedy answer consistent when 20 of 21
+prompt tokens were reused. This is a token-level check on that fixture. Floating
+point scores can still vary. An explicit `--flash-attn`, `LLAMA_ARG_FLASH_ATTN`
+or KV format selection takes precedence. Longer prompts can require more memory
+with standard attention.
+
 ## `--precise`: a follow-up turn is bitwise identical to a cold run
 
 A follow-up turn in the same conversation is not bit-identical to a cold run of that conversation. The

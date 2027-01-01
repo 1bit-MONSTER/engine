@@ -162,6 +162,7 @@ def main():
     say(f"provider {PROV}")
     env = dict(os.environ)
     env["ONEBIT_KV_SHARE"] = "1"          # the decode context owns and exports its KV region
+    env.setdefault("GGML_HRX_EXPORTABLE", "1")  # the HRX decoder must request dma-buf export before allocating KV
     env.pop("ONEBIT_PREFILL_DEVICE", None)  # no in-server prefill: the external provider does it
     # The no-SVM HRX configuration this box's working servers run with (taken from a live serve's environ):
     # without these the HRX registry enumerates zero devices and every --device HRX0 is rejected.

@@ -135,7 +135,7 @@ def measured_ok(sweet, variant):
     for fam in sweet.get("families", []):
         p = fam.get("pick") or {}
         if fam.get("status") == "picked" and p.get("label", "") == variant \
-                and p.get("top1", 0) >= sweet.get("bar", 95.0):
+                and p.get("top1", 0) >= max(95.0, sweet.get("bar", 95.0)):
             return True, "%s picked %s at %.3f %% same-top-1" % (fam["family"], p["label"], p["top1"])
     picks = ", ".join("%s=%s" % (f["family"], (f.get("pick") or f.get("best") or {}).get("label")) for f in sweet.get("families", []))
     return False, "no picked family matches %r at the bar (%s)" % (variant, picks or "no families")
@@ -174,8 +174,10 @@ def run(a):
         raise Refuse("%s does not re-dump byte for byte (indent 1): refusing to rewrite it" % pins_path)
     cat_path = os.path.join(a.fork, CATALOGUE)
     cat = read_json(cat_path)
-    if dump(cat, 4) != read_text(cat_path):
-        raise Refuse("%s does not re-dump byte for byte (indent 4): refusing to rewrite it" % cat_path)
+    original = read_text(cat_path)
+    indent = next((n for n in (2, 4) if dump(cat, n) == original), None)
+    if indent is None:
+        raise Refuse("%s does not re-dump byte for byte (indent 2 or 4): refusing to rewrite it" % cat_path)
     entry = fetch_pin(a.repo, a.pin_json)
     ck, model_files = resolve(entry, a.gguf, a.variant)
     take = model_files + ([a.mmproj] if a.mmproj else []) + list(a.extra or [])
@@ -225,7 +227,7 @@ def run(a):
     pins_doc["pins"] = dict(sorted(pins_doc["pins"].items()))
     write_text(pins_path, dump(pins_doc, 1))
     cat[a.name] = new_cat
-    write_text(cat_path, dump(cat, 4))
+    write_text(cat_path, dump(cat, indent))
     print("wrote %s and %s" % (pins_path, cat_path))
     rc = 0
     checks = [[sys.executable, "-I", os.path.join(ROOT, "tools", "loom_cards.py"), "--check"],
@@ -243,6 +245,7 @@ def run(a):
 
 def self_test():
     fails = []
+    checks_run = 0
     t = tempfile.mkdtemp()
     fork = os.path.join(t, "fork"); os.makedirs(os.path.join(fork, os.path.dirname(CATALOGUE)))
     cat = {"Old-1bit": {"checkpoint": "a/b:c.gguf", "recipe": "onebit", "labels": ["chat"], "size": 1.0, "suggested": True}}
@@ -265,10 +268,14 @@ def self_test():
                                  "--fork", fork, "--pins", pf, "--pin-json", fj] + list(extra)))
 
     def check(name, ok):
+        nonlocal checks_run
+        checks_run += 1
         (None if ok else fails.append(name))
 
     def expect_refusal(why, args):
         """The refusal IS the behaviour under test: Refuse is the expected outcome, anything else a failure."""
+        nonlocal checks_run
+        checks_run += 1
         try:
             run(ap().parse_args(args))
         except Refuse:
@@ -335,12 +342,36 @@ def self_test():
                                                  "F-1bit", "--labels", "chat", "--write", "--extra-check", "false"] + base)
         check("a failing check restores both files", read_text(os.path.join(fork, CATALOGUE)) == before_c and read_text(pf) == before_p)
         expect_refusal("a repo the pin json lacks", ["q/Absent", "--gguf", "x.gguf", "--name", "A-1bit", "--labels", "chat"] + base)
+        # The current fork uses two spaces. Older catalogues use four.
+        cat_path = os.path.join(fork, CATALOGUE)
+        two = dump(read_json(cat_path), 2)
+        write_text(cat_path, two)
+        other = ["q/Model-GGUF", "--gguf", "M-Q4.gguf", "--name", "New-1bit", "--write"] + base
+        try:
+            run(ap().parse_args(other))
+            updated = read_json(cat_path)
+            check("new row keeps the two-space catalogue format", "New-1bit" in updated
+                  and read_text(cat_path) == dump(updated, 2))
+            del updated["New-1bit"]
+            check("prior rows round-trip exactly", dump(updated, 2) == two)
+        except Refuse as e:
+            fails.append("two-space catalogue rejected: %s" % e)
+        malformed = two.replace("\n  ", "\n   ", 1)
+        write_text(cat_path, malformed)
+        saved = read_text(pf)
+        expect_refusal("mixed indentation", other)
+        check("format refusal leaves both files alone", read_text(cat_path) == malformed and read_text(pf) == saved)
+        write_text(cat_path, two)
+        low = sw("Q8_0")
+        low["bar"] = 90.0
+        low["families"][0]["pick"]["top1"] = 94.0
+        check("a lower input bar cannot relax the 95 percent floor", not measured_ok(low, "Q8_0")[0])
         moved = dict(fetched); moved["q/Model-GGUF"] = dict(fetched["q/Model-GGUF"], commit="9" * 40)
         write_text(fj, json.dumps(moved))
         expect_refusal("moving an existing pin", ["q/Model-GGUF", "--gguf", "M-Q4.gguf", "--name", "N3-1bit", "--labels", "chat"] + base)
     for f in fails:
         print("FAIL:", f)
-    print("day0_s5 self-test: %d checks, %d failed" % (30, len(fails)))
+    print("day0_s5 self-test: %d checks, %d failed" % (checks_run, len(fails)))
     return 1 if fails else 0
 
 

@@ -73,6 +73,10 @@ fixture("reader", {"general.architecture": "qwen35", "general.name": "DT-OCR-1.0
 vision = {"general.architecture": "clip", "general.type": "mmproj", "general.name": "DT-OCR-1.0",
           "clip.vision.patch_size": 16, "clip.vision.spatial_merge_size": 2}
 fixture("tower", vision)
+for size in (24, 32, 48):
+    model = f"Uni-Merge-Qwen3.5-0.8B-DomainMix-{size}in1"
+    fixture(f"mix{size}", {"general.architecture": "qwen35", "general.name": model})
+    fixture(f"proj{size}", {**vision, "general.name": model})
 fixture("named-limit", {**vision, "clip.vision.image_min_pixels": 32768})
 fixture("named-cap", {**vision, "clip.vision.image_max_pixels": 32768})
 fixture("other-grid", {**vision, "clip.vision.patch_size": 14})
@@ -132,6 +136,16 @@ check "  and keeps a projector on CPU" '[ "$(field "$scratch/cpu-mmproj.json" "\
 unset LLAMA_ARG_IMAGE_MIN_TOKENS LLAMA_ARG_IMAGE_MAX_TOKENS
 run "$scratch/ocr.json" reader --device cpu --mmproj "$scratch/tower.gguf"
 check "DT-OCR uses the processor's 64-token minimum" '[ "$(after "$scratch/ocr.json" --image-min-tokens)" = 64 ]'
+# engine#5047: require the exact checkpoint pair even within the same family.
+for size in 24 32; do
+    run "$scratch/mix-$size.json" "mix$size" --device cpu --mmproj "$scratch/proj$size.gguf"
+    check "DomainMix ${size}in1 uses the processor's 64-token minimum" '[ "$(after "$scratch/mix-$size.json" --image-min-tokens)" = 64 ]'
+done
+for pair in "24 32" "32 24" "48 48"; do
+    read -r model tower <<< "$pair"
+    run "$scratch/mix-$model-$tower.json" "mix$model" --device cpu --mmproj "$scratch/proj$tower.gguf"
+    check "no override on DomainMix model $model and projector $tower" '[ "$(after "$scratch/mix-$model-$tower.json" --image-min-tokens)" = None ]'
+done
 for tower in named-limit named-cap other-grid other-tower; do
     run "$scratch/$tower.json" reader --device cpu --mmproj "$scratch/$tower.gguf"
     check "DT-OCR leaves $tower alone" '[ "$(after "$scratch/$tower.json" --image-min-tokens)" = None ]'

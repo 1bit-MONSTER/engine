@@ -3,9 +3,9 @@
  "upstream": {
   "repo": "ggml-org/llama.cpp",
   "branch": "master",
-  "commit": "43f93ee8f1614e5d9b8af3ffa3be8af5c21d8100",
+  "commit": "2836c22f36f803f83b7bf6804f52f3d8ace96562",
   "source": "src/llama-arch.cpp",
-  "sampled": "2026-12-31"
+  "sampled": "2027-01-01"
  },
  "architectures": [
   "clip",

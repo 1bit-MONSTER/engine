@@ -34,6 +34,12 @@ git() {
 }
 review_rc=1
 python3() {
+    if [[ $* == *weekly_changes.py* ]]; then
+        while (( $# )) && [[ "$1" != --previous ]]; do shift; done
+        (( $# >= 2 )) || return 2
+        prev_for_notes=$2
+        return 0
+    fi
     if [[ $* == *release_review.py* ]]; then
         test "$*" = "-IB $SRC/tools/release_review.py $W/security-review $REPO $(cat "$TAG_FILE") 0123456789abcdef" || return 2
         return "$review_rc"
@@ -42,7 +48,13 @@ python3() {
 }
 gh() {
     case "$1 $2" in
-        'release list') echo v2026.51 ;;
+        'release list')
+            if [[ ${list_failed:-0} == 1 ]]; then return 1; fi
+            if [[ " $* " == *" --exclude-pre-releases "* ]]; then
+                echo v2026.52
+            else
+                echo v2026.53-rc2
+            fi ;;
         'release create') printf '%s\n' "$@" > "$W/args" ;;
         *) return 1 ;;
     esac
@@ -63,9 +75,15 @@ fixture_commit=deadbeef
 if stage_release; then exit 1; fi
 test ! -e "$W/args"
 fixture_commit=
+list_failed=1
+if stage_release; then exit 1; fi
+test ! -e "$W/args"
+list_failed=0
 for tag in v2026.53-rc1 v2026.53-rc12; do
     echo "$tag" > "$TAG_FILE"
+    prev_for_notes=
     stage_release
+    test "$prev_for_notes" = v2026.53-rc2
     grep -Fxq -- "$tag" "$W/args"
     grep -Fxq -- --prerelease "$W/args"
     grep -Fxq -- --latest=false "$W/args"
@@ -73,7 +91,9 @@ done
 fixture_commit=0123456789abcdef
 for tag in v2026.53 v2026.53.1; do
     echo "$tag" > "$TAG_FILE"
+    prev_for_notes=
     stage_release
+    test "$prev_for_notes" = v2026.52
     grep -Fxq -- "$tag" "$W/args"
     if grep -Eq '^--(prerelease|latest)' "$W/args"; then exit 1; fi
 done

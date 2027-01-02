@@ -27,21 +27,20 @@ model is decided per model by a route table, `config/loom-routes.json`:
 ### The route order, and `--route-order`
 
 The one binary tries every route on the box in one priority order (owner 12-12, `briefs/ONE-BINARY-WHOLE-BOX.md`):
-**Loom, then our HIP kernels through HRX, then Vulkan/llama.cpp, then CUDA, then Metal, then the CPU**. Availability is a fact of the
-box, so a route it cannot run is skipped, not assumed away: no matching Loom route, a build without the HRX
-server (`ONEBIT_HRX`, P2), a build with no `ggml-vulkan` module beside the binary (P3: `-DONEBIT_LLAMA_VULKAN_DL=ON`
-builds one, and several shipped builds do not). The CPU is the route that cannot fail, and an order without it is
-refused.
+**Loom, then HIP through HRX, Vulkan, CUDA, Metal and CPU**. With `--route-order`,
+a Linux package that ships `libggml-hrx.so` beside the executable ranks HIP only when
+the module registers an HRX device. A build with a separate HRX server and no local
+module keeps the server check. Include CPU as the fallback in every explicit order.
 
-Vulkan has a second fact as well, from the owner's 12-15 ruling on RFC #213: **runnable is not ranked.** Explicit
-selection is allowed again (`--device vulkan`, or naming it in `--route-order`), while the default order sends no
-traffic to it until its measured tok/s and same-top-1 row lands -- "each route is earned". The skip line says which
-of the two it is, so an operator can tell a build without the module from a route that simply has not been earned.
+Explicit selection and automatic selection have separate requirements. To request Vulkan
+with `--device vulkan`, install the matching module and Vulkan driver. CUDA needs the CUDA
+module and an NVIDIA device. The diagnostic distinguishes a missing module from one that
+registered no device. The default order also checks for a measured device family on that
+platform. The Linux measurements below cover Intel Arc through Vulkan and NVIDIA through CUDA.
 
-CUDA (P4, route 4) has exactly the same shape, one slot later: `libggml-cuda.so` beside the binary is a route that
-*can* run, `--device cuda` is allowed only when that module registered an NVIDIA device (otherwise the refusal names
-"no module" / "module there but registered no device" separately), and the default order keeps sending no traffic
-to it until its measured row lands.
+**Windows x64.** The RC2 ZIP includes the engine and Vulkan DLLs. Keep the extracted files
+together. With a working driver, request `--device vulkan` explicitly. Automatic selection
+uses the CPU until Windows has its own qualifying result.
 
 Metal (P5, route 5) is the same shape on macOS: a build with `-DONEBIT_LLAMA_METAL_DL=ON` puts `libggml-metal.so`
 beside `1bit`, and `--device metal` (or `--route-order metal,cpu`) starts this binary as an in-process `llama-serve`
@@ -91,16 +90,16 @@ every route it skipped, with the reason, on one line:
 ```
 1bit serve: route order loom,hip,vulkan,cuda,cpu -> loom
 1bit serve: route order loom,hip,vulkan,cuda,cpu -> cpu (skipped loom: no usable Loom route matches this model,
-             hip: this build has no HRX server (ONEBIT_HRX, P2),
+             hip: no HRX server or registered HRX device (ONEBIT_HRX, P2),
              vulkan: the Vulkan route is not earned for default traffic on this device (the measured row
              covers Intel Arc only, engine#4980; name it explicitly with --device vulkan to select it),
              cuda: no ggml-cuda module beside the binary (build with -DONEBIT_LLAMA_CUDA_DL=ON, P4))
 ```
 
-**Intel Arc GPUs take the Vulkan route by default** (engine#4980). The Vulkan route is earned per device family by
+**On Linux, Intel Arc GPUs can take the Vulkan route by default** (engine#4980). The Vulkan route is earned per device family by
 a measured row, and the one row so far is an Intel Arc B580 on Mesa's ANV driver: Qwen3-8B Q4_K_M decodes at 67.0
 tok/s (CPU 6.3, OpenVINO GPU 39.4) with 96.40 % same top-1 against the CPU reference. So when the `libggml-vulkan.so`
-module beside `1bit` registers a device whose description starts `Intel(R) Arc`, `--device auto` serves a GGUF on
+module beside `1bit` registers a device whose description contains `Intel(R) Arc`, `--device auto` serves a GGUF on
 it -- unless HRX registered a device, since HIP ranks above Vulkan -- and serve says so on one line:
 
 ```
@@ -108,8 +107,13 @@ it -- unless HRX registered a device, since HIP ranks above Vulkan -- and serve 
             Arc, engine#4980; this build has no HRX server)
 ```
 
-Any other Vulkan device (a Radeon, an NVIDIA card, llvmpipe) is unchanged: runnable, not ranked, until named. The
-module comes from a build with `-DONEBIT_LLAMA_VULKAN_DL=ON`; the release drop does not carry it yet.
+Other Vulkan devices, including Radeon, NVIDIA and llvmpipe, require explicit selection.
+The Linux RC2 package includes `libggml-vulkan.so` beside `1bit`. The host supplies the Vulkan
+loader and driver. For a source build, use `-DONEBIT_LLAMA_VULKAN_DL=ON`.
+
+On an Intel Arc host using RC2, use `--device auto` or `--device vulkan`. In that package
+`--route-order auto` can select the bundled HRX server even when it has no AMD device.
+A ranked order of `vulkan,cpu` avoids that path.
 
 `GET /v1/route` reports the same decision as data, so a client does not read stderr to find out which route served
 a model — the winner, the order asked for, every route skipped before it with its reason, and what the box can run:

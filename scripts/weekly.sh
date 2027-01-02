@@ -772,7 +772,13 @@ stage_package() {
 stage_release() {
     local tag; tag=$(cat "$TAG_FILE")
     local prev from
-    prev=$(gh release list -R "$REPO" --exclude-drafts --limit 1 --json tagName --jq '.[0].tagName // ""')
+    # Stable users need all changes since their last stable build, including those in the RCs.
+    local -a previous_filter=(--exclude-pre-releases) channel=()
+    if [[ $tag =~ -rc[0-9]+$ ]]; then
+        previous_filter=()
+        channel=(--prerelease --latest=false)
+    fi
+    prev=$(gh release list -R "$REPO" --exclude-drafts "${previous_filter[@]}" --limit 1 --json tagName --jq '.[0].tagName // ""') || return 1
     git -C "$SRC" fetch -q origin main --tags
     if [ -n "$prev" ]; then from=$(git -C "$SRC" rev-list -1 "$prev");
     else from=$(git -C "$SRC" rev-list -1 --before="7 days ago" origin/main); fi
@@ -809,10 +815,6 @@ stage_release() {
         fi
     else
         [ "$?" = 1 ] || return 1
-    fi
-    local -a channel=()
-    if [[ $tag =~ -rc[0-9]+$ ]]; then
-        channel=(--prerelease --latest=false)
     fi
     gh release create "$tag" "${channel[@]}" -R "$REPO" --target "$candidate" \
         --title "1bit engine $tag" -F "$W/notes.md" "$OUT"/*

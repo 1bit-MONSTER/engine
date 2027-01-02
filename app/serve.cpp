@@ -4862,6 +4862,19 @@ int serve_child(const Options& given) {
         facts.metal         = ggml_metal_backend_available(&metal_description);
         // engine#3883 P5: Apple M-series is the family with a measured >= 95 % row (loom::metal_earned_for_device).
         facts.metal_earned  = facts.metal && loom::metal_earned_for_device(metal_description);
+#if defined(ONEBIT_LLAMA_HRX_DL) && defined(ONEBIT_HRX_SERVER)
+        // The package also ships the HRX server on hosts without an AMD GPU.
+        // Rank HIP only if the colocated module registered a device (#3883).
+        // A child-only build has no such roster, so keep its server check.
+        if (facts.hip) {
+            const auto self = onebit_self_executable_path();
+            std::error_code ec;
+            if (!self.empty() && fs::exists(self.parent_path() / ggml_module_file_name("hrx"), ec)) {
+                onebit::onebit_llama_backends_ready();
+                facts.hip = onebit::onebit_llama_has_device("HRX");
+            }
+        }
+#endif
     };
     const bool laya = (!o.laya_model.empty() || o.laya_auto) && o.device == "auto" && !o.pm;
 #ifdef ONEBIT_LAYA

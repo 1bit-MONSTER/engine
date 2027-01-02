@@ -163,7 +163,7 @@ KERNEL_FORMAT_MARKERS = ("q4nx", "chunk", "layout")
 # `config.json` next to it is that code's config, not a Transformers one.
 OWN_CODE_FILES = re.compile(r"^(modeling_.*\.py|model\.py|generate\.py)$")
 FLM_ORG_URL = (f"{API}?author={FLM_AUTHOR}&sort=lastModified&direction=-1&limit={FLM_LIMIT}"
-               "&expand[]=lastModified&expand[]=tags&expand[]=config&expand[]=siblings")
+               "&expand[]=lastModified&expand[]=tags&expand[]=config&expand[]=siblings&expand[]=sha")
 # Gated (auto-access) repos answer the listing with no `config`, so their architecture stays
 # unknowable and the class is never seen - the blind spot behind engine#619's five
 # UNVERIFIABLE rows. Both names are what huggingface_hub and the `hf` CLI read; with no token
@@ -853,6 +853,7 @@ def flm_repo(record, archs):
     # is reported but is not a new family — there is no architecture in the listing to map.
     return {
         "id": record.get("id") or "",
+        "revision": record.get("sha") or "",
         "lastModified": str(record.get("lastModified") or ""),
         "q4nx": q4nx_files(record.get("siblings")),
         "license": license_of(record.get("tags")),
@@ -914,6 +915,11 @@ def answer_for(repo, answers=None):
         return None
     answers = answers if answers is not None else flm_answers()
     hit = (answers.get("repos") or {}).get(repo["id"])
+    # A review of one checkpoint's layout does not cover a later upload.
+    # Unknown revisions must still alert, even if the repo name matches.
+    if hit is not None and "revision" in hit and (
+            not repo.get("revision") or hit["revision"] != repo["revision"]):
+        return None
     if hit is None and repo["architecture"]:
         hit = (answers.get("architectures") or {}).get(repo["architecture"])
     return hit
@@ -1014,20 +1020,31 @@ def sweep_releases(limit=GH_RELEASES_LIMIT, fetch=None):
     return [release_summary(r) for r in releases][:limit]
 
 
-def flm_deltas(state, repos, releases):
+def flm_stamp(repo, answers=None):
+    """Recheck revision-specific reviews even if lastModified did not move."""
+    answers = answers if answers is not None else flm_answers()
+    review = (answers.get("repos") or {}).get(repo["id"]) or {}
+    if "revision" in review:
+        # Legacy timestamp-only state rechecks these packs once. A list
+        # survives the JSON round trip, including a missing SHA.
+        return [repo["lastModified"], repo.get("revision") or ""]
+    return repo["lastModified"]
+
+
+def flm_deltas(state, repos, releases, answers=None):
     """(new-or-changed repos, new releases) — everything the daily report prints."""
     known_models = state.get("flm_models") or {}
     known_tags = set(state.get("flm_tags") or ())
-    fresh_repos = [r for r in repos if known_models.get(r["id"]) != r["lastModified"]]
+    fresh_repos = [r for r in repos if known_models.get(r["id"]) != flm_stamp(r, answers)]
     fresh_releases = [r for r in releases if r["tag"] not in known_tags]
     return fresh_repos, fresh_releases
 
 
-def remember_flm(state, repos, releases):
+def remember_flm(state, repos, releases, answers=None):
     """Record the seen ids and tags, so the next run prints only what moved."""
     models = state.setdefault("flm_models", {})
     for repo in repos:
-        models[repo["id"]] = repo["lastModified"]
+        models[repo["id"]] = flm_stamp(repo, answers)
     tags = state.setdefault("flm_tags", [])
     known = set(tags)
     for release in releases:
@@ -1148,11 +1165,11 @@ def watch_flm(archs, state, limit=FLM_LIMIT, full=False, fetch=None, detail=None
     except Exception as e:
         print(f"census-watch: !! FLM WATCH FAILED: {e}", file=sys.stderr)
         return 0, False
-    fresh_repos, fresh_releases = flm_deltas(state, repos, releases)
+    fresh_repos, fresh_releases = flm_deltas(state, repos, releases, answers)
     for repo in (repos if full else fresh_repos):
         fill_sizes(repo, detail)
     rc = report_flm(repos, releases, fresh_repos, fresh_releases, full, answers)
-    remember_flm(state, repos, releases)
+    remember_flm(state, repos, releases, answers)
     return rc, True
 
 

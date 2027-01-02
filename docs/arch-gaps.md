@@ -2373,3 +2373,18 @@ repo ships a 256-byte vocabulary and no tokenizer file at all. Mapping `HankyuFo
 GPT-2 subclass that renames `tok/pos/blocks/lnf/head` to the GPT-2 GGUF tensors and emits a
 byte-level 256-token vocabulary), plus a `MODEL_ARCH` if the graph differs. Recorded as reviewed,
 `watch: "report"`; revisit if a pin ports a converter or a GGUF repack appears.
+
+## 2027-01-02 · `DumontForCausalLM` (engine#5029)
+
+[Pororoca 0.1.0 1B](https://huggingface.co/joaovjo/Pororoca-0.1.0-1B/tree/3e0346f93ab1050e18ae6399f8c548102c42ba65)
+declares `model_type=dumont`, hidden size 2048 and six cycles. Its
+[`DumontModel`](https://huggingface.co/joaovjo/Pororoca-0.1.0-1B/blob/3e0346f93ab1050e18ae6399f8c548102c42ba65/modeling_dumont.py#L521)
+has an entry SSM, six cycles of trapezoidal SSM, associative delta, sparse graph
+attention and SwiGLU, then an exit SSM and delta. The generic `linear_attention`
+label in the config covers two distinct recurrent operations. Substituting a
+single linear-attention graph would discard that distinction.
+
+The HRX llama.cpp pin `6654fad85d7d` contains no Dumont converter or runtime
+architecture. The NPU forward has no Dumont route. Keep this class uncovered
+until a converter and the recurrent and attention state handling have been
+implemented and tested against the author's reference for prefill and decode.

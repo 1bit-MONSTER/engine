@@ -476,6 +476,7 @@ check("no committed registry entry has a class with no backend field",
 
 # 13. Newly reviewed non-alias classes stay out of the runtime registry and are documented.
 reviewed_gaps = {
+    "DumontForCausalLM": ("dumont", "Pororoca hybrid SSM, associative delta and sparse graph attention"),
     "Needle3ForCausalLM": ("needle3", "Sakura Needle-3 (ONNX export)"),
     "SepiaCharMLP": ("sepia-char-mlp", "SEPIA character-level MLP"),
     "Qwen3_5MLAForConditionalGeneration": (
@@ -1277,6 +1278,31 @@ def run_row(rid, arch, q4nx=True):
 
 
 _rows2171 = [run_row(rid, arch, q4nx=(arch is not None)) for rid, arch in RUN_2171]
+# #5029: only the exact three BERT encoder revisions were inspected. A replacement
+# with the same repo name or a new BertModel pack still needs its own review.
+for _name in ("All-MiniLM-L6-v2-NPU2", "BGE-Base-EN-v1.5-NPU2", "BGE-Small-EN-v1.5-NPU2"):
+    _rid = "FastFlowLM/" + _name
+    _rev = cw.flm_answers()["repos"].get(_rid, {}).get("revision", "")
+    _record = {"id": _rid, "sha": _rev, "lastModified": "2027-01-02T00:00:00.000Z",
+               "config": {"architectures": ["BertModel"]},
+               "siblings": [{"rfilename": "model.q4nx"}]}
+    _bert = cw.flm_repo(_record, live_archs)
+    check(f"{_name} remains an unserved NPU gap at the reviewed revision",
+          len(_rev) == 40 and cw.npu_gap(_bert) and cw.flm_line(_bert).startswith(". NPU FLM ")
+          and "npu route: no" in cw.flm_line(_bert))
+    # A changed or missing SHA must alert even if lastModified stays the same.
+    _state = {"flm_models": {_rid: _bert["lastModified"]}}
+    check(f"{_name} rechecks legacy timestamps without a recorded revision",
+          cw.flm_deltas(_state, [_bert], [])[0] == [_bert])
+    cw.remember_flm(_state, [_bert], [])
+    _state = json.loads(json.dumps(_state))
+    check(f"{_name} unchanged after saving state", not cw.flm_deltas(_state, [_bert], [])[0])
+    for _other in ({"sha": ""}, {"sha": "a" * 40}, {"id": "FastFlowLM/other-bert"}):
+        _new = cw.flm_repo(dict(_record, **_other), live_archs)
+        check(f"{_name} still alerts for {_other}", cw.flm_line(_new).startswith("!! NPU FLM "))
+        check(f"{_name} stateful watcher rechecks {_other} even at the same timestamp",
+              cw.flm_deltas(_state, [_new], [])[0] == [_new])
+
 # Historical custom-kernel runs do not qualify the family for release routing.
 _measured = {"FastFlowLM/" + name for name in (
     "Hy-MT2-1.8B-NPU2", "LFM2-1.2B-NPU2", "LFM2.5-1.2B-NPU2",

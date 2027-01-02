@@ -39,5 +39,16 @@ else
     ok "and no route is announced for a command that never ran"
 fi
 
+# The Linux package includes the HRX server even on Intel hosts. Simulate a
+# module with no device, independently of the runner's physical GPU (#3883).
+if [ -f "$(dirname "$bin")/libggml-hrx.so" ]; then
+    if out=$(GGML_HRX_DISABLE=1 "$bin" serve --model /nonexistent.gguf --route-order hip,cpu --print-backend 2>&1) &&
+       printf '%s\n' "$out" | grep -F "route order hip,cpu -> cpu" >/dev/null; then
+        ok "a packaged HRX backend without a registered device yields to the CPU"
+    else
+        bad "HRX without a device: $out"
+    fi
+fi
+
 [ "$fail" = 0 ] && { echo "serve_route_order_refusal: ok"; exit 0; }
 echo "serve_route_order_refusal: FAIL"; exit 1

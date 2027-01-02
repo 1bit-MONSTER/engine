@@ -1513,7 +1513,7 @@ inline bool route_order_names(const std::string& spec, RouteKind k) {
 // What this box can run, measured by the caller before the order is applied.
 struct RouteFacts {
     bool loom   = false;  // a usable Loom route matches the model (its card is installed or fetchable)
-    bool hip    = false;  // this build's llama-server has HRX, i.e. our HIP kernels through the HRX runtime
+    bool hip    = false;  // HRX server available and, for a colocated module, an HRX device registered
     bool vulkan_module = false;  // the module FILE is beside the binary (it may still map to nothing)
     bool vulkan = false;         // that module registered a Vulkan DEVICE, so the route CAN run (P3)
     // P4 (engine#3883): the same two facts for ggml-cuda. `cuda_module` is the file, `cuda` is a DEVICE it
@@ -1608,7 +1608,7 @@ inline bool route_available(RouteKind k, const RouteFacts& f) {
 inline std::string route_unavailable_why(RouteKind k, const RouteFacts& f) {
     switch (k) {
         case RouteKind::Loom:   return f.loom   ? "" : "no usable Loom route matches this model";
-        case RouteKind::Hip:    return f.hip    ? "" : "this build has no HRX server (ONEBIT_HRX, P2)";
+        case RouteKind::Hip:    return f.hip    ? "" : "no HRX server or registered HRX device (ONEBIT_HRX, P2)";
         case RouteKind::Vulkan:
             if (!f.vulkan && !f.vulkan_module)
                 return "no ggml-vulkan module beside the binary (build with -DONEBIT_LLAMA_VULKAN_DL=ON, P3)";

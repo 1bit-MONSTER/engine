@@ -20,6 +20,8 @@ lands at `<file>.part`, and is renamed into `<file>` ONLY once its sha256 (and, 
 size) matches `/usr/share/1bit/models.json` - the snapshot the release shipped, written by tools/model_picker_tsv.py
 from the same registry the image was cut from. A file whose bytes do not match is deleted, named, and not installed:
 a download that cannot be verified is not a model this machine carries.
+For bundled Loom cards the manifest pins both raw downloads (from loom-cards.pin) and the installed preset.
+The installer verifies the raw bytes before parsing, then checks the canonical installed bytes before rename.
 
 The `.part` is kept when the TRANSFER fails (curl -C - resumes it next time) and deleted when the bytes arrive but do
 not verify (a resumed resume of a bad file would be a bad file again, verified).
@@ -736,6 +738,45 @@ def record_lines():
             for name, (how, files) in sorted(merged.items())]
 
 
+def installed_descriptor(path, name, raw, model_dir):
+    """Check the pinned download, then reproduce tools/loom_community.py installed_card_json.
+    The caller still verifies the resulting bytes against the signed installed hash before rename.
+    """
+    with open(path, "rb") as fh:
+        data = fh.read(raw["size"] + 1)
+    if len(data) != raw["size"] or hashlib.sha256(data).hexdigest() != raw["sha256"]:
+        raise ValueError("download differs from the pinned descriptor")
+    doc = json.loads(data)
+    if name == "model.json":
+        preset = raw["preset"]
+        p = doc["presets"][preset]
+        doc["presets"] = {preset: p}
+        for key, field in (("programs", "programs"), ("services", "service"), ("variants", "variant")):
+            choice = p.get(field)
+            if choice in (doc.get(key) or {}):
+                doc[key] = {choice: doc[key][choice]}
+        variant = (doc.get("variants") or {}).get(p.get("variant"), {})
+        service = p.get("service")
+        if service in (variant.get("services") or {}):
+            selected = variant["services"][service]
+            variant["services"] = {service: selected}
+            if isinstance(selected.get("programs"), list):
+                selected["programs"] = [x for x in selected["programs"] if x == p.get("programs")]
+    elif name == "model.json.lock":
+        # Only model.json's verified preset can select which lock rows survive.
+        def strings(x):
+            if isinstance(x, str):
+                yield x
+            elif isinstance(x, (list, dict)):
+                for item in (x.values() if isinstance(x, dict) else x):
+                    yield from strings(item)
+        used = set(strings(card_doc(model_dir)))
+        doc["files"] = sorted((f for f in doc["files"] if f["origin"] in used), key=lambda f: f["origin"])
+    else:
+        raise ValueError("unexpected descriptor name")
+    return json.dumps(doc, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+
+
 def one(ident, meta):
     name = meta.get("name") or ident.split("/")[-1]
     out = os.path.join(MODELS_DIR, name)
@@ -743,11 +784,17 @@ def one(ident, meta):
     if not files:
         say(f"REFUSED {name}: the manifest lists no file for it")
         return 3
-    order = sorted(files, key=lambda f: 0 if f.get("name") in ("model.json", "model.json.lock") else 1)
+    descriptors = {"model.json": 0, "model.json.lock": 1}
+    order = sorted(files, key=lambda f: descriptors.get(f.get("name"), 2))
     say(f"{name}: {len(files)} file(s), {meta.get('bytes', 0)} bytes, {out}")
     rc = 0
+    previous = None
     for f in order:
+        # Never resolve origins or start a weight transfer after a descriptor failure.
+        if rc and previous in descriptors:
+            break
         fname, want_sha, size = f["name"], f.get("sha256") or "", f.get("size")
+        previous = fname
         repo, rev, path = f.get("repo"), f.get("revision") or "", f.get("path") or fname
         if not repo:
             src = repos_from_card(out, fname[1:].partition("/")[0])
@@ -780,6 +827,18 @@ def one(ident, meta):
             say(f"   REFUSED {fname}: the download is {got_size} bytes, not {size}; not installed")
             rc = 3
             continue
+        if "download" in f:
+            try:
+                data = installed_descriptor(part, fname, f["download"], out)
+                if not want_sha or hashlib.sha256(data).hexdigest() != want_sha:
+                    raise ValueError("installed descriptor differs from the pinned preset")
+                with open(part, "wb") as fh:
+                    fh.write(data)
+            except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError) as exc:
+                os.unlink(part)
+                say(f"   REFUSED {fname}: {exc}; not installed")
+                rc = 3
+                continue
         got = sha256_of(part)
         if want_sha and got != want_sha:
             os.unlink(part)

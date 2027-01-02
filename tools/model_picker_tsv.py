@@ -42,13 +42,16 @@ the name the engine records an acceptance under, `loom::licence_key` character f
 read one store). It says what
 the registry says and nothing else: a lock name the registry records
 no repo for (`@mxfp8/…`, `@vision/…`) travels with `repo: null`, and the stick resolves it from the card's own
-model.json `origins` block - never from a guess here. Sizes are the lock's; the two `card_json` files carry none.
+model.json `origins` block - never from a guess here. The registry pins installed, preset-specific descriptors.
+The raw descriptor hashes come from loom-cards.pin for bundled cards and registry/loom-descriptors.json
+for reviewed community downloads. A different revision never inherits these hashes.
 
 Usage: model_picker_tsv.py [--registry FILE] [--out FILE] [--models-out FILE] [--check] [--selftest|--self-test]
 """
 import argparse
 import json
 import os
+import re
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -151,7 +154,42 @@ def render(doc):
     return "\n".join(lines) + "\n"
 
 
-def manifest_files(e):
+def add_descriptor(pins, key, digest, size):
+    if not re.fullmatch(r"[0-9a-f]{64}", digest) or type(size) is not int or size <= 0:
+        raise ValueError(f"invalid descriptor pin: {key}")
+    pin = {"sha256": digest, "size": size}
+    if pins.setdefault(key, pin) != pin:
+        raise ValueError(f"conflicting descriptor pin: {key}")
+
+
+def descriptor_downloads():
+    """Raw descriptor pins keyed by full repo, commit and path. Never match just a display name."""
+    pins = {}
+    with open(os.path.join(ROOT, "os", "v3", "puppy", "loom-cards.pin")) as fh:
+        for line in fh:
+            if not line.strip() or line.lstrip().startswith("#"):
+                continue
+            if line.startswith("card "):
+                _, _, repo, revision = line.split()
+                continue
+            digest, size, name = line.split(maxsplit=2)
+            if name.strip() in ("model.json", "model.json.lock"):
+                key = (repo, revision, name.strip())
+                if key in pins:
+                    raise ValueError(f"duplicate descriptor pin: {key}")
+                add_descriptor(pins, key, digest, int(size))
+    with open(os.path.join(ROOT, "registry", "loom-descriptors.json")) as fh:
+        for repo, record in json.load(fh).items():
+            revision = record["revision"]
+            if not re.fullmatch(r"[0-9a-f]{40}", revision):
+                raise ValueError(f"invalid descriptor revision: {repo}")
+            for name in ("model.json", "model.json.lock"):
+                digest, size = record[name]
+                add_descriptor(pins, (repo, revision, name), digest, size)
+    return pins
+
+
+def manifest_files(e, downloads=None):
     """One entry's downloadable files: its card files, its model.json + model.json.lock, and its lock's origins,
     each with the sha256 the lock pins. `repo` is null when the registry records no repo for that lock kind."""
     ident = str(e.get("id") or "")
@@ -161,7 +199,11 @@ def manifest_files(e):
         out.append({"name": path, "path": path, "repo": ident, "revision": rev,
                     "sha256": sha, "size": int(size)})
     for path, sha in sorted((e.get("card_json") or {}).items()):
-        out.append({"name": path, "path": path, "repo": ident, "revision": rev, "sha256": sha})
+        row = {"name": path, "path": path, "repo": ident, "revision": rev, "sha256": sha}
+        raw = (downloads or {}).get((ident, rev, path))
+        if raw:
+            row["download"] = dict(raw, preset=e["preset"])
+        out.append(row)
     for name, sha, size in e.get("lock") or []:
         repo, rev_of, path = ident, rev, name
         if name.startswith("@"):
@@ -178,6 +220,7 @@ def models_doc(doc):
     org's copy of the same card (`loom-draft/`, `loom-fun-staging/`), so the name alone cannot address one entry.
     `name` travels as a field, because that is what the picker's plan carries."""
     models = {}
+    downloads = descriptor_downloads()
     for e in entries(doc):
         ident = str(e.get("id") or "")
         if not ident:
@@ -186,7 +229,7 @@ def models_doc(doc):
                          "revision": str(e.get("revision") or ""),
                          "bytes": int(e.get("bytes") or 0),
                          "licence": licence_doc(e),
-                         "card_json": dict(e.get("card_json") or {}), "files": manifest_files(e)}
+                         "card_json": dict(e.get("card_json") or {}), "files": manifest_files(e, downloads)}
     return {"format": 1, "about": MODELS_ABOUT, "models": models}
 
 
@@ -279,6 +322,21 @@ def selftest():
     ok("an unknown kind is null, not a guess", (by_name["@mxfp8/x.safetensors"]["repo"],
                                                  by_name["@mxfp8/x.safetensors"]["path"]), (None, "x.safetensors"))
     ok("sizes come from the lock", by_name["@checkpoint/w.gguf"]["size"], 9)
+    sample = dict(mdoc["entries"][0], preset="chat")
+    raw = {"size": 27, "sha256": "f" * 64}
+    downloads = {("o/m1", "r1", "model.json"): raw, ("o/m1", "r2", "model.json.lock"): raw}
+    tagged = {f["name"]: f for f in manifest_files(sample, downloads)}
+    ok("the download pin supplements the installed hash",
+       (tagged["model.json"]["download"], tagged["model.json"]["sha256"]),
+       (dict(raw, preset="chat"), "b" * 64))
+    ok("a different revision cannot provide the raw descriptor", "download" in tagged["model.json.lock"], False)
+    key = ("o/m1", "r1", "model.json")
+    for bad_hash, bad_length in (("e" * 64, 27), ("bad", 27), ("f" * 64, -1)):
+        try:
+            add_descriptor(downloads, key, bad_hash, bad_length)
+        except ValueError:
+            continue
+        raise AssertionError("invalid or conflicting raw descriptor accepted")
     ok("the manifest is stable text", render_models(mdoc), render_models(mdoc))
     print("self-test:", "FAIL" if fails else "PASS")
     return 1 if fails else 0

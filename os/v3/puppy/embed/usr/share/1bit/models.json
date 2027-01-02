@@ -74,6 +74,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "6e9f4991ec27d53ba7997e473db6cbb103be59484082691218a3735bad481cee",
+      "size": 1374
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "1bit-MONSTER/Flint-v1.1-GGUF-loom",
@@ -81,6 +86,11 @@
      "sha256": "3da48eec36abc43626643fcfae03c12838fe6cdd9273bd081bb4a5f24dab7621"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "54c94af3240323df9ac3dd8d8a55732e4779e3bc0d48795f3ac5f4207eecb3dd",
+      "size": 699
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "1bit-MONSTER/Flint-v1.1-GGUF-loom",
@@ -193,6 +203,11 @@
      "size": 103772
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "86e6c2750eaf7d44d8a2e118b50f0156a76f5462d9745c818394264b3a8fb951",
+      "size": 2079
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "1bit-MONSTER/Inkling-2-Mini-NVFP4-MXFP8-loom",
@@ -200,6 +215,11 @@
      "sha256": "b6e90778bd8aa9cf44a315387cabdda07aafa0019a580d71b0603dd16212e123"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "685b8c76a33d4462542532c251db2374bebdd6c687ec659fa39cae0cb15e5313",
+      "size": 1379
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "1bit-MONSTER/Inkling-2-Mini-NVFP4-MXFP8-loom",
@@ -328,6 +348,11 @@
      "size": 103772
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "25c31a7030b0bb744ccfb031596d7bc627858554f56f761d596cd457268d5281",
+      "size": 1716
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "1bit-MONSTER/Inkling-2-Mini-loom",
@@ -335,6 +360,11 @@
      "sha256": "802713ad6c3fb18fad69a117b7050aaf79b3b87dd2fcd590c3e3a8740bd0334a"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "08a8b3a3a5a010edb25afdd0191826e1fa41d84dd3d1620c75a7333de4d36cef",
+      "size": 895
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "1bit-MONSTER/Inkling-2-Mini-loom",
@@ -447,6 +477,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "ddd16d96fdc57c510921d4f6fa1ca41c3fb4b26424c7542e11f93814a43a5376",
+      "size": 1444
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "1bit-MONSTER/Qwen2.5-Coder-1.5B-Instruct-GGUF-loom",
@@ -454,6 +489,11 @@
      "sha256": "bb8baaf335a326a647a8e3cd4204cd61de776a3b89e2afa326fdb028274ef0de"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "d849a0d23648e666ae92abed350b66952b4942f6bcbf734b926d593cdd65ed8d",
+      "size": 724
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "1bit-MONSTER/Qwen2.5-Coder-1.5B-Instruct-GGUF-loom",
@@ -558,6 +598,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "0b5b6178bb0af34afa6a5f6ece565435caf3f46df4f54fc615d182dcf1ec36ee",
+      "size": 1642
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "1bit-MONSTER/Qwen2.5-Coder-7B-Instruct-GGUF-loom",
@@ -565,6 +610,11 @@
      "sha256": "a3d907db78fb9365a8aecc2975b868d46a67b17db9a0d7c3557b65393295ceac"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "534ec290e2ff02f977bd0c7bbee049f301362b3287356ac26bd739623ad0d5b1",
+      "size": 720
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "1bit-MONSTER/Qwen2.5-Coder-7B-Instruct-GGUF-loom",
@@ -669,6 +719,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "2d2f24e55a5113d6a4743eba5f8618f405cddd02390f53b13d586184e66181ab",
+      "size": 1963
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "1bit-MONSTER/Qwen3-4B-GGUF-loom",
@@ -676,6 +731,11 @@
      "sha256": "6dd55e4ccc0782d71fb3358d677e6dc11e3d0d90a7d898a2c65eff55253d519a"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "5a4f81a20ae75aa7ad560e78a9afce0e0aece00d785efabd031bc6e3c58f0f20",
+      "size": 1151
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "1bit-MONSTER/Qwen3-4B-GGUF-loom",
@@ -820,6 +880,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "3d887020f8017481ce3ce5bdd902b515b00455ee9af743bcbd915a5173d5dddc",
+      "size": 2154
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "1bit-MONSTER/Qwen3.5-4B-GGUF-loom",
@@ -827,6 +892,11 @@
      "sha256": "f608fe8a4265007a76c9ce5062c4cc1d95776cf6e4dc7075f530644a270c57d8"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "fe67705ff0e1cc3c8fce5bd065fd56cd04da68844e76c0a2e7684d0a80b75b11",
+      "size": 1333
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "1bit-MONSTER/Qwen3.5-4B-GGUF-loom",
@@ -971,6 +1041,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "877b8ce3145c29f404ca7a667b16220708ec92bb38fb486bc4c9f04bf006ebd8",
+      "size": 1489
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "1bit-MONSTER/Qwen3.8-27B-GGUF-loom",
@@ -978,6 +1053,11 @@
      "sha256": "af43d7aa16232965cf5c045880f0fe31adde50038f2f03511b8451264fbb1bd0"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "77e8e7bd14a481f5536024d918881ac1f775a7487bb97ddb5001c3a9f541d8e5",
+      "size": 701
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "1bit-MONSTER/Qwen3.8-27B-GGUF-loom",
@@ -2186,6 +2266,11 @@
      "size": 12809301
     },
     {
+     "download": {
+      "preset": "vision-mtp",
+      "sha256": "c87b8ddccdfc6115916fe6f1a75feeb12635636b426f9188c763ea32244efb33",
+      "size": 24885
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "1bit-MONSTER/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
@@ -2193,6 +2278,11 @@
      "sha256": "1bc82e40f3068c7feddd0aafed80a7439434ec3ddc4d8a5d57185cb828398751"
     },
     {
+     "download": {
+      "preset": "vision-mtp",
+      "sha256": "ac19d483d98bd40848c5f6cd213414ee4c75674650398d847cb175b76f9e78d5",
+      "size": 1568
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "1bit-MONSTER/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
@@ -2321,6 +2411,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "ced170c91d367366d38a930a234ac6235b68745ca7b8823686afc684b6f54fa7",
+      "size": 1377
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "1bit-MONSTER/gemma-3-4b-it-loom",
@@ -2328,6 +2423,11 @@
      "sha256": "3d883e9d894ab5fdeef08c0d5efbcef5423dcf1b0e7a27f2e20694f414d6ef4f"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "3a3b7027f8a38a24cdadedd7429a8d6864f6717fccabd34d38d6fa54c97c7fc8",
+      "size": 702
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "1bit-MONSTER/gemma-3-4b-it-loom",
@@ -2432,6 +2532,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "cbcdf7883dca0bdb8e5d3d99fe3d144258ac659e18381a37e77605057c3adefa",
+      "size": 1404
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "1bit-MONSTER/lfm2.5-24b-a2b-loom",
@@ -2439,6 +2544,11 @@
      "sha256": "9c234e9d2016f231bfecb86655d8e0ca2216af7f2f2c63ab3ead689c8d9f7965"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "68dd92919f6448f2efefbc8de1b950cff6ee2499c67cda47269376170dbfd33f",
+      "size": 707
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "1bit-MONSTER/lfm2.5-24b-a2b-loom",
@@ -2543,6 +2653,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "29afaf426550f71944c2518a451face8450f60c924415b3f6c931b187324343b",
+      "size": 1364
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "1bit-MONSTER/lfm3-1.7b-loom",
@@ -2550,6 +2665,11 @@
      "sha256": "93925bb0f1244cd01deddb7da3ea59409663f05a454f7070d52161c64935485d"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "a13cff8ee0c5258ac74dda046d875ab94948a7c639c402776bbdb90117d8196e",
+      "size": 693
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "1bit-MONSTER/lfm3-1.7b-loom",
@@ -2654,6 +2774,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "8adee72a26fde879372079bba2fa6f0300044cf39283f32803ed88106841260b",
+      "size": 1368
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "1bit-MONSTER/lfm3-vl-2b-loom",
@@ -2661,6 +2786,11 @@
      "sha256": "f53476076196ac9e74813e6c67adbb0161785d1cd5690d67345c36c54fd998b6"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "40ac426e5543a18a90bee7b166cfb1c3c52ff6ed314d706367268abd243c41e1",
+      "size": 695
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "1bit-MONSTER/lfm3-vl-2b-loom",
@@ -2765,6 +2895,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "c93adbbd5dd89d989a85bb1d1f2c957232dc7ed9857c88b564963822fa387717",
+      "size": 1362
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "1bit-MONSTER/minicpm-o-2.6-vision-loom",
@@ -2772,6 +2907,11 @@
      "sha256": "004eef80f759ca564dd66156b4677445931e723e9e5b447b238b72486ef02e79"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "989fd18c7f7b0c829b3f387387c8ff8704ce6fd215ff44548045e1b21bc1c2f8",
+      "size": 697
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "1bit-MONSTER/minicpm-o-2.6-vision-loom",
@@ -2876,6 +3016,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "c8faa580984c21da33b621880d2202f8fd928d9ae5e6d5fd693e2244de205d53",
+      "size": 1366
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "1bit-MONSTER/minicpm-o-4.5-vision-loom",
@@ -2883,6 +3028,11 @@
      "sha256": "c7f258408b5d232e3fb04e63c64497cb53d982ff98fc047480a84fbefb21bdf3"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "cd837cb18bfb20f8597ca72c2b7adfa0abc43ed24e5eb2f4fc2adc15880b239e",
+      "size": 700
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "1bit-MONSTER/minicpm-o-4.5-vision-loom",
@@ -2987,6 +3137,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "e89f4f9cb1a0d9118a2af4f4659380e85a3bb7e0170ce678f7817cc818d43e6e",
+      "size": 1358
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "1bit-MONSTER/minicpm-v-4-loom",
@@ -2994,6 +3149,11 @@
      "sha256": "5f20e86d3f96e9b090017b1b635e8c4822132bf5063ecbd894c09e2a36b30e8a"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "3ec3b6dc117ba9c8eac84bd8491360c1dfc1b64546fb8184d5a0985b1af07924",
+      "size": 695
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "1bit-MONSTER/minicpm-v-4-loom",
@@ -3098,6 +3258,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "62ef6c0a7e7993d585416088ff73d1ed44b592f8413bc0099c383f4841ec32d3",
+      "size": 1368
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "1bit-MONSTER/minicpm-v-4.5-loom",
@@ -3105,6 +3270,11 @@
      "sha256": "3c3fbeb951d048dd7736524f794312e4ffd4414344695d9922e71da7f418c58a"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "9e5a397efa8811b0dabfb905bdf55331a52a7dcc02785ad5ec8ec360047111e0",
+      "size": 700
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "1bit-MONSTER/minicpm-v-4.5-loom",
@@ -3209,6 +3379,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "89e0226e06ec32b0c4be304e3eaad5923970293f528a06f758aeea8dfdf8cd3f",
+      "size": 1366
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "1bit-MONSTER/minicpm4-8b-loom",
@@ -3216,6 +3391,11 @@
      "sha256": "1465701381a4763d29c4b4565b9a31648f58f0a1da450fde6bd68737411227fc"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "3f0ac56cda47b3a512a0c94bc301466eac959f89eeb680bedeb41a61598de780",
+      "size": 696
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "1bit-MONSTER/minicpm4-8b-loom",
@@ -3352,6 +3532,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "c5d7f480caf2e82cb6de00f582b8462b9b3965c5ce3ac9d47d8c218f686c4afe",
+      "size": 1832
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "1bit-MONSTER/ornith-1.5-9b-loom",
@@ -3359,6 +3544,11 @@
      "sha256": "bd81e09c7d0dffc5d1680afa4662d0c93fa37594719c5af19b45edd7d5622091"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "d34f99c5f70a8dff6212613286e52a23a3c8847e055fc0768c6a54518fbe2ed1",
+      "size": 885
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "1bit-MONSTER/ornith-1.5-9b-loom",
@@ -3471,6 +3661,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "25ce0e0b06d95abec5b916807a262dfe70573cee7bf9e7ca00ede53df93182f3",
+      "size": 1361
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "1bit-MONSTER/playable1-loom",
@@ -3478,6 +3673,11 @@
      "sha256": "defdf8a95d3f341194b9b05794524e54a8aa71bdeed9dd452c047263002af14c"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "6de99433728023a05df6538c3fc2d0a9c2a877a9a1490ad4424351067b9392a2",
+      "size": 693
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "1bit-MONSTER/playable1-loom",
@@ -3622,6 +3822,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "233d7ded9cb27991bb5b9340005b6979752fc4fbe195a25540948a05cac69a0b",
+      "size": 2225
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "1bit-MONSTER/q35-upstream-loom",
@@ -3629,6 +3834,11 @@
      "sha256": "f6c046c57ebee70ac470da65215aa3dc82c0cbeb15291980f12284c5638bafcd"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "0b1b96ee199ac23ae1979ee3e5b05d1d48ca1d3941853ec0aa4bedbf57d04a66",
+      "size": 1356
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "1bit-MONSTER/q35-upstream-loom",
@@ -3749,6 +3959,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "a599e897195eb47b9deb59f4f9420100cfcc4bd5f1b81356bf39b56f57106f97",
+      "size": 1440
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "1bit-MONSTER/qwen2.5-coder-32b-instruct-loom",
@@ -3756,6 +3971,11 @@
      "sha256": "e6ff767c54f02e6411992342494137330aa230d411b86370e175db3956cbf590"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "2d0f1e52e6e36b23fb5a1771980056e644dab2954b6ad453c3e992df4db604a6",
+      "size": 724
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "1bit-MONSTER/qwen2.5-coder-32b-instruct-loom",
@@ -3860,6 +4080,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "55de2e66650dd47e103efb8b46d456c5dc7a6dba33236c9d7c0a753b6d14030e",
+      "size": 1376
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "1bit-MONSTER/qwen2.5-omni-3b-loom",
@@ -3867,6 +4092,11 @@
      "sha256": "075a6fc63ea8d1b27cec79612916374bf22da51fd2b7de5b31f1ca5538149e2b"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "cd93e621ae12b808d6e5443ada76c81daf6d65219f70bdb8a49cad2bba78c1c3",
+      "size": 705
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "1bit-MONSTER/qwen2.5-omni-3b-loom",
@@ -3971,6 +4201,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "9793a00e220ab49408afc50131d785faaed1e09249c8fcc26faff1d4a263601b",
+      "size": 1376
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "1bit-MONSTER/qwen2.5-omni-7b-loom",
@@ -3978,6 +4213,11 @@
      "sha256": "dbc26ebfbd6eb55696b0a2e16978f56c9a19e7ee85e25e96ef9017a099ea55d2"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "867fcd75d3c8ab65451dc5228305f9ebd07567fa116a7d7b36314b0321155330",
+      "size": 705
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "1bit-MONSTER/qwen2.5-omni-7b-loom",
@@ -4114,6 +4354,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "2ac356609e66d031c44da1b70429f25219895f90b70dea211ae26afd53302f2f",
+      "size": 1865
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "1bit-MONSTER/qwen2.5-vl-3b-instruct-loom",
@@ -4121,6 +4366,11 @@
      "sha256": "2987de54a3a179f0e762a0d2182fc312e0aa68d3292491f1f77d83690e446d39"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "c0a28beb4dc4e67572286e096b17aae8bfad5ec535b2cbeda51add59df8cf7d4",
+      "size": 911
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "1bit-MONSTER/qwen2.5-vl-3b-instruct-loom",
@@ -4265,6 +4515,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "58587083b09074400b8b9daeb6802964002a512f866f2fa8529dc547e94b57db",
+      "size": 1842
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "1bit-MONSTER/qwen3-vl-4b-instruct-loom",
@@ -4272,6 +4527,11 @@
      "sha256": "54d5c6730695e51d7e9d125c1a081fd25db3bc1cd225a8f6b1715ef248a57231"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "1a0a60c2bac501b7e16b7ec02ae4651d4489274e7ae0d8d694061630a06debe1",
+      "size": 898
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "1bit-MONSTER/qwen3-vl-4b-instruct-loom",
@@ -4416,6 +4676,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "dc2e5b343c3f5591617191d48c7d589203ac89b50ceecc4f609cefceed942b33",
+      "size": 1842
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "1bit-MONSTER/qwen3-vl-8b-instruct-loom",
@@ -4423,6 +4688,11 @@
      "sha256": "4cdb13bad2e353f2949714c060cfde037df5632b10374c901359708bc2ebe853"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "9ebbb028d1d1e51b3869c00d2e4198ade8a2751de2aa12c6461d41d979d943c5",
+      "size": 899
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "1bit-MONSTER/qwen3-vl-8b-instruct-loom",
@@ -4535,6 +4805,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "5eab3deacc001b5d1756a867c9949a3a204d403f1c15e58f84bf107d1f2612b7",
+      "size": 1763
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "1bit-MONSTER/qwen3.5-27b-loom",
@@ -4542,6 +4817,11 @@
      "sha256": "055f45bca91697adeaf18ec2e4aaca03d983acee839ebc42e01c659cc586c1cc"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "b69f1d865c9ba05bae70300de6e8c40c54593225f5766380062793363f001f2a",
+      "size": 1169
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "1bit-MONSTER/qwen3.5-27b-loom",
@@ -4662,6 +4942,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "d760abcffd04e85466e5869c83f3d6c036776a335bd7c8489e120247f7139595",
+      "size": 1822
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "1bit-MONSTER/qwen3.5-35b-a3b-loom",
@@ -4669,6 +4954,11 @@
      "sha256": "b4eedd6839c64646e837cc204b6720444f303cea2fc36fa03741e66f5c41e9a3"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "79470ee41158780237aae300ccf22ad6c78e8b0d8c8167ee646d000f05caa6ee",
+      "size": 1184
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "1bit-MONSTER/qwen3.5-35b-a3b-loom",
@@ -4781,6 +5071,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "69aba2d0d38393082a51984609ace540658560f8b20c95330270111ce0efb88b",
+      "size": 1418
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "1bit-MONSTER/qwen3.5-35b-a3b-mtp-loom",
@@ -4788,6 +5083,11 @@
      "sha256": "6720b8f2b1eef187f9fa5caa6efa80fe93980f9f55cd37f405eea2523083fc74"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "a44027c829c30f3ff6fd83cb7b5fd0a3d6299ca1f3ad3ff43462b19343d4e3fa",
+      "size": 713
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "1bit-MONSTER/qwen3.5-35b-a3b-mtp-loom",
@@ -4924,6 +5224,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "e614bce7881b2b91d18d56ff44fb6febfe11df9f5749ce7ef94522e081795b91",
+      "size": 2155
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "1bit-MONSTER/qwen3.5-4b-loom",
@@ -4931,6 +5236,11 @@
      "sha256": "f608fe8a4265007a76c9ce5062c4cc1d95776cf6e4dc7075f530644a270c57d8"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "44a89a8f5f4b9bccae1a50660f6f768f412de9b95e5f5bdb92574dedbb1bbd3f",
+      "size": 1334
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "1bit-MONSTER/qwen3.5-4b-loom",
@@ -5083,6 +5393,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "feb0e5a4ebf7e98940490b7748fbcd437b2ed7413c663174a244e30f01960d3c",
+      "size": 1792
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "1bit-MONSTER/qwen3.5-4b-mtp-loom",
@@ -5090,6 +5405,11 @@
      "sha256": "f8905a1023422efc877da40934f177bfa1ce1aa849cdd5e7d19b5cd69e2b373b"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "042b4fc97e8c3dd0c511d2870259de2f40fb375bd18ef2cf440eee73a3aa4f60",
+      "size": 870
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "1bit-MONSTER/qwen3.5-4b-mtp-loom",
@@ -5234,6 +5554,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "83d8879aabb473c64e949528f3c30a989b6892c5a1dc6def64fa530bd2f339ae",
+      "size": 2155
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "1bit-MONSTER/qwen3.5-9b-loom",
@@ -5241,6 +5566,11 @@
      "sha256": "0df9c9acce486ced5fbd986bebaae0c0adc1bd718882e95db8e7e341785127f6"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "33fd264c6588cc4de60a21034f80abe18036bd00a6c38f17fdc82d29899c0c0b",
+      "size": 1335
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "1bit-MONSTER/qwen3.5-9b-loom",
@@ -5361,6 +5691,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "223d8296d688dd035924eec44fc992d7db73e38e229c6dd3088904d1a038f944",
+      "size": 1763
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "1bit-MONSTER/qwen3.6-27b-loom",
@@ -5368,6 +5703,11 @@
      "sha256": "8e1ef259eaf8a56fcf6f84be5aee132f12ea19ef4eed51955d1148cad28b2a57"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "789b41e5fa16b1e21b0814811edfc364b55cdaf9f6a12c26e5f24c5f4a4c2b76",
+      "size": 1169
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "1bit-MONSTER/qwen3.6-27b-loom",
@@ -5480,6 +5820,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "aff3c45accac7f2eeda1b094ae25c68f8fceddc5ceb711cd1472879e72706561",
+      "size": 1767
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "1bit-MONSTER/qwen3.6-27b-mtp-loom",
@@ -5487,6 +5832,11 @@
      "sha256": "1469d38224500492411c4962d26bc4b6a97358e6ea14bce4ed11045d5a8acdb2"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "564e7a54f8c36a1bb3a951daae6524a565ddcb31a66fbd348567f01e3808697c",
+      "size": 1173
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "1bit-MONSTER/qwen3.6-27b-mtp-loom",
@@ -5623,6 +5973,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "877b8ce3145c29f404ca7a667b16220708ec92bb38fb486bc4c9f04bf006ebd8",
+      "size": 1489
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "1bit-MONSTER/qwen3.8-27b-loom-retired",
@@ -5630,6 +5985,11 @@
      "sha256": "af43d7aa16232965cf5c045880f0fe31adde50038f2f03511b8451264fbb1bd0"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "77e8e7bd14a481f5536024d918881ac1f775a7487bb97ddb5001c3a9f541d8e5",
+      "size": 701
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "1bit-MONSTER/qwen3.8-27b-loom-retired",
@@ -6702,6 +7062,11 @@
      "size": 6032
     },
     {
+     "download": {
+      "preset": "vision-mtp",
+      "sha256": "e964d678c443bd88149f6ab45f53953016535214d7dfdb81d258d41c270e1a62",
+      "size": 23650
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
@@ -6709,6 +7074,11 @@
      "sha256": "c714cdb8cafe57326d9b0a7d9804f60cfe100f4558c0097fd57e098152999099"
     },
     {
+     "download": {
+      "preset": "vision-mtp",
+      "sha256": "3c6d96bb5b438b277956b5e058e5a94feae8d8a8cc4fc3c28534b071ad4ce634",
+      "size": 24773
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "Forumhero/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
@@ -7909,6 +8279,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "ed6fe0895376f8826bf2a410586718e1caa106f3b51d66033816917c18bad1d4",
+      "size": 1443
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "Kilt4832/Vesper-26B-A4B-Nocturne-i1-Q4_K_M_hb16-loom",
@@ -7916,6 +8291,11 @@
      "sha256": "07ae85633399e6c5d45fb34a3dc4c726ab40fef69bd91d89bbca936407272ff3"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "05381f68b8a3558c81295564f0e510c42cfa7d93984e66eb72a264c0fc2b4631",
+      "size": 731
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "Kilt4832/Vesper-26B-A4B-Nocturne-i1-Q4_K_M_hb16-loom",
@@ -8060,6 +8440,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "88e6fa8cdc7b7ca0dbc3430e9e51dbca217835137cef23d6dedca275d3fb88e5",
+      "size": 2450
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "Yanuk-K/Inkling-2-Mini-Abliterated-UD-Q4_K_XL-loom",
@@ -8067,6 +8452,11 @@
      "sha256": "b36c325b15d5e916af4d3898a57d81b5a2f23572900c40306ce90881850cd413"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "a0971d799c664c865afb65d0bac6b2b299d7883f687ae2759f2fec327544487e",
+      "size": 1587
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "Yanuk-K/Inkling-2-Mini-Abliterated-UD-Q4_K_XL-loom",
@@ -8227,6 +8617,11 @@
      "size": 466496
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "4e1737aeeb970fbf2275c951906b61c3ccdf8a06a27d5d55373dbcf262905d3a",
+      "size": 3052
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "donicrosby/Qwen4-35B-A3B-Uncensored-loom",
@@ -8234,6 +8629,11 @@
      "sha256": "c345437604c687834a04df4a630325eb716eb8c5661fb40f2d0a5a8416c077b9"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "fe8726c0862633de033bc1a71340a3668f0c9f513e17c722148ea4d9a9c626e0",
+      "size": 1118
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "donicrosby/Qwen4-35B-A3B-Uncensored-loom",
@@ -8386,6 +8786,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "6835d8cd31f8339008d748242aa763189650db01f28c3f730c614d7abf877f29",
+      "size": 1863
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "janantos/translategemma-12b-it-loom",
@@ -8393,6 +8798,11 @@
      "sha256": "9e20cc6a43b69d23ede9c495b1cd0731c357418db4ae9422eeb046152a7f161b"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "9d700d5d32e8a2e7daed1fa97a4a9f1c54001037ae01f4f8f7cabf3647cac279",
+      "size": 912
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "janantos/translategemma-12b-it-loom",
@@ -8505,6 +8915,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "8063559732d7294b30416a3459aef85c5f476754e1f7e86342a08fbf99e9f246",
+      "size": 1370
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "jcoleman42/gpt-oss-120b-MXFP4-loom",
@@ -8512,6 +8927,11 @@
      "sha256": "a832e8f4498e6853897d5c2dbb97139d6c4ee039517920af40afc8cdbd1f0a76"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "07cb1ee77bf415e0ee3714750cf1c86c5e2f0e40b63bb0c8cf3cd9478f25f31e",
+      "size": 700
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "jcoleman42/gpt-oss-120b-MXFP4-loom",
@@ -8656,6 +9076,11 @@
      "size": 467996
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "f1be8544b2217c41c626f76bea07657af98310b0f65e6fc04b6c4fbf504fe761",
+      "size": 4848
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "jeremyfowers/Qwen-Qwen4-35B-A3B-loom",
@@ -8663,6 +9088,11 @@
      "sha256": "e84caafbfd1fe3adac78fc34f74739e4cf41fd1a28dd484e9486baa2147cc784"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "ce8cb7f65cafbda3a9c30d2bf84ae7799dab306a83d3cb8183c5a327f32fe43a",
+      "size": 1525
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "jeremyfowers/Qwen-Qwen4-35B-A3B-loom",
@@ -8799,6 +9229,11 @@
      "size": 101936
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "e7216cfe2f0f3b5071eb530919f24dbd707be4407429fb1bc8348de10a21be78",
+      "size": 2253
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "johnlockejrr/Blackfrost-AI-Inkling-2-Mini-Derisked-loom",
@@ -8806,6 +9241,11 @@
      "sha256": "94983aaab4b244bfce1529358593366d76c9377506b33c907d5c78eacc4a57da"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "a9750ce8ddac65fca08d31bb5be774e38451765428a3b56db8b333cdef969fdd",
+      "size": 1209
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "johnlockejrr/Blackfrost-AI-Inkling-2-Mini-Derisked-loom",
@@ -8958,6 +9398,11 @@
      "size": 101936
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "f1233be516a6f4d1484ceb77bd71d8931dff8561ad53dd36553c3fd3811f84a9",
+      "size": 3039
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "johnlockejrr/Blackfrost-AI-Inkling-2-Mini-Derisked-vision-loom",
@@ -8965,6 +9410,11 @@
      "sha256": "48ab5423d32031decf3414f459459cc6abb2b7e0b853e3a473bada91e5a189f2"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "8ee521f81e2380ccb92190375a0db55f8cfcbcc8cd9368ccd7281cebac3acd79",
+      "size": 1683
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "johnlockejrr/Blackfrost-AI-Inkling-2-Mini-Derisked-vision-loom",
@@ -9085,6 +9535,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "3988b20bec9932cf0472bea7dc45ea0a5f1097fba6eda303fdfd48a60a505a97",
+      "size": 1444
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "johnlockejrr/Flint-v1.1-abliterated-loom",
@@ -9092,6 +9547,11 @@
      "sha256": "fbbb8ac7540bec7a49a621f965d302c440ababa0f8e2c909ee05391c5ed71d1a"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "7c868fe81bae3c440516496d3dd427be3946c7c5c14f04add3f8ead28908e50c",
+      "size": 730
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "johnlockejrr/Flint-v1.1-abliterated-loom",
@@ -9196,6 +9656,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "40b22e9c84fc600d3afbce075543f2ae98377acf831734eff29f023b930e032e",
+      "size": 1368
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "johnlockejrr/Flint-v1.1-loom",
@@ -9203,6 +9668,11 @@
      "sha256": "aa1b697712625049778b3f3db383659cc7a0724cd25d44a58e0bc565fe4b24f8"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "abcc055e5c3fa3a6108cc61bff0ae48ea860b1baa47632fce8820d041660ecb2",
+      "size": 696
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "johnlockejrr/Flint-v1.1-loom",
@@ -9315,6 +9785,11 @@
      "size": 101936
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "48b9f76e3c768b74bdc205193e93a55c1e035b05bbf306a5e0b59093339b350f",
+      "size": 2210
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "johnlockejrr/Inkling-2-Mini-Cyber-loom",
@@ -9322,6 +9797,11 @@
      "sha256": "312bac5cd8aee0887e3062e7e74fc76b1d4e27db3b98c6ae9d60a19743cb8381"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "9738c786f7ad916e2c7ea1db1d994d3d595ee9fca6e5011468d7be1c8e1583e2",
+      "size": 1189
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "johnlockejrr/Inkling-2-Mini-Cyber-loom",
@@ -9474,6 +9954,11 @@
      "size": 101936
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "aa0833f68356e01cee5e0ba2d13944dfc3cfe9010d91d9fb6396ae2a69ebc3ef",
+      "size": 2979
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "johnlockejrr/Inkling-2-Mini-Cyber-vision-loom",
@@ -9481,6 +9966,11 @@
      "sha256": "f505548375c5221daf54a57a394d6c07694442ecd66316dab5a45f9f1dabe563"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "3eb2f67b6a4947cc34735d36dc27ddfa702b2d4019e2acd9e14ee065ec52010f",
+      "size": 1646
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "johnlockejrr/Inkling-2-Mini-Cyber-vision-loom",
@@ -9641,6 +10131,11 @@
      "size": 101936
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "1afbce63fa2781767c3b7f5c4995dd069b095b929f21e6071d9a5431d5699b5b",
+      "size": 2991
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "johnlockejrr/Inkling-2-Mini-DSFlash-vision-loom",
@@ -9648,6 +10143,11 @@
      "sha256": "003fe85cc5de619fba6e71489713065d94951f633c20684fa840bb8a116c8925"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "59dcc6260417c2112a65a0365a811be93bbc341eb2999d1279f7e6a0b21faed6",
+      "size": 1652
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "johnlockejrr/Inkling-2-Mini-DSFlash-vision-loom",
@@ -9808,6 +10308,11 @@
      "size": 101936
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "76971380eddc5de5fcf90838dce0369150c44c913b86e2af166dd059b8d3d097",
+      "size": 2943
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "johnlockejrr/Inkling-2-Mini-vision-loom",
@@ -9815,6 +10320,11 @@
      "sha256": "ba2c85ae1d2ac149d19823ca3034017c4a3013a6f002345d3326746154485ec5"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "bc84f692f0e30b3013cd40ab488c2d7230193fcf3510a1a084d00437f5f2b716",
+      "size": 1628
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "johnlockejrr/Inkling-2-Mini-vision-loom",
@@ -9935,6 +10445,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "d3e9af14ed85631348ac3d8a4ec7b9aa34f931f4ec276b324f05d89f863c2a37",
+      "size": 1423
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "johnlockejrr/MiniCPM5-15B-A2.5B-loom",
@@ -9942,6 +10457,11 @@
      "sha256": "3de870f297f32cee12b85b1e194b83377de061dca5087cdd1bc46e10fcc2b713"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "84a5f821dd771cb7151df522cfd6e518d09d485a3afa53c279769f529d60cc13",
+      "size": 710
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "johnlockejrr/MiniCPM5-15B-A2.5B-loom",
@@ -10142,6 +10662,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "bedb09f4d787a9ff65a3f8b2cda22c8df6953d635242ac97c8adea5a769b6463",
+      "size": 2332
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "johnlockejrr/Qwen3.8-27B-QSA-loom",
@@ -10149,6 +10674,11 @@
      "sha256": "f71e8b8f0a77d71a388460a92e9605f8b207c356305b21767cfef95ab3081fda"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "26eda060cf0783ff3958d0df33a005f5899cb510ec8325e05fe20ae382468e1b",
+      "size": 903
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "johnlockejrr/Qwen3.8-27B-QSA-loom",
@@ -10301,6 +10831,11 @@
      "size": 467665
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "477e0883a267ddb6b86a4acfc72882407a8ca69a36bec3c10ad0dc1835f92043",
+      "size": 4638
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "johnlockejrr/Qwen4-35B-A3B-loom",
@@ -10308,6 +10843,11 @@
      "sha256": "2373bbc8c35ef5100b1a3e4ff7dde39d36dd7d3c0acd856e2db3dbdc5a8da29d"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "62f8b43eb45ef2807e9d7f220c1a151570c93bd1d649ec6a48e9450dc4a54cbf",
+      "size": 1069
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "johnlockejrr/Qwen4-35B-A3B-loom",
@@ -10468,6 +11008,11 @@
      "size": 101936
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "bb66b3f82771e053c7fff6b231ed374bcbb939eedfb0668eb48b238bb4b15cc0",
+      "size": 3001
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "johnlockejrr/caveman-so-Caveling-2-Mini-vision-loom",
@@ -10475,6 +11020,11 @@
      "sha256": "1a8a6b87bf6f1f2539b1838791b131dc62d7f2345a0e1522dbb18ea7d1044009"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "d8424866331c6d85dccfb3a8a3589e27317bf58ead3412a27cc8ccafc66c133d",
+      "size": 1671
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "johnlockejrr/caveman-so-Caveling-2-Mini-vision-loom",
@@ -10635,6 +11185,11 @@
      "size": 101936
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "bc355f43224ef52eca6feba718cfac6178c2112b3f6fbebe11e62ad1227e5e0b",
+      "size": 3027
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "johnlockejrr/nokeepai-Inkling-2-Mini-Unbound-vision-loom",
@@ -10642,6 +11197,11 @@
      "sha256": "054137dbff990b342c41be8fdd4b023de2a658763098fdf1c7ef0e728f80dd69"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "cc088128b071684ad8028455e6ff9ba567243fe0bc9ac03046067704f9c15db7",
+      "size": 1670
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "johnlockejrr/nokeepai-Inkling-2-Mini-Unbound-vision-loom",
@@ -10770,6 +11330,11 @@
      "size": 101936
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "f0cecb510ae3e2091b027b8de8c839abb7924c1b42d2dbfb9d92cfcdd031544a",
+      "size": 1881
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "johnlockejrr/orcarouter-Inkling-2-Mini-abliterated-loom",
@@ -10777,6 +11342,11 @@
      "sha256": "358ab201358099eca08b900fbabb01e239b00c4a50fe27dc3e34888f2bafa23b"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "e2152fb273d4182b82c4196aecc6bde2347d4e1fd7652be08224455754d5cc77",
+      "size": 1212
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "johnlockejrr/orcarouter-Inkling-2-Mini-abliterated-loom",
@@ -10929,6 +11499,11 @@
      "size": 101936
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "5e067e0f1e2f6de47a0b19f4d77d8749e35ead3778e883842fde31efb4738a74",
+      "size": 3048
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "johnlockejrr/orcarouter-Inkling-2-Mini-abliterated-vision-loom",
@@ -10936,6 +11511,11 @@
      "sha256": "d03638758f57839ec46bfbc5b05dfc0ffcf3dc59abe50f50e2c400ebfa0d606d"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "0bbc0a45af2fde1fb425dec3bbbd61253742bccb1df608d9aea8e5126b5ecf4f",
+      "size": 1686
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "johnlockejrr/orcarouter-Inkling-2-Mini-abliterated-vision-loom",
@@ -12032,6 +12612,11 @@
      "size": 12809320
     },
     {
+     "download": {
+      "preset": "vision-mtp",
+      "sha256": "c2fe1ec83739f530b2fa29201f76234539502f4540a9988aa2bf78d2d8bd323a",
+      "size": 27227
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "johnlockejrr/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
@@ -12039,6 +12624,11 @@
      "sha256": "f31d4aef81bb4958aa6e48c0cbf19ea05b501067e49ad76e89b911e1070238cb"
     },
     {
+     "download": {
+      "preset": "vision-mtp",
+      "sha256": "c0e2ecfd6eaee8f24dbc5e3c2a9b3a87faf97b093699c80be5eb130e0d266f9f",
+      "size": 2611
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "johnlockejrr/orcarouter-Qwen3.8-Flash-Next-Uncensored-loom",
@@ -12199,6 +12789,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "88ec508aad50bf9cbb3226538c1f67d252e69c30520842984e75eeeb294339e1",
+      "size": 1764
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "ksmithdev/unsloth-flint-v1.1-q8_0-loom",
@@ -12206,6 +12801,11 @@
      "sha256": "2990c465064f9d7be54d84c4a74236e3b8ff79dac6e9500507fdd1c4252c8cb4"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "70c5fe78d0150dd47dc73c66ba5bcc510937fd5202f341c67b655bb5b74d6d7f",
+      "size": 1149
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "ksmithdev/unsloth-flint-v1.1-q8_0-loom",
@@ -19116,6 +19716,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "56d506916e90915732c70e65193ea089b43107e2736b53afa17266ae366f7ff8",
+      "size": 1793
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-draft/XHToken-Spark-X2.5-4B-loom",
@@ -19123,6 +19728,11 @@
      "sha256": "e04bd4cff98c47ce8b5e2973dfe2d53b5738aafa393a6bb59d90bea017cc38d1"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "e70a832050f72a5d27173bb7ca149b6bf7e4ab242e520651d5d6480875d1739e",
+      "size": 700
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-draft/XHToken-Spark-X2.5-4B-loom",
@@ -23671,6 +24281,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "dd8ff2476f19cd5b754f946a6458709a23cdb58e1e5ee3dd3a6d22a60fe964dd",
+      "size": 1669
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-draft/bartowski-Mellum2.1-12B-A2.5B-Thinking-loom",
@@ -23678,6 +24293,11 @@
      "sha256": "c9d1c8bae4c9799918941dc12295ab95e3c5a23012b1fd060e9df124bc534609"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "3e7732278408e7887929b876f451bb4dd051a47cfba3a2402cc3a3cca51d8079",
+      "size": 732
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-draft/bartowski-Mellum2.1-12B-A2.5B-Thinking-loom",
@@ -26020,6 +26640,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "8d2c83d7fb6eedbf33d7a2f5f99067de1d04e36674a926968248bfea3dce4903",
+      "size": 1625
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-draft/bartowski-Phi-3.5-mini-instruct-loom",
@@ -26027,6 +26652,11 @@
      "sha256": "a500f93b3b99e3d4a1ba909dd791b9c7ff9343c92fa298e3fcb424f069a2ecf5"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "5de45cd7d08d9b50ea1ef45323c0903394f699e11f44880617ff31b85680aa6f",
+      "size": 718
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-draft/bartowski-Phi-3.5-mini-instruct-loom",
@@ -26353,6 +26983,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "696003e7839a4aa4b13b4f16692a898758dfb1d6bc43ed5808add767f5d3d1a2",
+      "size": 1842
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-draft/bartowski-Qwen2.5-0.5B-Instruct-loom",
@@ -26360,6 +26995,11 @@
      "sha256": "16a08b16622423d64b87828953834e3bfff10b34034b8b1a750c8aae49ea8a42"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "f4a79e7132f83d287ce3060b6bd14ae644eb68dbcc33a12d2546cdbc60c79b9d",
+      "size": 717
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-draft/bartowski-Qwen2.5-0.5B-Instruct-loom",
@@ -31685,6 +32325,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "ec14966d91b24869adcae2d64e646b928af5e329044c4a4e98e099cc69117eb4",
+      "size": 1451
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-draft/bartowski-granite-3.1-1b-a400m-instruct-loom",
@@ -31692,6 +32337,11 @@
      "sha256": "80618e0079226841e94ae2bab7ea2de93f08280ff830ccbada86f6c74ac9aab3"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "e362954c001efb44c3469be2cd3b1de53607e9425e80efcf580616d8386b98c5",
+      "size": 733
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-draft/bartowski-granite-3.1-1b-a400m-instruct-loom",
@@ -37304,6 +37954,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "b5a0a9c8c27fd1585c36f9d2e9e57ec7fb99a3c3b98b730f26ec0a41e9a08617",
+      "size": 1567
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-draft/ggml-org-Qwen3-1.7B-loom",
@@ -37311,6 +37966,11 @@
      "sha256": "ed8a24572aefa07a39f360235bf13ebd3502322b4132d0e78d70689f640eef4a"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "1567344f9bd4392377c7b03eb7d15ac011d313cd82ca3f4badff9fa48134e9d9",
+      "size": 695
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-draft/ggml-org-Qwen3-1.7B-loom",
@@ -38852,6 +39512,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "3199395646395c95d987a2494d5841aefba6683cf6c68482b77267f6b239818d",
+      "size": 1345
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-draft/ggml-org-SmolLM3-3B-loom",
@@ -38859,6 +39524,11 @@
      "sha256": "de14e036bd17e9148b17987ada4230a09e20a68d839793af22a54df05e3c5692"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "57e2eac776f60250647a509668d57f7ec1f4bbb7c6bf46bbcf450d90ddda2693",
+      "size": 692
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-draft/ggml-org-SmolLM3-3B-loom",
@@ -56434,6 +57104,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "887d42eab2c976bddaf18a20978efea393769ad2f6e7cd1f7f402b9f266550ef",
+      "size": 2236
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-draft/unsloth-Qwen3-VL-4B-Instruct-loom",
@@ -56441,6 +57116,11 @@
      "sha256": "e6ccaa376bea0b064d238dc2ba6f504dd4c0ce6ff661801c205a4600ad88b9cc"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "c47a591cf0b2cb947889e517c579a180bfb73283782fc9c9c6c13db8906d924f",
+      "size": 882
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-draft/unsloth-Qwen3-VL-4B-Instruct-loom",
@@ -57038,6 +57718,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "ded43bcae72c291f428ef8c0a197e094c41469dbdba9c972adcb565625ffb1fe",
+      "size": 1979
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-draft/unsloth-Qwen3.5-0.8B-loom",
@@ -57045,6 +57730,11 @@
      "sha256": "b88ab076cc469369fbc2cdf5f6c1c455bf851f7fdf3accb78120eb7974f1c811"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "753ba26b2554dde17c1e4c02986aea9b9fa6b5af535328b14477cec31a4d1d06",
+      "size": 867
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-draft/unsloth-Qwen3.5-0.8B-loom",
@@ -63506,6 +64196,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "af4376bcb27248693ca9e494c73a7014bd210713b2389dbd81c32ecef572ca56",
+      "size": 2488
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun-staging/InternScience-Sage-A1.5-loom",
@@ -63513,6 +64208,11 @@
      "sha256": "4e1a00ec851c5d92dd70acd34f376ed673ccf4b12b8f635bc41ae4dc1d53c20e"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "09e542ecfe50dd5e276dfe27f4c703247bf628a1b7f508f5665c11f819b207c2",
+      "size": 881
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun-staging/InternScience-Sage-A1.5-loom",
@@ -63665,6 +64365,11 @@
      "size": 467592
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "ab3e73ea10c3e51e3606b8e7fc1fe45370c0453c285f979eef3dc54c98304571",
+      "size": 4201
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun-staging/Qwen-Qwen4-35B-A3B-loom",
@@ -63672,6 +64377,11 @@
      "sha256": "7f74faf49cf6faaf6be833c1b333431e74119d6ca9f66da2315d51523a4671e5"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "ce8cb7f65cafbda3a9c30d2bf84ae7799dab306a83d3cb8183c5a327f32fe43a",
+      "size": 1525
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun-staging/Qwen-Qwen4-35B-A3B-loom",
@@ -63840,6 +64550,11 @@
      "size": 466018
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "8e3c44ba501a6f951a90d937148d8cf351949a073c7eb537494549dd28af7072",
+      "size": 6031
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun-staging/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
@@ -63847,6 +64562,11 @@
      "sha256": "1ee5441b06ca477c352e696507ccb6722fc8f85b56190d7a3416e8f7a1d68883"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "3606932a3455c0bb6e5604d895ac1b924d9bee847e63fa42261e3ef68b1d8716",
+      "size": 1295
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun-staging/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
@@ -64015,6 +64735,11 @@
      "size": 466018
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "b5e928a8d0e99744d81c24528c86ba97406a6fb83748a78b476e8aa57f9737de",
+      "size": 3500
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun-staging/Qwen4-35B-A3B-UD-Q6_K_XL-loom",
@@ -64022,6 +64747,11 @@
      "sha256": "5befc8d6ffcf7d616ee8bb9ac3f839b7f927082ffa038117fb28cc643fef122c"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "cac2c7b0679bb94d0578d3c2e4bd4e386cf93f1c8b28f17b9f81287d0c5c2ceb",
+      "size": 1295
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun-staging/Qwen4-35B-A3B-UD-Q6_K_XL-loom",
@@ -64190,6 +64920,11 @@
      "size": 489408
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "90d6968d54776d9dce8f8cea1e093a58d8c294ce9b103888e2e8883408ff0d79",
+      "size": 2534
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun-staging/amd-Qwen3.8-27B-Quark-AWQ-MXFP4-loom",
@@ -64197,6 +64932,11 @@
      "sha256": "d54cd4948c314bbbd1897c722118a24a881ac4eaf74efbd81068785c7ae5e4dc"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "3e0f38b3448c711e3d493030a5a7628419e7b26973cd5a468dfb773d215ba1ec",
+      "size": 698
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun-staging/amd-Qwen3.8-27B-Quark-AWQ-MXFP4-loom",
@@ -64301,6 +65041,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "749c7a25c7dd22731b4463de76ed78dd3d24810fd59af08a4e31b6c2d334e860",
+      "size": 1962
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun-staging/bartowski-MiniCPM-V-4.7-35B-A3B-loom",
@@ -64308,6 +65053,11 @@
      "sha256": "b13ec9a65b111dd2379659486e49577a192716e7d4d49d68af9d4f6830ff1516"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "0c4d14afc648b898c94e44eae096f24971bda94d40bb1fdb285be87b038cd705",
+      "size": 720
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun-staging/bartowski-MiniCPM-V-4.7-35B-A3B-loom",
@@ -64412,6 +65162,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "5afee39f3243e0e09f89aff966c47a0772e82fb3062ea0d014cb7350551277d6",
+      "size": 1959
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun-staging/bartowski-Nanbeige4.3-33B-loom",
@@ -64419,6 +65174,11 @@
      "sha256": "b74e9578a70fea03cc164ad04dcdf33f15b2abf5d963e250a432dcc454129431"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "30463b0b6ceef4bf903703b08d5f3816f49c726fba23c08f9bdd766ae876bffb",
+      "size": 725
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun-staging/bartowski-Nanbeige4.3-33B-loom",
@@ -64563,6 +65323,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "fc7bdb9a21a246abf046923faf4e22d95d0e6dc849f0f7f38de01c33ad30b848",
+      "size": 3060
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun-staging/bartowski-Ornith-1.5-122B-loom",
@@ -64570,6 +65335,11 @@
      "sha256": "7ef4c4f81cd5a0e72053aa8e2be55e8140766ae44b918661ea396d18639c030b"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "ea2ebebfcf903d64f533eea96ed7d733ad2c77c2a3b5eb31142d39b7a2be170d",
+      "size": 1626
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun-staging/bartowski-Ornith-1.5-122B-loom",
@@ -64730,6 +65500,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "e5ae114579d9b4f416c668198d86da494708b7482e52a8051e5bf0e90acaa1c3",
+      "size": 3009
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun-staging/bartowski-Ornith-1.5-35B-A3B-loom",
@@ -64737,6 +65512,11 @@
      "sha256": "951bc894f40f46bdd681b9a0e23ffaa548ca786203796f037f0acb97ca82979e"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "30e402ca5b6d21e000b3211abf1a9fb9a540d89d76a8ff66de34b1b11f436b32",
+      "size": 1379
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun-staging/bartowski-Ornith-1.5-35B-A3B-loom",
@@ -64897,6 +65677,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "76dee5666ec82ee7fc20ce4f994260206c7153f247dad2f78f5024c91bc9318a",
+      "size": 2516
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun-staging/bartowski-Qwen3.8-27B-loom",
@@ -64904,6 +65689,11 @@
      "sha256": "42cdd5ad1404afb493d8cfcf7d23429a83b8738101f3d502b0195ca31e606fc9"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "534dd321d9dc34bfaeee691fbbd64a4ba3eda5c1f05d9973c817fd8f1eb97488",
+      "size": 879
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun-staging/bartowski-Qwen3.8-27B-loom",
@@ -65016,6 +65806,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "8e3d5baf2715da6a6ae70d3fb0e0b35905ad1a055b0e88cb8a113c59f22559f5",
+      "size": 2170
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun-staging/bartowski-Spark-X2.6-4B-loom",
@@ -65023,6 +65818,11 @@
      "sha256": "b2f900ce6da4f83d2c474f1941cdf762e7eb77a20e6d3c3cebd11a5daae2adcf"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "d6db060c6264d6c462c776e04a741397ca8698f57a1207840d4739d1ec5d73d0",
+      "size": 702
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun-staging/bartowski-Spark-X2.6-4B-loom",
@@ -65135,6 +65935,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "8ea0ab75cfc5c522377454e393ae2c90e067dc97c108f29d9c34e6dca7bf74b7",
+      "size": 2433
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun-staging/ggml-org-Flint-loom",
@@ -65142,6 +65947,11 @@
      "sha256": "3bb3d57ea8edcbd5976a099002b616025c8ebdaa155a9b1ad6be89d64e64c4b0"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "bb33199c4ec44346d29eec433eb8d09500655bfc7ccf24ac86fb54ec2dfb13e2",
+      "size": 1142
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun-staging/ggml-org-Flint-loom",
@@ -65254,6 +66064,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "14b2afe35cf65b9bceb653935be36e592b92e3822b9b852cafa5ac9f634f8768",
+      "size": 2424
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun-staging/ggml-org-Laguna-XS-2.1-loom",
@@ -65261,6 +66076,11 @@
      "sha256": "2602f0cff50ab86e523804829416d6a6a6a624fc081a60d996ff5c60ddfef310"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "0475a8780f392039948db4982e7446841fd66048df56f5437c159dc26e1dca54",
+      "size": 1169
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun-staging/ggml-org-Laguna-XS-2.1-loom",
@@ -65373,6 +66193,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "b1cdff17b47c9b083ddca0e65c55bb0da512d0b7cfba4c5f4ec9b4be9568c4da",
+      "size": 2383
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun-staging/ggml-org-Qwen3-4B-loom",
@@ -65380,6 +66205,11 @@
      "sha256": "bb32557aa03611ac3e6fbcf3d094c6af35d5c3c480708ca49325a8dd3cc345f0"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "f2160ad02f4130ae73678d311934f37b623b073e98eaf840e95d50f6706e8b5e",
+      "size": 1153
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun-staging/ggml-org-Qwen3-4B-loom",
@@ -65500,6 +66330,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "2be2107d0e863f7fcd60e5efb478b1f2a2e5c8cd06998a8749ebbdad7033f7b9",
+      "size": 2552
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun-staging/ggml-org-Qwen3-Coder-30B-A3B-Instruct-loom",
@@ -65507,6 +66342,11 @@
      "sha256": "18fa74b6b36a75c73c3c9780050e5952072aee8b76f9bd583822eae99fa64750"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "c41d9ef3a30a2e2b4ae08d04663f10b6262800d0cc2050ee2266f3964bf7f037",
+      "size": 1215
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun-staging/ggml-org-Qwen3-Coder-30B-A3B-Instruct-loom",
@@ -65651,6 +66491,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "0dc59cc4c8264f124b7e699964276a4507e73814aed223f3553ffcb8b155aa65",
+      "size": 2939
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun-staging/ggml-org-Qwen3.6-27B-loom",
@@ -65658,6 +66503,11 @@
      "sha256": "c7b97004abaa8fb1dd298ea6c8930f3680e874ae577cf01d1af34c42ce9895a0"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "3ec6f17b1130558bbf7342a101e1a95668c98d30c6e1ed4cba7aacc677762f89",
+      "size": 1347
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun-staging/ggml-org-Qwen3.6-27B-loom",
@@ -65818,6 +66668,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "17117cf6c1f80ad8a31159df1446aa736fe6bb89da569c891ecf32a18618d6c0",
+      "size": 3013
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun-staging/ggml-org-Qwen3.6-35B-A3B-loom",
@@ -65825,6 +66680,11 @@
      "sha256": "18df31e0239803c65eb8f60c7d547b934b95395f7360d2d97fecad6ce6eafaf8"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "9d670b0e8c4a3f045b5e1e1b5204bc8c0a6895a04c1dc3850ea81da74a3cbfd2",
+      "size": 1369
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun-staging/ggml-org-Qwen3.6-35B-A3B-loom",
@@ -65977,6 +66837,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "b7a5e6ee564203dcd2124530e7afd797c29e2532104f07a7c7d146d4019c58c2",
+      "size": 2281
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun-staging/ibm-granite-granite-vision-5.0-4b-loom",
@@ -65984,6 +66849,11 @@
      "sha256": "5fea6b7381db8260649cbd5a53fcec136440c3df5d3f86a8b32cd71089c65951"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "5bd3814ef9ac1fed4a68fce393c51e4f62a9c514d8f6f3b84f05a31318937bb6",
+      "size": 908
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun-staging/ibm-granite-granite-vision-5.0-4b-loom",
@@ -66096,6 +66966,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "b0b618d1dd1fcbe8cec3b91bbb9bfd06546c25a2957fad771460cc13798f937e",
+      "size": 1690
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun-staging/jdopensource-JoyAI-LLM-Flash-loom",
@@ -66103,6 +66978,11 @@
      "sha256": "32a8959050e3178c6f396da0111f1da059e489e2ed501afefca8a51ae5b9a6ea"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "7667597c3de1cc274197cdaa5c9759f1e5fe1e43b51971f4021095631a1ef8d3",
+      "size": 710
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun-staging/jdopensource-JoyAI-LLM-Flash-loom",
@@ -66239,6 +67119,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "6cec3f6bb8d95d6d237e2703538a9bf602478e1f932b6c604ad84d65e0eccc1f",
+      "size": 2490
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun-staging/lmstudio-community-Ornith-1.0-35B-loom",
@@ -66246,6 +67131,11 @@
      "sha256": "0b51572e08d3ef3efcc6efc6055fad4c69ddf83f8a7bc49079b2e15ad475c48b"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "93e5d69cb071c29ac065e25baae1618514ab6ab24ecdb0efcbade3af9b03c4e5",
+      "size": 899
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun-staging/lmstudio-community-Ornith-1.0-35B-loom",
@@ -66358,6 +67248,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "630fa7c3406ee22babdce5ef8d55d0b8b7e45693ec020a7254928e9c05d88f9b",
+      "size": 2473
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun-staging/lmstudio-community-gemma-4-26B-A4B-it-loom",
@@ -66365,6 +67260,11 @@
      "sha256": "395439669a42ceb3bd3c0826a5f536ff3749ac4176a03470778051bb7a5c8da2"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "c44da08dc6aeb595da3f6eff77c2a726cb6ab8904376a305ddec3d36d09f8b3e",
+      "size": 1203
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun-staging/lmstudio-community-gemma-4-26B-A4B-it-loom",
@@ -66525,6 +67425,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "f0817b3c9c42b10df39fa25bd9dfd941962c60d27234733a34f6ca73c56841ab",
+      "size": 3224
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun-staging/nvidia-NVIDIA-Nemotron-3.5-Bolt-E4B-4GB-loom",
@@ -66532,6 +67437,11 @@
      "sha256": "8c507e56ae10737751d55287f091dd06eec6e051ef0ce2cea147f2726b26167e"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "8bbef6ab0c531dff37d81038d81496b9fe3f02941dce01968354d4a6d7087eda",
+      "size": 1672
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun-staging/nvidia-NVIDIA-Nemotron-3.5-Bolt-E4B-4GB-loom",
@@ -66700,6 +67610,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "16b77ceeccc8af2d7e255d23832e3d917c4c83a5a195347e19353da210024d75",
+      "size": 2575
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun-staging/openbmb-MiniCPM-V-4.7-1B-F16-loom",
@@ -66707,6 +67622,11 @@
      "sha256": "7f75f77ef26df61a4152e3bac09770a757de51468e14a226bb69de0fae745072"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "091b0cc0d39586e7a46a0ce1e1c9b741515fcee4f7c7abd3ccd919ff58da81b2",
+      "size": 1064
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun-staging/openbmb-MiniCPM-V-4.7-1B-F16-loom",
@@ -66875,6 +67795,11 @@
      "size": 103772
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "215a97748fde4612045ec2130318e5848329c5fdbc3d8cf3a7155efbd337d46e",
+      "size": 2568
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun-staging/unsloth-Inkling-2-Mini-loom",
@@ -66882,6 +67807,11 @@
      "sha256": "3967aee9a61ab3621e19bcf467f7fdee510dcf47f7d84e432a5fe96d4760c14f"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "e34b1590e75b7e4629a9ae62eec3fe10571b90cbd864f59122f0163862880623",
+      "size": 1060
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun-staging/unsloth-Inkling-2-Mini-loom",
@@ -67506,6 +68436,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "81c47371aec3b190662cfbff361a354a98a2f9c92827fd0a7a54ef40a2768de6",
+      "size": 7184
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun-staging/unsloth-Inkling-2-Mini-loom-r9700",
@@ -67513,6 +68448,11 @@
      "sha256": "43826b924486d5ea15659b670daaa6d5bbca041ef0f5773217b755dafc0b48f2"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "e3394e1ca7b12e84ed828223cc1a623075eeb35ac284ef41686d30cf394d26fc",
+      "size": 937
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun-staging/unsloth-Inkling-2-Mini-loom-r9700",
@@ -67657,6 +68597,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "93cea5a33e30b0f951e4e3e7addb817b416491c11106a89032cd6968db4d31ce",
+      "size": 2431
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun-staging/unsloth-Ornith-1.0-9B-loom",
@@ -67664,6 +68609,11 @@
      "sha256": "1178a0f97bf9abaa190a13a0991eeeda4acec4c8d3fc81a7680bd63cc5718019"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "ca6ffbcc6a08a061f519c94ceb7c6eabf7a84857d1056e5dd74e98357e53469d",
+      "size": 869
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun-staging/unsloth-Ornith-1.0-9B-loom",
@@ -67776,6 +68726,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "9cb5e928f2be70815252efc1dac59c61d214a7648094de8ff61d3536ae140e72",
+      "size": 2148
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun-staging/unsloth-Qwen3-0.6B-loom",
@@ -67783,6 +68738,11 @@
      "sha256": "5dcc50c91b8fbd3c106ab60db93513b31b6a101fbdc85dfb4f75626d583a11f6"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "d6530cd778d91276f38c4ee2bbc0fe90a80d946d2aeb3ba65533898c03198742",
+      "size": 693
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun-staging/unsloth-Qwen3-0.6B-loom",
@@ -67919,6 +68879,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "be254f30d588e16f1d04fe770f3329b6a28c92c04a5fd436abd4c14a39c8542c",
+      "size": 2703
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun-staging/unsloth-Qwen3-VL-8B-Instruct-loom",
@@ -67926,6 +68891,11 @@
      "sha256": "5e3994ffdc8cb68dff248598318bb6170c13a5797b97e31548994689e1c4c82b"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "5e0a7b38579264072839bd10efd77a9c91fb46e042014fad0ec156a8749d4292",
+      "size": 883
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun-staging/unsloth-Qwen3-VL-8B-Instruct-loom",
@@ -68070,6 +69040,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "008eea4445986746601abd9b2496693c804101ecba3face5daa646af3cfb6029",
+      "size": 2656
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun-staging/unsloth-Qwen3.5-2B-loom",
@@ -68077,6 +69052,11 @@
      "sha256": "a86be1b529f52336d79b129d16c7092cebe98a714076e476a49ac060b59f4b51"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "500f1c600023f5ed3370848d85bc64392336ecb8df082884c07bca7fc267ed46",
+      "size": 862
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun-staging/unsloth-Qwen3.5-2B-loom",
@@ -68221,6 +69201,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "b1f925bf07051e765ee82f76ed992c7ed717d917dcb417e3dad60c511576f54f",
+      "size": 2943
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun-staging/unsloth-Qwen3.5-35B-A3B-loom",
@@ -68228,6 +69213,11 @@
      "sha256": "82dee6afc20aa31cd771971170f9879a4ad702cf0ce110f0da1b9942294489ce"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "7a2ec1dc3bcb290573dfa071c1e9e95074027920c560be2bf3b9be17ad2cbfb8",
+      "size": 1348
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun-staging/unsloth-Qwen3.5-35B-A3B-loom",
@@ -68380,6 +69370,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "56f85b3e66b8cee880681367c18ccfb7686ec12549d2f8e3e0bd998f7f27bd0a",
+      "size": 3459
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun-staging/unsloth-Qwen3.5-4B-loom",
@@ -68387,6 +69382,11 @@
      "sha256": "b14f97bc804f698f8d19390c5e507d7d3c1e3dda7390c9aba4010b212b709b4c"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "96f38c830b793847f88aac54e6600c2af2381c98bf4c651b4ee088e0dc746e67",
+      "size": 1330
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun-staging/unsloth-Qwen3.5-4B-loom",
@@ -69483,6 +70483,11 @@
      "size": 12809320
     },
     {
+     "download": {
+      "preset": "vision-mtp",
+      "sha256": "26ffb1bac9494e695607caadd743b91a4346dfbb7f36524c06ce2a2ce4433ba6",
+      "size": 16859
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun-staging/unsloth-Qwen3.8-Flash-Next-loom",
@@ -69490,6 +70495,11 @@
      "sha256": "76fe98ed77f4fcef0f872dfb95df4e41dce1b52db5e8752cbfcc88cf271eb755"
     },
     {
+     "download": {
+      "preset": "vision-mtp",
+      "sha256": "8cb0ea4300246f01c8194cb829ee81a8873a0076577adb79c9fcd8360c296943",
+      "size": 2037
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun-staging/unsloth-Qwen3.8-Flash-Next-loom",
@@ -69674,6 +70684,11 @@
      "size": 466888
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "dfad101c9e3e7c1725e32d2c746d9fb52d81eef124b476b5d4a6fbde678f81a9",
+      "size": 3500
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun-staging/unsloth-Qwen4-35B-A3B-UD-Q8_K_XL-loom",
@@ -69681,6 +70696,11 @@
      "sha256": "62e495e2d25b238bc8a0ebb56b7bc426e5eddf5c31bdf6fce32a086dfe0d1777"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "a6fbbeb96fa7bff0130182e89dd004c7630d95f59257703aacd94d2ffe014b2c",
+      "size": 1295
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun-staging/unsloth-Qwen4-35B-A3B-UD-Q8_K_XL-loom",
@@ -69809,6 +70829,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "78258b4cc4966bd1e945fe4f62e0114b8b1630a2df3d0f3f203ee88a4b39da35",
+      "size": 2706
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun-staging/unsloth-gemma-4-12B-it-loom",
@@ -69816,6 +70841,11 @@
      "sha256": "6a83cdedd41c8c737dac63fcae929a9129aa29023c1551db0b4691932385e29b"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "4dc54174a07bd2d036b96d0bc41bdb19e4f7315507ff867b7592f1d697d9f9bf",
+      "size": 1174
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun-staging/unsloth-gemma-4-12B-it-loom",
@@ -69928,6 +70958,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "4852a2af664c54b6ca6add8442f172cba10c2cef7dc4e429b2a2894ca599bbbb",
+      "size": 2351
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun-staging/unsloth-gemma-4-26B-A4B-it-qat-loom",
@@ -69935,6 +70970,11 @@
      "sha256": "685bd908e38dbb9a49ca71791e59d4f74646c7d8b37a3aeb2f0d371b9b8d97c1"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "e947638d638033a37651c2a75280e59a9c7b75f41cee9b18f6f98fa6e30d7d36",
+      "size": 904
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun-staging/unsloth-gemma-4-26B-A4B-it-qat-loom",
@@ -70047,6 +71087,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "95d8ab0fc3a9b2c574d16fb9b81a4352134a2003539f2848cd68017028306f7c",
+      "size": 2321
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun-staging/unsloth-gemma-4-31B-it-qat-loom",
@@ -70054,6 +71099,11 @@
      "sha256": "b1a27dd933267765dd7f216ad1257537670fe0f147052089f79c6645f8b0ae41"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "98c6881d1ad050363fb7710e26ee83e832b315903ae293c7a24144078a957787",
+      "size": 892
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun-staging/unsloth-gemma-4-31B-it-qat-loom",
@@ -70206,6 +71256,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "bd9983e3039c8b64d81d584acf5c51945f25e62dbc8933ac1949f928aa797f00",
+      "size": 2689
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun-staging/unsloth-gemma-4-E2B-it-loom",
@@ -70213,6 +71268,11 @@
      "sha256": "775349f45c2cf8fd39320b1599acc1b8663d93eda032fdf1c0f2eb47ea5dae97"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "74efd6681b81ded8b3c120ba12f5114e11dfa1c4ef5f5c2e5a611c579a7dbffb",
+      "size": 1350
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun-staging/unsloth-gemma-4-E2B-it-loom",
@@ -70365,6 +71425,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "d2b5ee96e07843be641592e497cb38e23e15262d0efe13d87899f64d37f90c0a",
+      "size": 2945
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun-staging/unsloth-gemma-4-E4B-it-loom",
@@ -70372,6 +71437,11 @@
      "sha256": "2f3da5a6d0ed89a0a48470793355d9596f85c78529eda2b5c55b75d17d765ecf"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "2b906a6cb3cdb5d2e2dd93fad9df596e583a64ae50680b2c3effadbb90594ad1",
+      "size": 1350
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun-staging/unsloth-gemma-4-E4B-it-loom",
@@ -70524,6 +71594,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "af4376bcb27248693ca9e494c73a7014bd210713b2389dbd81c32ecef572ca56",
+      "size": 2488
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun/InternScience-Sage-A1.5-loom",
@@ -70531,6 +71606,11 @@
      "sha256": "4e1a00ec851c5d92dd70acd34f376ed673ccf4b12b8f635bc41ae4dc1d53c20e"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "09e542ecfe50dd5e276dfe27f4c703247bf628a1b7f508f5665c11f819b207c2",
+      "size": 881
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun/InternScience-Sage-A1.5-loom",
@@ -70683,6 +71763,11 @@
      "size": 467996
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "43fec33356ce667c5fc476c6a873d459782e2c11a5d847fa016a35496f85d2d6",
+      "size": 4908
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun/Qwen-Qwen4-35B-A3B-loom",
@@ -70690,6 +71775,11 @@
      "sha256": "e84caafbfd1fe3adac78fc34f74739e4cf41fd1a28dd484e9486baa2147cc784"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "ce8cb7f65cafbda3a9c30d2bf84ae7799dab306a83d3cb8183c5a327f32fe43a",
+      "size": 1525
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun/Qwen-Qwen4-35B-A3B-loom",
@@ -72002,6 +73092,11 @@
      "size": 12809301
     },
     {
+     "download": {
+      "preset": "vision-mtp",
+      "sha256": "7a1fc58868d8bd9a149b235a627676a72f8a8f39c71bedb81e85dfad5f5c29c7",
+      "size": 27431
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
@@ -72009,6 +73104,11 @@
      "sha256": "bec73a887234b9604428c0fb131444a3a113305097351e297d9f4a61e818632f"
     },
     {
+     "download": {
+      "preset": "vision-mtp",
+      "sha256": "384fbe695d3cb2f9deed6ce1eec874bae64c40d5439705b7019886fbec32264d",
+      "size": 2040
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
@@ -72185,6 +73285,11 @@
      "size": 466018
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "9895366e2c0a0141f23176f35c587b02541d26db769cfdb486b0a11b27f9a800",
+      "size": 4502
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q6_K_XL-loom",
@@ -72192,6 +73297,11 @@
      "sha256": "000c1be91a6f1fccbc8f66313d61bfbbf1a618407191e4cd786bda82e1e892fa"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "cac2c7b0679bb94d0578d3c2e4bd4e386cf93f1c8b28f17b9f81287d0c5c2ceb",
+      "size": 1295
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun/Qwen4-35B-A3B-UD-Q6_K_XL-loom",
@@ -72320,6 +73430,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "bd641b6437671fee2887f8a9a45e2cf1ab2b90b004affaa3fd43090aff03fcb5",
+      "size": 2164
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun/XHToken-Spark-X2.5-4B-loom",
@@ -72327,6 +73442,11 @@
      "sha256": "5536d42c0f2b97e5c9e415e4808ce3bd2d4b52f5f167c5ef65a3d2dcdd5b1a30"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "c393d7690c6bd3618aadf6a2e8e2764db25f6fd8f905ffa1d603690e0646ff5d",
+      "size": 700
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun/XHToken-Spark-X2.5-4B-loom",
@@ -72471,6 +73591,11 @@
      "size": 489408
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "90d6968d54776d9dce8f8cea1e093a58d8c294ce9b103888e2e8883408ff0d79",
+      "size": 2534
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun/amd-Qwen3.8-27B-Quark-AWQ-MXFP4-loom",
@@ -72478,6 +73603,11 @@
      "sha256": "d54cd4948c314bbbd1897c722118a24a881ac4eaf74efbd81068785c7ae5e4dc"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "3e0f38b3448c711e3d493030a5a7628419e7b26973cd5a468dfb773d215ba1ec",
+      "size": 698
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun/amd-Qwen3.8-27B-Quark-AWQ-MXFP4-loom",
@@ -72582,6 +73712,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "377b1cc6cc56ebd548fccbd203df9f220a06717028eba5aeb539fb0104b83281",
+      "size": 2152
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun/bartowski-LFM3-1.7B-loom",
@@ -72589,6 +73724,11 @@
      "sha256": "2957613d0a226d525269306b156767e294e0478a235f0039af8cda633b4f0cae"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "02a4edd49fc7658f34a19b8506c2dba788501c75d520dfd068107ee948679945",
+      "size": 694
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun/bartowski-LFM3-1.7B-loom",
@@ -72693,6 +73833,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "9f28dc357ca8e8d0aedc2831aeed092aedf507277b28c83325f08e79e40d791a",
+      "size": 1997
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun/bartowski-Mellum2.1-12B-A2.5B-Thinking-loom",
@@ -72700,6 +73845,11 @@
      "sha256": "c9d1c8bae4c9799918941dc12295ab95e3c5a23012b1fd060e9df124bc534609"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "34e86c6aeb46ad972725247ed279491bc657cbe66fe72ce313fd46ebce0a4696",
+      "size": 732
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun/bartowski-Mellum2.1-12B-A2.5B-Thinking-loom",
@@ -72804,6 +73954,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "749c7a25c7dd22731b4463de76ed78dd3d24810fd59af08a4e31b6c2d334e860",
+      "size": 1962
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun/bartowski-MiniCPM-V-4.7-35B-A3B-loom",
@@ -72811,6 +73966,11 @@
      "sha256": "b13ec9a65b111dd2379659486e49577a192716e7d4d49d68af9d4f6830ff1516"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "0c4d14afc648b898c94e44eae096f24971bda94d40bb1fdb285be87b038cd705",
+      "size": 720
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun/bartowski-MiniCPM-V-4.7-35B-A3B-loom",
@@ -72915,6 +74075,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "5afee39f3243e0e09f89aff966c47a0772e82fb3062ea0d014cb7350551277d6",
+      "size": 1959
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun/bartowski-Nanbeige4.3-33B-loom",
@@ -72922,6 +74087,11 @@
      "sha256": "b74e9578a70fea03cc164ad04dcdf33f15b2abf5d963e250a432dcc454129431"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "30463b0b6ceef4bf903703b08d5f3816f49c726fba23c08f9bdd766ae876bffb",
+      "size": 725
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun/bartowski-Nanbeige4.3-33B-loom",
@@ -73066,6 +74236,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "fc7bdb9a21a246abf046923faf4e22d95d0e6dc849f0f7f38de01c33ad30b848",
+      "size": 3060
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun/bartowski-Ornith-1.5-122B-loom",
@@ -73073,6 +74248,11 @@
      "sha256": "7ef4c4f81cd5a0e72053aa8e2be55e8140766ae44b918661ea396d18639c030b"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "ea2ebebfcf903d64f533eea96ed7d733ad2c77c2a3b5eb31142d39b7a2be170d",
+      "size": 1626
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun/bartowski-Ornith-1.5-122B-loom",
@@ -73233,6 +74413,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "e5ae114579d9b4f416c668198d86da494708b7482e52a8051e5bf0e90acaa1c3",
+      "size": 3009
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun/bartowski-Ornith-1.5-35B-A3B-loom",
@@ -73240,6 +74425,11 @@
      "sha256": "951bc894f40f46bdd681b9a0e23ffaa548ca786203796f037f0acb97ca82979e"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "30e402ca5b6d21e000b3211abf1a9fb9a540d89d76a8ff66de34b1b11f436b32",
+      "size": 1379
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun/bartowski-Ornith-1.5-35B-A3B-loom",
@@ -73392,6 +74582,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "bbf79c222590ce67f7eeb3bf0ce97eb27f4189566637e1b4249203a9aa9651d0",
+      "size": 2964
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun/bartowski-Ornith-1.5-9B-loom",
@@ -73399,6 +74594,11 @@
      "sha256": "e5cf003f8dea80a0de2c588db13ecf5b38f276f30d9d407f446c0b40813a6a8a"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "4227b4cd34ad84d4e40025b1aae6c8e7d89e26f8a79441ef3d83ac6aa6cb815b",
+      "size": 1357
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun/bartowski-Ornith-1.5-9B-loom",
@@ -73519,6 +74719,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "4a2003f19e9b7b0da620fd9652c046a343077caf471851fdeb9c23285eb249a0",
+      "size": 2205
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun/bartowski-Qwen2.5-0.5B-Instruct-loom",
@@ -73526,6 +74731,11 @@
      "sha256": "16a08b16622423d64b87828953834e3bfff10b34034b8b1a750c8aae49ea8a42"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "68f06964ea787fe72d7336202f8167fb790085bbd4d9a2f04c2c17e12c5f8af3",
+      "size": 717
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun/bartowski-Qwen2.5-0.5B-Instruct-loom",
@@ -73630,6 +74840,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "b4752c5f28e5f3205309b4fb6b94c8033ae9714ae2a5c5589eabdb705f27f5a5",
+      "size": 2205
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun/bartowski-Qwen2.5-1.5B-Instruct-loom",
@@ -73637,6 +74852,11 @@
      "sha256": "81d865b9791c82a93814624505f9e00d6f032b47f054423c7be13575e5d4b4bb"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "227fed528ea15e00619e2268de6616f70d250889d00e08e5ea82bbd22201c895",
+      "size": 717
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun/bartowski-Qwen2.5-1.5B-Instruct-loom",
@@ -73741,6 +74961,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "86a5ea728b0fcd2c5565c758db27c0af8a480be598c150ab49c6691505363b17",
+      "size": 1952
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun/bartowski-Qwen2.5-32B-Instruct-loom",
@@ -73748,6 +74973,11 @@
      "sha256": "35a359f13dd546a2728edaec59e11137fa363f7fa56aa9f7b8ee7300d267e227"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "373b3a61faa4c6a580a3cfaf9596182fb32d5a26beb1f41ba01a54c44c93fa3b",
+      "size": 717
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun/bartowski-Qwen2.5-32B-Instruct-loom",
@@ -73852,6 +75082,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "c44b9f14dd2d961a0ee2557288834697fcfc7e20dd017b28fa67b1fff5b696e2",
+      "size": 1946
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun/bartowski-Qwen2.5-7B-Instruct-loom",
@@ -73859,6 +75094,11 @@
      "sha256": "c84d22d43e2b9a0031747a4dd43cd3b549089e4123f11d45fe2485381486b301"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "cbd3051a7a1d421e23f0c05f4874af3df46574ea4d9d3261db02b4b36d88230b",
+      "size": 714
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun/bartowski-Qwen2.5-7B-Instruct-loom",
@@ -74003,6 +75243,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "76dee5666ec82ee7fc20ce4f994260206c7153f247dad2f78f5024c91bc9318a",
+      "size": 2516
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun/bartowski-Qwen3.8-27B-loom",
@@ -74010,6 +75255,11 @@
      "sha256": "42cdd5ad1404afb493d8cfcf7d23429a83b8738101f3d502b0195ca31e606fc9"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "534dd321d9dc34bfaeee691fbbd64a4ba3eda5c1f05d9973c817fd8f1eb97488",
+      "size": 879
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun/bartowski-Qwen3.8-27B-loom",
@@ -74122,6 +75372,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "8e3d5baf2715da6a6ae70d3fb0e0b35905ad1a055b0e88cb8a113c59f22559f5",
+      "size": 2170
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun/bartowski-Spark-X2.6-4B-loom",
@@ -74129,6 +75384,11 @@
      "sha256": "b2f900ce6da4f83d2c474f1941cdf762e7eb77a20e6d3c3cebd11a5daae2adcf"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "d6db060c6264d6c462c776e04a741397ca8698f57a1207840d4739d1ec5d73d0",
+      "size": 702
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun/bartowski-Spark-X2.6-4B-loom",
@@ -74241,6 +75501,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "8ea0ab75cfc5c522377454e393ae2c90e067dc97c108f29d9c34e6dca7bf74b7",
+      "size": 2433
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun/ggml-org-Flint-loom",
@@ -74248,6 +75513,11 @@
      "sha256": "3bb3d57ea8edcbd5976a099002b616025c8ebdaa155a9b1ad6be89d64e64c4b0"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "bb33199c4ec44346d29eec433eb8d09500655bfc7ccf24ac86fb54ec2dfb13e2",
+      "size": 1142
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun/ggml-org-Flint-loom",
@@ -74360,6 +75630,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "211fee20d1e5bbfeb218c7099de049558d9746cb61dda75829571c290029d289",
+      "size": 1923
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun/ggml-org-LFM2.5-24B-A2B-loom",
@@ -74367,6 +75642,11 @@
      "sha256": "0478ebd2aa86366dbb59f66559893ba701a77832b795265364765579fc536ee4"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "98407ee24954bc812ce2678486a571e33a68af1dd486961221968aa1d11bb92b",
+      "size": 704
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun/ggml-org-LFM2.5-24B-A2B-loom",
@@ -74471,6 +75751,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "ee05e592e6e0ca071c7192bc040f67b70e18ea56ccc2bc00836c29c9c3f1a3d0",
+      "size": 2166
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun/ggml-org-LFM3-Omni-2B-loom",
@@ -74478,6 +75763,11 @@
      "sha256": "d13243ffe6eae1f55480da5402519a8837d597fe6ca1618818801f4c6ba3e9e1"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "8640cf9490d6150435700381982ac0acd72eb686cb36cf8db3a938d1fe8cef0f",
+      "size": 699
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun/ggml-org-LFM3-Omni-2B-loom",
@@ -74582,6 +75872,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "14b2afe35cf65b9bceb653935be36e592b92e3822b9b852cafa5ac9f634f8768",
+      "size": 2424
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun/ggml-org-Laguna-XS-2.1-loom",
@@ -74589,6 +75884,11 @@
      "sha256": "2602f0cff50ab86e523804829416d6a6a6a624fc081a60d996ff5c60ddfef310"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "0475a8780f392039948db4982e7446841fd66048df56f5437c159dc26e1dca54",
+      "size": 1169
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun/ggml-org-Laguna-XS-2.1-loom",
@@ -74741,6 +76041,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "cd600e8bc967e5aab3e2bd27ab6e400d9f167b6e3640c150f4286b5871c5583e",
+      "size": 3071
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun/ggml-org-Muse-Glimmer-30B-loom",
@@ -74748,6 +76053,11 @@
      "sha256": "3c073d277ce9d0df3787e75d7edb60cf1dbdbb9c4a8c12c5f5d5603f03125fd9"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "66a1edc8dcc992739d1000e055f70754db7b754a9d23abb3660f34a444603d57",
+      "size": 1374
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun/ggml-org-Muse-Glimmer-30B-loom",
@@ -74900,6 +76210,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "558cc64636d86a793afea660111a94a642d4c209d0977c3f66d41806d296bc87",
+      "size": 2511
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun/ggml-org-Qwen2.5-VL-7B-Instruct-loom",
@@ -74907,6 +76222,11 @@
      "sha256": "c7f57b35cf692f66722374870583384f8cbf3b81c7ac5357eb9b09a922ae7a14"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "c81cf00b459ea1aaa6add9f29c91fa997c531375aeec0c106137436f25a4dc6b",
+      "size": 911
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun/ggml-org-Qwen2.5-VL-7B-Instruct-loom",
@@ -75019,6 +76339,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "1027dad70e0897d0efe649139239c7a61b4906bfb9e98f6a987731b7fe707310",
+      "size": 2149
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun/ggml-org-Qwen3-1.7B-loom",
@@ -75026,6 +76351,11 @@
      "sha256": "b085984b7c6d480aa38cac37d30c9d917fcc1628bfa4532d05d0b633000092ac"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "6ecc54b90cfd3f908c3f42a27636d537d854210761da879ed5d501b48a550dbe",
+      "size": 695
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun/ggml-org-Qwen3-1.7B-loom",
@@ -75130,6 +76460,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "e64a3a92311b2376cf61ecf8f006b4d5c19c509b49a006efc1b88d5d86a278fb",
+      "size": 1895
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun/ggml-org-Qwen3-14B-loom",
@@ -75137,6 +76472,11 @@
      "sha256": "dee9bdb3be6361bc401e9e514682e19e76ac23e27450dbb351c7bbdaf6fd2518"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "6c3d22708629517a6dce5b33cc85a97fa399d747decddc2eef12746219f61403",
+      "size": 693
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun/ggml-org-Qwen3-14B-loom",
@@ -75241,6 +76581,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "b1cdff17b47c9b083ddca0e65c55bb0da512d0b7cfba4c5f4ec9b4be9568c4da",
+      "size": 2383
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun/ggml-org-Qwen3-4B-loom",
@@ -75248,6 +76593,11 @@
      "sha256": "bb32557aa03611ac3e6fbcf3d094c6af35d5c3c480708ca49325a8dd3cc345f0"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "f2160ad02f4130ae73678d311934f37b623b073e98eaf840e95d50f6706e8b5e",
+      "size": 1153
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun/ggml-org-Qwen3-4B-loom",
@@ -75368,6 +76718,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "2be2107d0e863f7fcd60e5efb478b1f2a2e5c8cd06998a8749ebbdad7033f7b9",
+      "size": 2552
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun/ggml-org-Qwen3-Coder-30B-A3B-Instruct-loom",
@@ -75375,6 +76730,11 @@
      "sha256": "18fa74b6b36a75c73c3c9780050e5952072aee8b76f9bd583822eae99fa64750"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "c41d9ef3a30a2e2b4ae08d04663f10b6262800d0cc2050ee2266f3964bf7f037",
+      "size": 1215
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun/ggml-org-Qwen3-Coder-30B-A3B-Instruct-loom",
@@ -75519,6 +76879,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "0dc59cc4c8264f124b7e699964276a4507e73814aed223f3553ffcb8b155aa65",
+      "size": 2939
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun/ggml-org-Qwen3.6-27B-loom",
@@ -75526,6 +76891,11 @@
      "sha256": "c7b97004abaa8fb1dd298ea6c8930f3680e874ae577cf01d1af34c42ce9895a0"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "3ec6f17b1130558bbf7342a101e1a95668c98d30c6e1ed4cba7aacc677762f89",
+      "size": 1347
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun/ggml-org-Qwen3.6-27B-loom",
@@ -75686,6 +77056,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "17117cf6c1f80ad8a31159df1446aa736fe6bb89da569c891ecf32a18618d6c0",
+      "size": 3013
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun/ggml-org-Qwen3.6-35B-A3B-loom",
@@ -75693,6 +77068,11 @@
      "sha256": "18df31e0239803c65eb8f60c7d547b934b95395f7360d2d97fecad6ce6eafaf8"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "9d670b0e8c4a3f045b5e1e1b5204bc8c0a6895a04c1dc3850ea81da74a3cbfd2",
+      "size": 1369
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun/ggml-org-Qwen3.6-35B-A3B-loom",
@@ -75813,6 +77193,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "3d37e3596af0a5b1792dc6f73722d2eeeee2f9dfe48dace37625bf6e6f48e96b",
+      "size": 2166
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun/ggml-org-gemma-3-1b-it-loom",
@@ -75820,6 +77205,11 @@
      "sha256": "62d0acf138578652e535c2641e6fd031b3e7adefc9e065cb19e8788197f9d11d"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "2ae8d4bad2ff1e5c51b95c585ebcc26b25e3720472734e83cb5d2498d37aae14",
+      "size": 701
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun/ggml-org-gemma-3-1b-it-loom",
@@ -75956,6 +77346,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "b7a5e6ee564203dcd2124530e7afd797c29e2532104f07a7c7d146d4019c58c2",
+      "size": 2281
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun/ibm-granite-granite-vision-5.0-4b-loom",
@@ -75963,6 +77358,11 @@
      "sha256": "5fea6b7381db8260649cbd5a53fcec136440c3df5d3f86a8b32cd71089c65951"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "5bd3814ef9ac1fed4a68fce393c51e4f62a9c514d8f6f3b84f05a31318937bb6",
+      "size": 908
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun/ibm-granite-granite-vision-5.0-4b-loom",
@@ -76075,6 +77475,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "b0b618d1dd1fcbe8cec3b91bbb9bfd06546c25a2957fad771460cc13798f937e",
+      "size": 1690
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun/jdopensource-JoyAI-LLM-Flash-loom",
@@ -76082,6 +77487,11 @@
      "sha256": "32a8959050e3178c6f396da0111f1da059e489e2ed501afefca8a51ae5b9a6ea"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "7667597c3de1cc274197cdaa5c9759f1e5fe1e43b51971f4021095631a1ef8d3",
+      "size": 710
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun/jdopensource-JoyAI-LLM-Flash-loom",
@@ -76218,6 +77628,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "6cec3f6bb8d95d6d237e2703538a9bf602478e1f932b6c604ad84d65e0eccc1f",
+      "size": 2490
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun/lmstudio-community-Ornith-1.0-35B-loom",
@@ -76225,6 +77640,11 @@
      "sha256": "0b51572e08d3ef3efcc6efc6055fad4c69ddf83f8a7bc49079b2e15ad475c48b"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "93e5d69cb071c29ac065e25baae1618514ab6ab24ecdb0efcbade3af9b03c4e5",
+      "size": 899
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun/lmstudio-community-Ornith-1.0-35B-loom",
@@ -76337,6 +77757,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "630fa7c3406ee22babdce5ef8d55d0b8b7e45693ec020a7254928e9c05d88f9b",
+      "size": 2473
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun/lmstudio-community-gemma-4-26B-A4B-it-loom",
@@ -76344,6 +77769,11 @@
      "sha256": "395439669a42ceb3bd3c0826a5f536ff3749ac4176a03470778051bb7a5c8da2"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "c44da08dc6aeb595da3f6eff77c2a726cb6ab8904376a305ddec3d36d09f8b3e",
+      "size": 1203
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun/lmstudio-community-gemma-4-26B-A4B-it-loom",
@@ -76504,6 +77934,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "f0817b3c9c42b10df39fa25bd9dfd941962c60d27234733a34f6ca73c56841ab",
+      "size": 3224
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun/nvidia-NVIDIA-Nemotron-3.5-Bolt-E4B-4GB-loom",
@@ -76511,6 +77946,11 @@
      "sha256": "8c507e56ae10737751d55287f091dd06eec6e051ef0ce2cea147f2726b26167e"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "8bbef6ab0c531dff37d81038d81496b9fe3f02941dce01968354d4a6d7087eda",
+      "size": 1672
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun/nvidia-NVIDIA-Nemotron-3.5-Bolt-E4B-4GB-loom",
@@ -76679,6 +78119,11 @@
      "size": 4530
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "c57bf5a565c9b84b1a449c88dbce2393f53caa21df9a5584d7c8865f99dab45c",
+      "size": 2093
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun/openbmb-MiniCPM-V-4.7-1B-F16-loom",
@@ -76686,6 +78131,11 @@
      "sha256": "7f75f77ef26df61a4152e3bac09770a757de51468e14a226bb69de0fae745072"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "240ea864657202b3237add2ef2afd754a565a58d374f452a5f179b8bc5e1025b",
+      "size": 1064
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun/openbmb-MiniCPM-V-4.7-1B-F16-loom",
@@ -76806,6 +78256,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "90e6485de75a1046623ca9e384fa37c07f0baafea9c55d8a22eca28fb1c89f41",
+      "size": 2298
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun/rippertnt-HyperCLOVAX-SEED-Text-Instruct-1.5B-loom",
@@ -76813,6 +78268,11 @@
      "sha256": "38dddb88129f63d2ce722d1ba4b347b1a887a0fb9253173aab808382cfe1cd49"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "58b80349f3a0c30d8c3b9edc67cf151f5fe0293eb8ecaefeee21f247bfc5dcc0",
+      "size": 753
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun/rippertnt-HyperCLOVAX-SEED-Text-Instruct-1.5B-loom",
@@ -76949,6 +78409,11 @@
      "size": 103772
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "78d3dbfd3d8949a7c6c905ab7f800c6412c9ed7d7b9b0fb3849b656a402420cb",
+      "size": 5872
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun/thinkingmachines-TML-d24-varloop-research-loom",
@@ -76956,6 +78421,11 @@
      "sha256": "477bba667de1f496bd5aceadd166516ff1ac608c6ed7aed2304958e9ac2d43c0"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "f35bb5a3d70010c9e4c366e805e9315df6d9844205754e24c8b0bd7c8d1c68ed",
+      "size": 1227
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun/thinkingmachines-TML-d24-varloop-research-loom",
@@ -77124,6 +78594,11 @@
      "size": 103772
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "8682ee574d9ae949f7d6fa9e9e8ac08e00801447fde872854fc6d8dfc6d3c4f1",
+      "size": 2479
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun/unsloth-Inkling-2-Mini-loom",
@@ -77131,6 +78606,11 @@
      "sha256": "f2c1bbe92b23e35233335e3fdb6c0f9e141fa3d1489291bb26c07d48b578b7a4"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "332c58ba26ea10350c5dfdf7848b74c786f2fb107b4a480b1032f553909663df",
+      "size": 1527
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun/unsloth-Inkling-2-Mini-loom",
@@ -77259,6 +78739,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "53be5955e0c4ac59ac87fd5cd6a84bac97393a33c4d888fea435bc798f0373cb",
+      "size": 1962
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun/unsloth-Llama-3.2-3B-Instruct-loom",
@@ -77266,6 +78751,11 @@
      "sha256": "cbb191dbbd54d727192937c1e3989d275b3795c1828e744ba5ffb1d0b7f6a578"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "80dcc48f9b95040cfd7abe43b664126b076a16dc35dc88b3f0cb568b7aaf155f",
+      "size": 716
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun/unsloth-Llama-3.2-3B-Instruct-loom",
@@ -77402,6 +78892,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "93cea5a33e30b0f951e4e3e7addb817b416491c11106a89032cd6968db4d31ce",
+      "size": 2431
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun/unsloth-Ornith-1.0-9B-loom",
@@ -77409,6 +78904,11 @@
      "sha256": "1178a0f97bf9abaa190a13a0991eeeda4acec4c8d3fc81a7680bd63cc5718019"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "ca6ffbcc6a08a061f519c94ceb7c6eabf7a84857d1056e5dd74e98357e53469d",
+      "size": 869
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun/unsloth-Ornith-1.0-9B-loom",
@@ -77521,6 +79021,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "c411b99905c9498d2ee779c856c3a3b9c4e0a3587cb73759c73fa40388783d3e",
+      "size": 1785
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun/unsloth-Qwen3-0.6B-loom",
@@ -77528,6 +79033,11 @@
      "sha256": "5dcc50c91b8fbd3c106ab60db93513b31b6a101fbdc85dfb4f75626d583a11f6"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "73ef40ffd343d9c054b203c09f7a4afe1b1b4237c725a715c7b197c8d68e6209",
+      "size": 693
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun/unsloth-Qwen3-0.6B-loom",
@@ -77632,6 +79142,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "562fb57c104d7fa4fe11a3b2e7ead77bb17c888e1856be03e7ec4d381fb64935",
+      "size": 1986
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun/unsloth-Qwen3-30B-A3B-Instruct-2507-loom",
@@ -77639,6 +79154,11 @@
      "sha256": "9a4e5c3ea63346001434767a208140d53aac5c0d0375f23007fe4f400d527d1d"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "196cc5fc27f50c1c0f0ad104e1fe7584e2705a9a6c2bff032afa878a03c1cfc9",
+      "size": 729
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun/unsloth-Qwen3-30B-A3B-Instruct-2507-loom",
@@ -77743,6 +79263,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "b2f3d447ba429da52010a7ab3654e1a519757cb4deffb4989c5a57c0e9296dda",
+      "size": 1847
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun/unsloth-Qwen3-4B-Instruct-2507-loom",
@@ -77750,6 +79275,11 @@
      "sha256": "fafb125f458770f3a1783a3644042c531b0bd7ba54b10454a375b9aa01b35277"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "6f392b0c75ad7eaabe4d41e1124379c3255dbbe758a349c428a6ade00ae66630",
+      "size": 718
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun/unsloth-Qwen3-4B-Instruct-2507-loom",
@@ -77854,6 +79384,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "31039112eb63aa1d532ce7f31b58f3ce56a0f3b0295f0fc0c380ceb1b980e946",
+      "size": 1964
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun/unsloth-Qwen3-8B-loom",
@@ -77861,6 +79396,11 @@
      "sha256": "2d8898905dca3ccbe8df9025482485904295c194f870bd8be25b26889dd9d387"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "968cf127a64e1e9fc8bf78fa1e959bab37169b9c156cdc262ba2c474cf1e10f3",
+      "size": 1153
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun/unsloth-Qwen3-8B-loom",
@@ -78005,6 +79545,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "e0ffe9d8ce8bcaf32eee94df3724764265cfd174eb7853f14ea2220d182fdb19",
+      "size": 2703
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun/unsloth-Qwen3-VL-4B-Instruct-loom",
@@ -78012,6 +79557,11 @@
      "sha256": "e6ccaa376bea0b064d238dc2ba6f504dd4c0ce6ff661801c205a4600ad88b9cc"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "59daf26dfca0da3874de3f1d8d4ef4b2f0af20cd4339c9e9e791e14850b6f451",
+      "size": 882
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun/unsloth-Qwen3-VL-4B-Instruct-loom",
@@ -78156,6 +79706,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "be254f30d588e16f1d04fe770f3329b6a28c92c04a5fd436abd4c14a39c8542c",
+      "size": 2703
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun/unsloth-Qwen3-VL-8B-Instruct-loom",
@@ -78163,6 +79718,11 @@
      "sha256": "5e3994ffdc8cb68dff248598318bb6170c13a5797b97e31548994689e1c4c82b"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "5e0a7b38579264072839bd10efd77a9c91fb46e042014fad0ec156a8749d4292",
+      "size": 883
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun/unsloth-Qwen3-VL-8B-Instruct-loom",
@@ -78307,6 +79867,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "02189525ae7a27694103816e10621fa556f2f17f735657b9453ec791bba30fca",
+      "size": 2414
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun/unsloth-Qwen3.5-0.8B-loom",
@@ -78314,6 +79879,11 @@
      "sha256": "17e09cf1ceed0a33df8f27e2c660ce4f708463b4e74a15fe9d5cacbf2cd1125b"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "7a8907d73faa1fada4d0c81b4384a8609bd1d6dcb52bd16e3d8131abdfbd2a2a",
+      "size": 865
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun/unsloth-Qwen3.5-0.8B-loom",
@@ -78458,6 +80028,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "008eea4445986746601abd9b2496693c804101ecba3face5daa646af3cfb6029",
+      "size": 2656
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun/unsloth-Qwen3.5-2B-loom",
@@ -78465,6 +80040,11 @@
      "sha256": "a86be1b529f52336d79b129d16c7092cebe98a714076e476a49ac060b59f4b51"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "500f1c600023f5ed3370848d85bc64392336ecb8df082884c07bca7fc267ed46",
+      "size": 862
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun/unsloth-Qwen3.5-2B-loom",
@@ -78617,6 +80197,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "3d655da3d6b1a5fb3167a81c06463bd7a8451a9478f575b6a5d74d13614bde4e",
+      "size": 3561
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun/unsloth-Qwen3.5-35B-A3B-loom",
@@ -78624,6 +80209,11 @@
      "sha256": "b2acb780a760aba7b79f97ed0078179febe93ddb4d762c637e85f48c43c701e6"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "670c2cb7e46396bfdf98b4fed71a7944c47185dfde91421e27d1579560f61804",
+      "size": 1348
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun/unsloth-Qwen3.5-35B-A3B-loom",
@@ -78776,6 +80366,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "56f85b3e66b8cee880681367c18ccfb7686ec12549d2f8e3e0bd998f7f27bd0a",
+      "size": 3459
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun/unsloth-Qwen3.5-4B-loom",
@@ -78783,6 +80378,11 @@
      "sha256": "b14f97bc804f698f8d19390c5e507d7d3c1e3dda7390c9aba4010b212b709b4c"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "96f38c830b793847f88aac54e6600c2af2381c98bf4c651b4ee088e0dc746e67",
+      "size": 1330
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun/unsloth-Qwen3.5-4B-loom",
@@ -78935,6 +80535,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "ee4f759470e83e7ec6b41f7111c0f161d9c3b375059c7a2798216882cf8ee121",
+      "size": 3456
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun/unsloth-Qwen3.5-9B-loom",
@@ -78942,6 +80547,11 @@
      "sha256": "46cf9d6049331c2d90171152cc39efb4788af8e16f9bab1778e1d760635483f2"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "3c2ca61e6fa4f7e4e4f0a66ae7999c6fc5a29efacd667d42a96dd9c8b16275aa",
+      "size": 1329
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun/unsloth-Qwen3.5-9B-loom",
@@ -79118,6 +80728,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "40625d5a71f5f57ee58d1705db7fcd97b3bc317804315bec16bb0ff6e2bfce25",
+      "size": 2292
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun/unsloth-Qwen3.8-27B-UD-Q4_K_XL",
@@ -79125,6 +80740,11 @@
      "sha256": "5e4701fe701258e4f426db00f96bcb4e5b7df6d4674558ecbc0c3bd8f4d125a4"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "98698b7a885b8a5ffe1c34a054bf45dedba08049f0f439860ea84e66cf8e82de",
+      "size": 1158
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun/unsloth-Qwen3.8-27B-UD-Q4_K_XL",
@@ -80213,6 +81833,11 @@
      "size": 12809320
     },
     {
+     "download": {
+      "preset": "vision-mtp",
+      "sha256": "26ffb1bac9494e695607caadd743b91a4346dfbb7f36524c06ce2a2ce4433ba6",
+      "size": 16859
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun/unsloth-Qwen3.8-Flash-Next-loom",
@@ -80220,6 +81845,11 @@
      "sha256": "76fe98ed77f4fcef0f872dfb95df4e41dce1b52db5e8752cbfcc88cf271eb755"
     },
     {
+     "download": {
+      "preset": "vision-mtp",
+      "sha256": "8cb0ea4300246f01c8194cb829ee81a8873a0076577adb79c9fcd8360c296943",
+      "size": 2037
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun/unsloth-Qwen3.8-Flash-Next-loom",
@@ -80404,6 +82034,11 @@
      "size": 466888
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "065cf4ad4819e84c0e0ebf67179a5b919ed39b089c3207807b083773b746fb29",
+      "size": 4502
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun/unsloth-Qwen4-35B-A3B-UD-Q8_K_XL-loom",
@@ -80411,6 +82046,11 @@
      "sha256": "673bf1108efeb6a757372abd5942473e63c2c6927c5276c3b092de3738a35ca6"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "a6fbbeb96fa7bff0130182e89dd004c7630d95f59257703aacd94d2ffe014b2c",
+      "size": 1295
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun/unsloth-Qwen4-35B-A3B-UD-Q8_K_XL-loom",
@@ -80539,6 +82179,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "78258b4cc4966bd1e945fe4f62e0114b8b1630a2df3d0f3f203ee88a4b39da35",
+      "size": 2706
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun/unsloth-gemma-4-12B-it-loom",
@@ -80546,6 +82191,11 @@
      "sha256": "6a83cdedd41c8c737dac63fcae929a9129aa29023c1551db0b4691932385e29b"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "4dc54174a07bd2d036b96d0bc41bdb19e4f7315507ff867b7592f1d697d9f9bf",
+      "size": 1174
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun/unsloth-gemma-4-12B-it-loom",
@@ -80658,6 +82308,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "4852a2af664c54b6ca6add8442f172cba10c2cef7dc4e429b2a2894ca599bbbb",
+      "size": 2351
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun/unsloth-gemma-4-26B-A4B-it-qat-loom",
@@ -80665,6 +82320,11 @@
      "sha256": "685bd908e38dbb9a49ca71791e59d4f74646c7d8b37a3aeb2f0d371b9b8d97c1"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "e947638d638033a37651c2a75280e59a9c7b75f41cee9b18f6f98fa6e30d7d36",
+      "size": 904
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun/unsloth-gemma-4-26B-A4B-it-qat-loom",
@@ -80777,6 +82437,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "e1b5dbb806e6fa08967687db791a4924d83c978bedb5033168cbe5832e680339",
+      "size": 2431
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun/unsloth-gemma-4-31B-it-loom",
@@ -80784,6 +82449,11 @@
      "sha256": "3ea373acb83b43453ecae123551f49f7f16ebb84b3c8b9d544b65bad19dbacb9"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "969b42629e8b4d703d833296048744b88e4062c6e5a9118e7bb3cf34657528f9",
+      "size": 1176
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun/unsloth-gemma-4-31B-it-loom",
@@ -80896,6 +82566,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "95d8ab0fc3a9b2c574d16fb9b81a4352134a2003539f2848cd68017028306f7c",
+      "size": 2321
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun/unsloth-gemma-4-31B-it-qat-loom",
@@ -80903,6 +82578,11 @@
      "sha256": "b1a27dd933267765dd7f216ad1257537670fe0f147052089f79c6645f8b0ae41"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "98c6881d1ad050363fb7710e26ee83e832b315903ae293c7a24144078a957787",
+      "size": 892
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun/unsloth-gemma-4-31B-it-qat-loom",
@@ -81055,6 +82735,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "bd9983e3039c8b64d81d584acf5c51945f25e62dbc8933ac1949f928aa797f00",
+      "size": 2689
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun/unsloth-gemma-4-E2B-it-loom",
@@ -81062,6 +82747,11 @@
      "sha256": "775349f45c2cf8fd39320b1599acc1b8663d93eda032fdf1c0f2eb47ea5dae97"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "74efd6681b81ded8b3c120ba12f5114e11dfa1c4ef5f5c2e5a611c579a7dbffb",
+      "size": 1350
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun/unsloth-gemma-4-E2B-it-loom",
@@ -81214,6 +82904,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "d2b5ee96e07843be641592e497cb38e23e15262d0efe13d87899f64d37f90c0a",
+      "size": 2945
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun/unsloth-gemma-4-E4B-it-loom",
@@ -81221,6 +82916,11 @@
      "sha256": "2f3da5a6d0ed89a0a48470793355d9596f85c78529eda2b5c55b75d17d765ecf"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "2b906a6cb3cdb5d2e2dd93fad9df596e583a64ae50680b2c3effadbb90594ad1",
+      "size": 1350
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun/unsloth-gemma-4-E4B-it-loom",
@@ -81341,6 +83041,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "c21e746a6dfbd35d21cbb66f9f8d90102592b6643195e20f0faae4258b7568fd",
+      "size": 1907
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "loom-fun/unsloth-gpt-oss-20b-loom",
@@ -81348,6 +83053,11 @@
      "sha256": "07f82711291c95287c98efdf5be1967f798b2b7d1c22001228617819d3f80512"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "40a47b3e81daccb9ef102c206b34821b331d1289db48cb1f37e6a2e7ba595126",
+      "size": 698
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "loom-fun/unsloth-gpt-oss-20b-loom",
@@ -81500,6 +83210,11 @@
      "size": 103772
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "bf1e05a88016f56d445e182d05c585032397515e32f07e1b2cdde7ca8bdcb519",
+      "size": 3326
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "mr-andrey-isachenko/Tenet-Inkling-2-Mini-26B-A3B-Unslop-v3-loom",
@@ -81507,6 +83222,11 @@
      "sha256": "9f0a6aab9cdf286cbb4e49c1e469dceb8848e534abf6c060a009ba6fa609d7d1"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "777fe6e4652cf17c1e906c0cdc57aebe7127a77b1453964d6ea06b3724a63623",
+      "size": 1889
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "mr-andrey-isachenko/Tenet-Inkling-2-Mini-26B-A3B-Unslop-v3-loom",
@@ -81675,6 +83395,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "ff41b4f899dc876bed09bb10535e89d7881ce1094c57f8071357bcb2fd5e2e19",
+      "size": 3276
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.6-35B-A3B-Unslop-v3-loom",
@@ -81682,6 +83407,11 @@
      "sha256": "0c019a1deb40c184d249264c2354a12ba4009c32371ea7f3d82f9c8e04e1f661"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "3a6c8c36612f0ac12f8fd0e15b805771d4623585e42868b42de4a4706c66c706",
+      "size": 1702
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.6-35B-A3B-Unslop-v3-loom",
@@ -82778,6 +84508,11 @@
      "size": 12809320
     },
     {
+     "download": {
+      "preset": "vision-mtp",
+      "sha256": "84a63db87c1ceb058b73052b9b9294d729490fc48b67e75f81a8a5f062ccda7b",
+      "size": 19412
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
@@ -82785,6 +84520,11 @@
      "sha256": "440932ed561991db96317517b4582f6f632917415b6791050455030664a7b9d9"
     },
     {
+     "download": {
+      "preset": "vision-mtp",
+      "sha256": "593d166a9379fd46f5359413c81d713f60878b1b75499f64a04b916d2532699f",
+      "size": 2381
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "mr-andrey-isachenko/Tenet-Qwen3.8-Flash-Next-125B-A6B-Unslop-v3-loom",
@@ -84288,6 +86028,11 @@
      "size": 12809301
     },
     {
+     "download": {
+      "preset": "vision-mtp",
+      "sha256": "7a1fc58868d8bd9a149b235a627676a72f8a8f39c71bedb81e85dfad5f5c29c7",
+      "size": 27431
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "nondescriptusername/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
@@ -84295,6 +86040,11 @@
      "sha256": "bec73a887234b9604428c0fb131444a3a113305097351e297d9f4a61e818632f"
     },
     {
+     "download": {
+      "preset": "vision-mtp",
+      "sha256": "384fbe695d3cb2f9deed6ce1eec874bae64c40d5439705b7019886fbec32264d",
+      "size": 2040
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "nondescriptusername/Qwen4-35B-A3B-UD-Q4_K_XL-loom",
@@ -84463,6 +86213,11 @@
      "size": 469540
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "488aa7da838dee4911525dfab91a920405d6e04ef46a0ebd2edb048c11ee9e50",
+      "size": 1888
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "roundhouse-is/Ternary-Bonsai-2.5-27B-loom",
@@ -84470,6 +86225,11 @@
      "sha256": "68e395bcf7ea196a6774f7d615514c2631bf7a3007b3ecac45aae81f11292a0d"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "186b3328d2d0d9cb6d3c6538032d3b18242692e7d8a9bd9f8eacd25063f55c8b",
+      "size": 913
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "roundhouse-is/Ternary-Bonsai-2.5-27B-loom",
@@ -84622,6 +86382,11 @@
      "size": 201
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "959616198ba516a3f149797494c4dad7f2552761a9693b50b02e393dc480d042",
+      "size": 3036
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "rubixhacker/caveling-2-mini-exl3-loom",
@@ -84629,6 +86394,11 @@
      "sha256": "ecfeeea17e67929ca0dd9d307eca13cfbc843d2080d28bad67bf88a7e5d4fa59"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "2104c3010280be507ad55690a68ad924568028f7ca001ef26967ec9bfcbe3d50",
+      "size": 1644
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "rubixhacker/caveling-2-mini-exl3-loom",
@@ -84789,6 +86559,11 @@
      "size": 123304
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "17af35207fa5916c6c2bcb8dacebfed83b1a1f4fe2e18372dfbd62150d7ffc7c",
+      "size": 3589
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "rubixhacker/caveling-2-mini-loom-dflash",
@@ -84796,6 +86571,11 @@
      "sha256": "a887a826c81d558e1d633145803eb27547104f48e1b660f0cb83f85c20f83f9c"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "8963cfbc3dd4ae5239bbe7accc9f289a56f5e09dbcb7447ebd113d287a3ce2b0",
+      "size": 1628
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "rubixhacker/caveling-2-mini-loom-dflash",
@@ -84924,6 +86704,11 @@
      "size": 121
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "ceccc49a4080cf965c6dca2c6c9e9ed43d6d6290adb83db6e660f40e15f63e36",
+      "size": 2693
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "rubixhacker/nanbeige4.3-3b-loom",
@@ -84931,6 +86716,11 @@
      "sha256": "3172affb20d610edb4170bb3852d0b41bb8b708136a193052b4634fd7d579f27"
     },
     {
+     "download": {
+      "preset": "chat",
+      "sha256": "3f45a205d6bc7062958a85cc47399cdd7b71b7f87bf85de882a0bb6781028f88",
+      "size": 1019
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "rubixhacker/nanbeige4.3-3b-loom",
@@ -86139,6 +87929,11 @@
      "size": 12809301
     },
     {
+     "download": {
+      "preset": "vision-mtp",
+      "sha256": "20bc24dbb3f1d37e3468c002158851a19e009253b143a5128905d4fd19a85fd4",
+      "size": 24874
+     },
      "name": "model.json",
      "path": "model.json",
      "repo": "sawansri/Qwen4-35B-A3B-loom",
@@ -86146,6 +87941,11 @@
      "sha256": "4881e751b6f5f7b21a634fb9eb68ba764cf017ff28d8b138845dde06a88b00c8"
     },
     {
+     "download": {
+      "preset": "vision-mtp",
+      "sha256": "ef8d21d74cb1871611e39ea40c00f12785b01db4cc1a3360deca69f80b48cb06",
+      "size": 1568
+     },
      "name": "model.json.lock",
      "path": "model.json.lock",
      "repo": "sawansri/Qwen4-35B-A3B-loom",

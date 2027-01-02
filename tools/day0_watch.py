@@ -227,10 +227,48 @@ def quant_of(model):
     for t in tags:
         if isinstance(t, str) and t.startswith("base_model:quantized:"):
             return t.split(":", 3)[-1]
-    if "quantized" in tags or "gguf" in tags:
+    org, _, name = model.get("id", "").rpartition("/")
+    if "quantized" in tags or re.search(r"(-GGUF|-loom)$", name, re.I):
         return ""
-    name = model.get("id", "").split("/", 1)[-1]
-    return "" if re.search(r"(-GGUF|-loom)$", name, re.I) else None
+    if "gguf" in tags:
+        # The Hub also tags an original merge that adds GGUF downloads to its source repo
+        # (#5025, #4959). Keep explicit re-uploads and quant shops quiet.
+        source = (org in WEIGHT_ORGS and not DERIVATIVE.search(name)
+                  and "transformers" in tags and "safetensors" in tags
+                  and any(isinstance(t, str) and t.startswith(("base_model:merge:", "base_model:finetune:"))
+                          for t in tags))
+        if not source:
+            return ""
+    return None
+
+
+def loom_card_pattern(cls):
+    """Match a family token and its adjacent version, never a model size elsewhere."""
+    word, version = family(cls)
+    if not word:
+        return None
+    if version:
+        # Retain the full name before the version (LLaDA3, not LL).
+        lead, rest = LEAD.match(cls).groups()
+        word = lead.removesuffix("V") or lead
+        parts = re.split(r"[._]", VERSION.match(rest).group(1))
+        suffix = r"[-_.]?v?" + r"[._]?".join(parts)
+        # LLaDA3.0 is LLaDA3, but Qwen4.5 is a different version from Qwen4.
+        suffix += r"(?:[._]0)?(?![._][0-9])"
+    else:
+        # Preserve acronym families like GPTJ and GPTNeoX. A bare GPT match
+        # could otherwise give GPT-OSS credit for an unrelated GPT-J card.
+        stem = re.split(r"For[A-Z]|LMHeadModel$|Model$", cls, maxsplit=1)[0]
+        if stem and stem.isalpha():
+            word = stem
+        suffix = ""
+    # Allow a separator at name boundaries, e.g. GPT-NeoX, Gpt-Oss and GPT-J.
+    if word.isupper() and len(word) >= 4:
+        tokens = [word[:-1], word[-1]]
+    else:
+        tokens = re.split(r"(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", word)
+    name = r"[-_.]?".join(map(re.escape, tokens))
+    return re.compile(r"(?<![a-z0-9])" + name + suffix + r"(?![a-z0-9])", re.I)
 
 
 def triage(model, tab):
@@ -241,10 +279,10 @@ def triage(model, tab):
     cfg = model.get("config") or {}
     classes = classes_of(cfg)
     ok, why = significant(org, name)
-    fams = {family(c) for c in classes if family(c)[0]}
     loom = None
     if tab["loom"] is not None:
-        loom = any(all(tok in r for tok in (w, v)) for (w, v) in fams for r in tab["loom"])
+        patterns = filter(None, map(loom_card_pattern, classes))
+        loom = any(pattern.search(repo_name) for pattern in patterns for repo_name in tab["loom"])
     row = {"repo": repo, "created": model.get("createdAt", ""), "significant": ok, "why": why,
            "pipeline": model.get("pipeline_tag") or "", "downloads": model.get("downloads", 0),
            "likes": model.get("likes", 0), "classes": classes, "loom": loom,
@@ -657,8 +695,9 @@ def body(r, tab):
                   "card in the next RC T0+72 h.")
     rows += ["", "**Needs orchestrator:** " + want, "", "Context: %d download(s), %d like(s), pipeline `%s`, hourly window." % (
                  r["downloads"], r["likes"], r["pipeline"] or "unknown"),
-             "Loom: %s. Checked (serve_e2e): %s." % (
-                 "card exists" if r["loom"] else ("no card for this family" if r["loom"] is False else "could not look"),
+             "Loom family lookup: %s. Architecture has a passing serve_e2e row: %s. "
+             "Verify the exact checkpoint separately." % (
+                 "name matched" if r["loom"] else ("no name matched" if r["loom"] is False else "could not look"),
                  "yes" if r["checked"] else "no"), "",
              clock_line, "",
              "Filed by `tools/day0_watch.py` at %s; tables are `registry/architectures.json` at pin `%s`."

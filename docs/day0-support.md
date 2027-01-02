@@ -54,6 +54,11 @@ A finetune is **not** a quant: a plain `base_model:` tag means a real release wh
 base's, so it is triaged and asks for an issue. Only re-uploaded bytes are quiet — otherwise every GGUF of
 every T0 model would be a second issue.
 
+A watched weight publisher may add GGUF downloads to the original model repository. The watch
+keeps the source verdict when the listing carries both `transformers` and `safetensors` plus a
+`base_model:merge:` or `base_model:finetune:` tag. Explicit quantization tags, derivative names
+and GGUF listings from quant shops stay quiet. This covers the mixed releases in #5025 and #4959.
+
 Each hourly run that has something to say writes one issue per **release** (`day0: <repo>`), not per
 checkpoint: a family published at four sizes is one day-0 event with four downloads. The issue carries the
 verdict, the table row that decided it, the Loom/checked state, and the clock above. Re-filing is deduped by

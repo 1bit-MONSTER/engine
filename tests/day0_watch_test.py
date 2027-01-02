@@ -106,7 +106,39 @@ check("family_match: Llama4 is not an alias of the versionless llama arch",
       dw.family_match("Llama4ForCausalLM", tab) == [] or "llama" not in dw.family_match("Llama4ForCausalLM", tab))
 tab_min = {"classes": {"LlamaForCausalLM": ("llama", ("hrx",))}, "arches": {"llama"}, "checked": set(),
            "pin": "", "loom": set()}
+
+
+def card(cls, repos):
+    model = {"id": "inclusionAI/test", "config": {"architectures": [cls]}}
+    return dw.triage(model, dict(tab_min, loom=repos))["loom"]
+
+
+check("LLaDA3 does not match a Llama card", not card("LLaDA3MoeVLModelLM", {"unsloth-llama-3.2-3b-loom"}))
+check("LLaDA3 matches its own card", card("LLaDA3MoeVLModelLM", {"inclusionai-llada3.0-air-loom"}))
+check("Qwen4 is not Qwen3 at 4B", not card("Qwen4MoeForConditionalGeneration", {"qwen3-4b-loom"}))
+check("Qwen3.5 is not Qwen4 at 35B", not card("Qwen3_5ForConditionalGeneration", {"qwen4-35b-loom"}))
+check("Qwen3.5 accepts a dotted version", card("Qwen3_5ForConditionalGeneration", {"unsloth-qwen3.5-4b-loom"}))
+check("Qwen3.5 accepts a compact version", card("Qwen3_5ForConditionalGeneration", {"qwen35-9b-loom"}))
+check("Qwen3 does not match Qwen35", not card("Qwen3ForCausalLM", {"qwen35-4b-loom"}))
+check("Gemma4 accepts a separated version", card("Gemma4ForCausalLM", {"unsloth-gemma-4-e4b-it-loom"}))
+check("A failed lookup remains unknown", card("LLaDA3MoeVLModelLM", None) is None)
+
+check("Qwen4 accepts model sizes after the version", card("Qwen4MoeForConditionalGeneration", {"qwen4-35b-a3b-loom"}))
+check("Qwen4.5 accepts its dotted version", card("Qwen4_5ForCausalLM", {"qwen4.5-35b-loom"}))
+check("Qwen4 and Qwen4.5 are distinct", not card("Qwen4ForCausalLM", {"qwen4.5-35b-loom"}))
+check("GPT2 accepts a separated version", card("GPT2LMHeadModel", {"openai-gpt-2-loom"}))
+check("GPT-J acronym survives suffix removal", card("GPTJForCausalLM", {"gpt-j-6b-loom"}))
+check("GPT-NeoX keeps its full family name", card("GPTNeoXForCausalLM", {"gpt-neox-20b-loom"}))
+check("GPT-OSS cannot claim GPT-J", not card("GptOssForCausalLM", {"gpt-j-6b-loom"}))
+check("GPT-OSS accepts its own family", card("GptOssForCausalLM", {"openai-gpt-oss-20b-loom"}))
+check("Versionless families match", card("MistralForCausalLM", {"mistral-7b-loom"}))
+check("Versionless families respect boundaries", not card("LlamaForCausalLM", {"tinyllama-1b-loom"}))
+check("A model type without a family word cannot match", not card("123", {"123-loom"}))
+check("DeepSeek V3 accepts its dashed version", card("DeepseekV3ForCausalLM", {"deepseek-v3-loom"}))
+
 lm = dw.triage({"id": "meta-llama/Llama4-8B", "config": {"architectures": ["Llama4ForCausalLM"]}}, tab_min)
+check("an architecture-level check does not certify a new checkpoint",
+      "Verify the exact checkpoint separately." in dw.body(dict(lm, checked=True, loom=True), tab_min))
 check("version gap: Llama4 is new-arch, not an alias of llama", lm["verdict"] == "new-arch", lm["verdict"])
 lm3 = dw.triage({"id": "acme/Llama3-8B-Instruct", "config": {"architectures": ["Llama3ForCausalLM"]}}, tab_min)
 check("no word-only fallback: Llama3 does NOT alias the versionless llama arch",
@@ -178,6 +210,29 @@ fin = dw.triage({"id": "microsoft/Sico-GUI-0.8B", "tags": ["base_model:microsoft
                  "config": {"architectures": ["Qwen3_5ForConditionalGeneration"]}}, tab)
 check("a finetune is triaged and alerts", fin["verdict"] == "runs-as-is" and fin["significant"] is True,
       fin["verdict"])
+# The original merge repository also publishes GGUFs alongside the source weights (#5025, #4959).
+mixed = {"id": "inclusionAI/Uni-Merge-Qwen3.8-27B-General-10in1",
+         "tags": ["transformers", "safetensors", "gguf", "base_model:merge:Qwen/Qwen3.8-27B"],
+         "config": {"architectures": ["Qwen3_5ForConditionalGeneration"]}}
+merge = dw.triage(mixed, tab)
+check("a merge with bundled GGUFs retains its source release verdict",
+      merge["verdict"] == "runs-as-is" and merge["significant"] and merge["target"] == "qwen35")
+fine_tags = ["transformers", "safetensors", "gguf", "base_model:finetune:inclusionAI/Ling-3.2-air"]
+fine = dw.triage(dict(mixed, id="inclusionAI/LLaDA3.0-Air-Preview", tags=fine_tags,
+                      config={"architectures": ["LLaDA3MoeVLModelLM"]}), tab_min)
+check("a new architecture with bundled GGUFs still goes to a port lane",
+      fine["verdict"] == "new-arch" and fine["significant"])
+check("a quant shop stays quiet even with the source tags",
+      dw.quant_of(dict(mixed, id="unsloth/Uni-Merge-Qwen3.8-27B")) == "")
+check("a derivative repo name still wins over source tags",
+      dw.quant_of(dict(mixed, id=mixed["id"] + "-GGUF")) == "")
+check("explicit quantization tags take precedence",
+      dw.quant_of(dict(mixed, tags=mixed["tags"] + ["quantized"])) == "" and
+      dw.quant_of(dict(mixed, tags=mixed["tags"] + ["base_model:quantized:o/base"])) == "o/base")
+check("a GGUF export without source weights stays quiet",
+      dw.quant_of(dict(mixed, tags=["gguf", "transformers", "base_model:merge:o/base"])) == "")
+check("file format tags alone cannot establish a mixed source release",
+      dw.quant_of(dict(mixed, tags=["gguf", "transformers", "safetensors"])) == "")
 qn = dw.triage({"id": "bartowski/Hy4-flash-GGUF", "tags": ["gguf", "base_model:quantized:acme/Hy4"]}, tab)
 check("a quant is quiet and names its base", qn["verdict"] == "quant" and qn["significant"] is False)
 rm = dw.triage({"id": "Qwen/Qwen4-35B-A3B-FP8", "tags": ["base_model:quantized:Qwen/Qwen4-35B-A3B"],

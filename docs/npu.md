@@ -2850,6 +2850,27 @@ NPU-route gap, recorded here instead of as a GGUF alias: a class enters the regi
 backend's code accepts it, so mapping an NPU pack to an hrx-only family would advertise a model
 the route refuses at load.
 
+The three BERT embedding packs reported on 2027-01-02 (engine#5029) remain
+unsupported on the NPU. Their configs and `model.q4nx` headers identify FastFlowLM
+1.0.18's `bert_fused_int8` layout. Each header names three F32 tables
+(`embeddings.word`, `embeddings.position`, `embeddings.token_type`) and one U8
+`bert_fused.weights` blob. The Q4NX forward expects decoder tensors, including
+a token embedding or tied output head (`npu/forward/src/model.c` and
+`npu/forward/src/q4nx_forward.cpp`). The HRX `BertModel` GGUF entry does not load
+these containers. Native support under engine#3847 requires a fused encoder
+reader, bidirectional inference, and checks against normalized reference
+embeddings with the corresponding pooling mode.
+
+| Pack | Reviewed revision | Layers | Hidden | Pooling |
+|---|---|---:|---:|---|
+| `FastFlowLM/All-MiniLM-L6-v2-NPU2` | [ba0dd8393d5b](https://huggingface.co/FastFlowLM/All-MiniLM-L6-v2-NPU2/tree/ba0dd8393d5bdf6ec6df98f4ae1e747d729fd5ec) | 6 | 384 | mean |
+| `FastFlowLM/BGE-Base-EN-v1.5-NPU2` | [926485ff8628](https://huggingface.co/FastFlowLM/BGE-Base-EN-v1.5-NPU2/tree/926485ff86282f391be6626ef8b0c142c96812ec) | 12 | 768 | CLS |
+| `FastFlowLM/BGE-Small-EN-v1.5-NPU2` | [e557afc7eebc](https://huggingface.co/FastFlowLM/BGE-Small-EN-v1.5-NPU2/tree/e557afc7eebc82a65950d40ca8fa5575fcbccfba) | 12 | 384 | CLS |
+
+The watcher records these answers by repository and revision in
+`registry/flm_answers.json`. New BERT packs and changed or unknown revisions
+still trigger the NPU gap alert.
+
 The 2026-11-05 census body (engine#619) asked about these packs. Each row is a recorded answer,
 not a mapping:
 

@@ -156,6 +156,24 @@
   }
  },
  "repos": {
+  "FastFlowLM/All-MiniLM-L6-v2-NPU2": {
+   "revision": "ba0dd8393d5bdf6ec6df98f4ae1e747d729fd5ec",
+   "answer": "not served: bert_fused_int8 encoder with mean pooling and normalization. No BERT encoder path in the Q4NX forward.",
+   "doc": "docs/npu.md#fastflowlms-npu2-drops-the-families-the-route-does-not-serve",
+   "issue": 3847
+  },
+  "FastFlowLM/BGE-Base-EN-v1.5-NPU2": {
+   "revision": "926485ff86282f391be6626ef8b0c142c96812ec",
+   "answer": "not served: bert_fused_int8 encoder with CLS pooling and normalization. No BERT encoder path in the Q4NX forward.",
+   "doc": "docs/npu.md#fastflowlms-npu2-drops-the-families-the-route-does-not-serve",
+   "issue": 3847
+  },
+  "FastFlowLM/BGE-Small-EN-v1.5-NPU2": {
+   "revision": "e557afc7eebc82a65950d40ca8fa5575fcbccfba",
+   "answer": "not served: bert_fused_int8 encoder with CLS pooling and normalization. No BERT encoder path in the Q4NX forward.",
+   "doc": "docs/npu.md#fastflowlms-npu2-drops-the-families-the-route-does-not-serve",
+   "issue": 3847
+  },
   "FastFlowLM/MiniCPM-V-4.7-1B": {
    "answer": "not served: three complete packs in subdirectories (bf16/, mxint8/, q8_0/, each with its own config.json, so the root carries none and the census cannot see the class), all of the vision-language class MiniCPMV4_7ForConditionalGeneration the -NPU2 rows above answer; serving it on the NPU route is engine#1788",
    "doc": "docs/npu.md#fastflowlms-npu2-drops-the-families-the-route-does-not-serve",

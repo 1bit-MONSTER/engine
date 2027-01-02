@@ -82,6 +82,30 @@ class BindTest(unittest.TestCase):
         self.assertEqual(views["blk.0.attn_qkv_gate.weight"][1][1:], (6144 * 840, 2048 * 840))
         self.assertEqual(views["blk.0.ssm_beta_alpha.weight"][1][1:], (9216, 9216))
 
+    def test_domainmix_padded_projections(self):
+        # The published 24in1 and 32in1 GGUFs retain two singleton axes
+        # and keep the small beta/alpha projection in BF16.
+        cfg = fixture()
+        cfg["tensors"]["blk.0.attn_qkv_gate.weight"]["shape"] = [1024, 8192, 1, 1]
+        cfg["tensors"]["blk.0.ssm_beta_alpha.weight"] = dict(type="bf16", shape=[1024, 32, 1, 1])
+        logical, views = plan(cfg)
+        self.assertEqual(logical["tensors"]["blk.0.ssm_alpha.weight"], dict(type="bf16", shape=[1024, 16]))
+        text = bind(IR.replace("17408", "32768"), views)
+        self.assertIn('"blk.0.ssm_beta_alpha.weight" : view<65536xi8>', text)
+        self.assertIn("%alpha = view.subview %merged_blk_0_ssm_beta_alpha_weight[32768]", text)
+        self.assertIn("%beta = view.subview %merged_blk_0_ssm_beta_alpha_weight[0]", text)
+
+    def test_refuse_non_matrix_and_unsupported_precision(self):
+        for shape in ([1024, 32, 1, 2], [1024, 32, 2, 1], [1024, 32, 1, 1, 1], [32, 1024, 1, 1]):
+            cfg = fixture()
+            cfg["tensors"]["blk.0.ssm_beta_alpha.weight"]["shape"] = shape
+            with self.assertRaises(ValueError):
+                plan(cfg)
+        cfg = fixture()
+        cfg["tensors"]["blk.0.attn_qkv_gate.weight"]["type"] = "bf16"
+        with self.assertRaises(ValueError):
+            plan(cfg)
+
     def test_refuse_ambiguous_or_invalid_layout(self):
         for entry in (dict(type="f32", shape=[1024, 32]), dict(type="q8_0", shape=[1024, 31])):
             cfg = fixture()

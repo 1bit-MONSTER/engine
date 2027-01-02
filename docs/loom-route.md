@@ -935,6 +935,8 @@ alpha first. This avoids a split checkpoint and preserves the original GGUF
 hash. The builder refuses missing projections, format or size mismatches
 and unexpected generated bindings. It targets dense qwen35 with quantized
 GDN projections (Q8_0, Q4_K or Q6_K) and disables speculative decoding.
+The merged beta/alpha projection may also use BF16. The builder accepts
+both matrix shapes and matrices padded with two trailing singleton axes.
 
 On Strix Halo, switching the small matrix-vector operations from int8
 activations to floating activations (`ACT_Q8=0`) changed Q8_0 agreement
@@ -950,3 +952,31 @@ Loom route and 198.77 through HRX. Each arm streamed four 128-token
 continuations per round after warmup. Prompt tokens divided by time to
 first token for two 2,188-token prompts per round gave 13,136 and 4,202
 tokens/s respectively. This builder does not change the default route.
+
+### DomainMix 24in1 and 32in1
+
+For [#5047](https://github.com/1bit-MONSTER/engine/issues/5047), use the
+publisher's `gguf/*-Q8_0.gguf` and root `tokenizer.json` from the same
+revision. Set `model` in the example above to the repository name and
+use a separate output directory for each card. Verify the file against
+that revision's `gguf/SHA256SUMS`. Both files are 834,148,576 bytes, so
+size alone cannot select the card.
+
+| Checkpoint | Q8_0 SHA-256 |
+|---|---|
+| [24in1](https://huggingface.co/inclusionAI/Uni-Merge-Qwen3.5-0.8B-DomainMix-24in1/tree/ce608518d0558a5ae0ebeb9db0aaa99c79a2bfcb) | `d31a6b0b569c54f59b0cef7452c6b1c1b70e2890132bf07904a9cc0bb4618a19` |
+| [32in1](https://huggingface.co/inclusionAI/Uni-Merge-Qwen3.5-0.8B-DomainMix-32in1/tree/5ee9c89e9ae7d7b7d0a4349b384797c20e265552) | `bceb40fef922f523c085258244ce51f226ad415985ba4b28a8cea06c2d1f7680` |
+
+For the HRX text check, use the v2026.53-rc2 Linux binary
+(`a2330baa44f4`) on Strix Halo and run the following for each file.
+The BF16 rows in `registry/checked.json` use a conversion of the corresponding
+source revision with the pinned llama.cpp converter (`6654fad85`).
+
+```sh
+python3 third_party/llama.cpp/convert_hf_to_gguf.py "$source_dir" \
+  --outtype bf16 --outfile "$PWD/$model-BF16.gguf"
+for quant in BF16 Q8_0; do
+  GGML_HRX_STRICT=1 bash tests/serve_e2e.sh "$binary" \
+    "$PWD/$model-$quant.gguf" hrx --no-loom --ctx-size 4096 || exit 1
+done
+```

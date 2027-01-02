@@ -62,7 +62,8 @@ the python3 that 1bit OS ships and nothing else.
 
 --domain <name> picks the signed document: `release` (the default, the release's own SHA256SUMS), `stick-set`
 (the release stick's /1bit set), `models` (the model manifest's digest, models.json.sha256) or `stick-record` (the
-per-stick model record's digest, /data/models/models.json.sha256). An unknown name is refused: a free-form domain
+per-stick model record's digest, /data/models/models.json.sha256). The security-review domain covers private release review JSON.
+An unknown name is refused: a free-form domain
 could be made to collide.
 
 The .sig file is four lines of text: `1bit-release-sig 1`, `key <id>`, `pub <hex>`, `sig <hex>`. The `pub` line is
@@ -81,7 +82,8 @@ STICK_SET_DOMAIN = b"1bit-os stick set v1\n"
 MODELS_DOMAIN = b"1bit-os models manifest v1\n"
 STICK_RECORD_DOMAIN = b"1bit-os stick record v1\n"
 DOMAINS = {"release": DOMAIN, "stick-set": STICK_SET_DOMAIN, "models": MODELS_DOMAIN,
-           "stick-record": STICK_RECORD_DOMAIN}
+           "stick-record": STICK_RECORD_DOMAIN,
+           "security-review": b"1bit engine security review v1\n"}
 SIG_MAGIC = "1bit-release-sig 1"
 
 
@@ -346,7 +348,7 @@ def main(argv):
         dom = _domain(opt("--domain") or "release")
         if len(rest) != 1 or not key or not key_id:
             _die("usage: sign <SHA256SUMS> --key <seed> --key-id <id> [--out <SHA256SUMS.sig>] "
-                 "[--domain release|stick-set|models]", 2)
+                 "[--domain release|stick-set|models|stick-record|security-review]", 2)
         text = sign(rest[0], _read_key(key, "signing"), key_id, dom)
         out = out or rest[0] + ".sig"
         tmp = out + ".tmp"
@@ -360,7 +362,7 @@ def main(argv):
         dom = _domain(opt("--domain") or "release")
         need = 2 if cmd == "verify" else 3
         if len(rest) != need or not pub:
-            _die("usage: %s %s --pub <pub> [--domain release|stick-set|models]" % (cmd, "<SHA256SUMS> <SHA256SUMS.sig>" if cmd == "verify"
+            _die("usage: %s %s --pub <pub> [--domain release|stick-set|models|stick-record|security-review]" % (cmd, "<SHA256SUMS> <SHA256SUMS.sig>" if cmd == "verify"
                                                else "<image> <SHA256SUMS> <SHA256SUMS.sig>"), 2)
         p = _read_key(pub, "release public")
         ok, why = verify(*rest, p, dom) if cmd == "verify" else verify_image(*rest, p, dom)

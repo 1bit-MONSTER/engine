@@ -796,11 +796,25 @@ stage_release() {
         say "release $tag: NOT publishing - notes and SHA256SUMS are in $OUT; set WEEKLY_PUBLISH=1 to publish this tag"
         return 1
     fi
+    local candidate
+    candidate=$(git -C "$SRC" rev-parse HEAD) || return 1
+    python3 -IB "$SRC/tools/release_review.py" "$W/security-review" "$REPO" "$tag" "$candidate" || return 1
+    # GitHub ignores --target for a pre-existing tag. Check the tags fetched above.
+    if git -C "$SRC" show-ref --verify --quiet "refs/tags/$tag"; then
+        local tagged
+        tagged=$(git -C "$SRC" rev-parse --verify "refs/tags/$tag^{commit}") || return 1
+        if [ "$tagged" != "$candidate" ]; then
+            say "release $tag refused because the existing tag targets another commit"
+            return 1
+        fi
+    else
+        [ "$?" = 1 ] || return 1
+    fi
     local -a channel=()
     if [[ $tag =~ -rc[0-9]+$ ]]; then
         channel=(--prerelease --latest=false)
     fi
-    gh release create "$tag" "${channel[@]}" -R "$REPO" --target "$(git -C "$SRC" rev-parse HEAD)" \
+    gh release create "$tag" "${channel[@]}" -R "$REPO" --target "$candidate" \
         --title "1bit engine $tag" -F "$W/notes.md" "$OUT"/*
     say "released $tag"
 }

@@ -88,6 +88,17 @@ sh "$boot" "$t/broken" "$t/data2" "$HF" 2> "$t/err"; [ $? = 1 ] && grep -q "coul
 check $? "a card whose weights' origin is not pinned is refused, and not half-built"
 sh "$boot" "$t/none" "$t/data3" "$HF"; check $? "no payload cards is not an error"
 
+# Like Qwen4, a card whose weights use @quantized/ is never relinked by the @checkpoint/ handler.
+# A moving repo head must not replace its pinned shard or companion on reboot.
+q="$t/quant/q"
+mkdir -p "$q"
+sed 's/@checkpoint\//@quantized\//g' "$c/model.json" > "$q/model.json"
+sed 's/checkpoint/quantized/g' "$c/model.json.lock" > "$q/model.json.lock"
+sh "$boot" "$t/quant" "$D" "$HF" 2> "$t/err" &&
+    [ "$(readlink "$D/q/parameter/m.gguf")" = "$HF/hub/models--org--Model-GGUF/snapshots/abc123/m.gguf" ] &&
+    [ "$(readlink "$D/q/parameter/d.gguf")" = "$HF/hub/models--org--Model-GGUF/snapshots/abc123/d.gguf" ]
+check $? "quantized links ignore divergent refs/main and keep the lock revision"
+
 # hostile cards (a card is downloaded content; the helper runs as root at boot): nothing outside the card is touched
 for shape in abs climb dirlink; do
     hc=$t/hostile-$shape/evil; rm -rf "${t:?}/hostile-$shape" "${t:?}/data-$shape" "${t:?}/victim-$shape"; mkdir -p "$hc" "$t/victim-$shape"

@@ -131,6 +131,52 @@ models["o/good"]["licence"] = {"label": "card mit / weights apache-2.0", "link":
 models["o/nc"] = entry("nc")
 models["o/nc"]["licence"] = {"label": "card mit / weights gemma", "link": "https://x/nc",
                              "accept_reason": "weights licence gemma is not in PERMISSIVE", "key": "gemma"}
+# Like the bundled Qwen4 card, this download offers multiple presets. The installed manifest
+# covers exactly one, and a differently ordered lock stripped of the unused origin.
+folder = os.path.join(serve, "up/preset/resolve/r1")
+os.makedirs(folder)
+sel = {"variant": "v", "service": "s", "programs": "p"}
+source = dict(a, presets={"vision-mtp": sel, "other": {}}, programs={"p": {}, "other": {}})
+installed = dict(a, presets={"vision-mtp": sel}, programs={"p": {}})
+lock = {"files": [{"origin": "@unused/no.bin"}, {"origin": "@checkpoint/w.gguf"}]}
+chosen_lock = {"files": [lock["files"][1]]}
+preset = entry("preset", keep=("@checkpoint/w.gguf",))
+for k, obj, chosen in [("model.json.lock", lock, chosen_lock), ("model.json", source, installed)]:
+    path = os.path.join(folder, k)
+    with open(path, "w") as fh:
+        json.dump(obj, fh, indent=2)
+    canonical = json.dumps(chosen, sort_keys=True, separators=(",", ":")).encode()
+    open(os.path.join(work, k + ".expected"), "wb").write(canonical)
+    preset["files"].append({"name": k, "repo": "up/preset", "revision": "r1",
+                            "download": {"size": size(path), "sha256": sha(path), "preset": "vision-mtp"},
+                            "sha256": hashlib.sha256(canonical).hexdigest()})
+models["o/preset"] = preset
+wrong = json.loads(json.dumps(preset))
+wrong["name"] = "wrong"
+wrong["files"][-1]["sha256"] = "0" * 64
+models["o/wrong"] = wrong
+# The picker and the boot helper use separate roots. Include a nested origin and a renamed local
+# path, like Qwen4's quantized split GGUF and MTP companion, in a miniature signed card.
+qd = os.path.join(serve, "up/mini/resolve/r1")
+os.makedirs(qd)
+qorigin = {"kind": "hf", "repository": "up/weights", "revision": "locked"}
+qdoc = {"origins": {"quantized": qorigin}, "model": {"files": []}}
+qlock = {"origins": {"quantized": {"requested": qorigin}}, "files": []}
+mini = {"name": "mini", "revision": "r1", "files": []}
+for path, rel, content in [("splits/one.gguf", "parameter/main.gguf", b"SHARD"), ("MTP/two.gguf", "parameter/mtp.gguf", b"DRAFT")]:
+    origin = "@quantized/" + path
+    src = os.path.join(serve, "up/weights/resolve/locked", path)
+    os.makedirs(os.path.dirname(src), exist_ok=True)
+    open(src, "wb").write(content)
+    qdoc["model"]["files"].append({"origin": origin, "path": rel})
+    qlock["files"].append({"origin": origin, "size": size(src), "sha256": sha(src)})
+    mini["files"].append({"name": origin, "path": path, "size": size(src), "sha256": sha(src)})
+for name, obj in [("model.json", qdoc), ("model.json.lock", qlock)]:
+    src = os.path.join(qd, name)
+    with open(src, "w") as fh:
+        json.dump(obj, fh)
+    mini["files"].append({"name": name, "repo": "up/mini", "revision": "r1", "size": size(src), "sha256": sha(src)})
+models["up/mini"] = mini
 json.dump({"format": 1, "models": models}, open(os.path.join(work, "models.json"), "w"), indent=1)
 # the Hub's own API, for a repository the user names (engine#3868 part 2: the one source nothing of ours signs).
 # python3 -m http.server drops the query string, so a static file stands in for ?recursive=true: what is exercised is
@@ -224,6 +270,55 @@ runv() {   # runv <models.json> <models dir>: the read side, against the same ma
         ONEBIT_MODEL_BASE="http://127.0.0.1:$port" python3 "$verify" 2>&1)
     rc=$?
 }
+
+# A raw descriptor must match the download pin AND produce the signed installed digest.
+run "$work/models.json" "$work/presets" o/preset
+check "multi-preset card installs" "$rc" 0
+for doc in model.json model.json.lock; do
+    cmp -s "$work/presets/preset/$doc" "$work/$doc.expected"
+    check "only canonical $doc is installed" "$?" 0
+done
+runv "$work/models.json" "$work/presets"
+check "canonical files pass independent on-stick verification" "$rc" 0
+run "$work/models.json" "$work/presets" o/wrong
+check "a bad canonical pin refuses the verified download" "$rc" 3
+[ ! -d "$work/presets/wrong" ]; check "no weights installed after descriptor rejection" "$?" 0
+sed -i 's/other/OTHER/' "$serve/up/preset/resolve/r1/model.json"
+run "$work/models.json" "$work/tampered" o/preset
+check "a changed raw file is refused even if its selected preset still matches" "$rc" 3
+[ ! -d "$work/tampered/preset" ]; check "raw mismatch stops all further downloads" "$?" 0
+
+# Real downloader to boot-helper handoff. No Hugging Face cache initially.
+boot="$here/../os/v3/puppy/embed/usr/local/bin/1bit-loom-cards"
+root="$work/mini-models"
+live="$work/live/mini/parameter"
+cache="$work/hub-home/hub/models--up--weights"
+mkdir -p "$work/payload/mini"
+cp "$serve/up/mini/resolve/r1/model.json"* "$work/payload/mini/"
+run "$work/models.json" "$root" up/mini
+check "picker installs the quantized card into its own tree" "$rc" 0
+assemble_mini() {
+    ONEBIT_MODELS_DIR="$root" sh "$boot" "$work/payload" "$work/live" "$work/hub-home" 2> "$work/mini.log"
+}
+assemble_mini && [ "$(cat "$live/main.gguf")" = SHARD ] && [ "$(cat "$live/mtp.gguf")" = DRAFT ]
+check "boot reads the verified installed shard and MTP with an empty cache" "$?" 0
+mkdir -p "$cache/refs" "$cache/snapshots/moved/splits"
+echo moved > "$cache/refs/main"
+printf OTHER > "$cache/snapshots/moved/splits/one.gguf"
+assemble_mini && [ "$(cat "$live/main.gguf")" = SHARD ]
+check "a moved cache head cannot supersede the verified picker bytes" "$?" 0
+mkdir -p "$cache/snapshots/locked/splits"
+printf SHARD > "$cache/snapshots/locked/splits/one.gguf"
+assemble_mini && [ "$(readlink "$live/main.gguf")" = "$cache/snapshots/locked/splits/one.gguf" ] && [ "$(cat "$live/main.gguf")" = SHARD ]
+check "a present locked snapshot retains precedence" "$?" 0
+mv "$cache/snapshots/locked" "$cache/snapshots/parked"
+printf OTHER > "$root/mini/parameter/main.gguf"
+assemble_mini && [ "$(readlink "$live/main.gguf")" = "$cache/snapshots/locked/splits/one.gguf" ] && [ ! -e "$live/main.gguf" ]
+check "wrong same-size picker bytes leave the locked HF target in place" "$?" 0
+mv "$root/mini/parameter/mtp.gguf" "$work/outside-mtp"
+ln -s "$work/outside-mtp" "$root/mini/parameter/mtp.gguf"
+assemble_mini && [ "$(readlink "$live/mtp.gguf")" = "$cache/snapshots/locked/MTP/two.gguf" ] && [ ! -e "$live/mtp.gguf" ]
+check "a link outside the installed card cannot supply a picker file" "$?" 0
 
 # ── 1. a good download installs, and the card's own rename is honoured
 md=$work/md-good

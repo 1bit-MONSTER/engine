@@ -25,7 +25,9 @@
 #   <cards dir>/<card>/<file>            a link to the payload's copy (a new release takes effect at its first boot)
 #   <cards dir>/<card>/parameter/<file>  a link to <HF_HOME>/hub/models--<org>--<repo>/snapshots/<rev>/<file>, <rev>
 #                                        being what the repo's refs/main names when it is already pulled, else the card
-#                                        lock's revision. Lemonade writes real files into the revision it pulled (no
+#                                        lock's revision. @quantized/ uses the locked snapshot or, if absent,
+#                                        an exact size and SHA-256 match in the picker's installed card.
+#                                        Lemonade writes real files into the revision it pulled (no
 #                                        blobs/), and the catalogue pulls the repo's head (the Inkling card's lock says
 #                                        ea0c79b2, the head moved to 800c946d), so this is a first guess: `1bit serve`
 #                                        points these links at the file beside the model it was given, the moment the
@@ -52,13 +54,36 @@ for card in "$src"/*/; do
         mkdir -p "$out.new/$(dirname "$f")"; ln -s "$card/$f" "$out.new/$f"
     done
     if ! python3 -I - "$card" "$out.new" "$hf" > /dev/null << 'PY'
-import json, os, sys
+import hashlib, json, os, sys
 card, out, hf = sys.argv[1:4]
 model = json.load(open(os.path.join(card, "model.json")))
 lock = json.load(open(os.path.join(card, "model.json.lock")))
 origins = {k: ((v.get("resolved") or {}).get("revision") or (v.get("requested") or {}).get("revision"),
                (v.get("requested") or {}).get("repository"))
            for k, v in (lock.get("origins") or {}).items() if (v.get("requested") or {}).get("kind") == "hf"}
+picker_root = os.path.realpath(os.environ.get("ONEBIT_MODELS_DIR") or "/data/models")
+
+
+def picker_file(rel, origin):
+    # 1bit-model-get uses the card's path, not the HF origin path. Trust only the payload's
+    # own lock. A partial install, a same-size replacement, or a symlink must not supply it.
+    local = os.path.join(picker_root, os.path.basename(card), rel)
+    rows = [r for r in lock.get("files", []) if r.get("origin") == origin]
+    if len(rows) != 1 or not os.path.isfile(local) or os.path.realpath(local) != local:
+        return None
+    row = rows[0]
+    try:
+        with open(local, "rb") as fh:
+            if os.fstat(fh.fileno()).st_size != row.get("size"):
+                return None
+            digest = hashlib.sha256()
+            for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+                digest.update(chunk)
+    except OSError:
+        return None
+    return local if digest.hexdigest() == row.get("sha256") else None
+
+
 made = 0
 def files(o):
     if isinstance(o, dict):
@@ -88,13 +113,18 @@ for f in files(model):
     if "/" in repo.strip("/").split("/", 1)[-1] or ".." in repo.split("/") or "/" in rev or rev in (".", ".."):
         sys.exit("checkpoint %r@%r is not a plain repository and revision" % (repo, rev))
     base = os.path.join(hf, "hub", "models--" + repo.replace("/", "--"))
-    try:
-        head = open(os.path.join(base, "refs", "main")).read().strip()
-        if head and "/" not in head and head not in (".", ".."):
-            rev = head
-    except OSError:
-        pass
+    # Qwen4 uses @quantized/ for all shards and companions. The serve-time @checkpoint/
+    # relinker never touches them, and a newer revision can require a different tensor layout.
+    if key != "quantized":
+        try:
+            head = open(os.path.join(base, "refs", "main")).read().strip()
+            if head and "/" not in head and head not in (".", ".."):
+                rev = head
+        except OSError:
+            pass
     target = os.path.join(base, "snapshots", rev, name)
+    if key == "quantized" and not os.path.isfile(target):
+        target = picker_file(rel, origin) or target
     link = os.path.join(out, f["path"])
     os.makedirs(os.path.dirname(link), exist_ok=True)
     if os.path.lexists(link):
@@ -105,6 +135,6 @@ print(made)
 PY
     then rm -rf "${out:?}.new"; echo "$prog: $name: could not link its weights" >&2; rc=1; continue; fi
     rm -rf "${out:?}"; mv "$out.new" "$out"
-    echo "$prog: $name assembled in $out (weights from $hf/hub)" >&2
+    echo "$prog: $name assembled in $out" >&2
 done
 exit $rc

@@ -2991,20 +2991,28 @@ Launch launch_for(const Options& o, const std::string& device, int child_port) {
         // an image is decoded as one ubatch: models that attend to it bidirectionally (ZAYA1-VL,
         // Gemma 3) need all of it in one, and Qwen2.5-VL towers cap an image at 4096 tokens
         argv.insert(argv.end(), {"--mmproj", o.mmproj, "-b", "4096", "-ub", "4096"});
-        // engine#4975, #5047: these processors require 65536 pixels, but their original
+        // engine#4975, #5047, #5025: these processors require 65536 pixels, but their original
         // projectors omit the floor. With 16px patches and 2x2 merging that is 64 tokens.
         // Keep caller limits and newer projector metadata authoritative.
         const auto projector_name = gguf_string_meta(o.mmproj, "general.name");
-        if (!std::getenv("LLAMA_ARG_IMAGE_MIN_TOKENS") && !std::getenv("LLAMA_ARG_IMAGE_MAX_TOKENS") &&
+        const bool same_name =
             (projector_name == "DT-OCR-1.0" ||
              projector_name == "Uni-Merge-Qwen3.5-0.8B-DomainMix-24in1" ||
              projector_name == "Uni-Merge-Qwen3.5-0.8B-DomainMix-32in1") &&
+            gguf_string_meta(o.model, "general.name") == projector_name;
+        // The 27B publisher uses a generic projector name. Check its merger and output width too.
+        const bool merge_27b =
+            projector_name == "Champ_Dl" &&
+            gguf_string_meta(o.model, "general.name") == "Uni-Merge-Qwen3.8-27B-General-10in1" &&
+            gguf_string_meta(o.mmproj, "clip.projector_type") == "qwen3vl_merger" &&
+            gguf_int(o.mmproj, "clip.vision.projection_dim") == 5120;
+        if (!std::getenv("LLAMA_ARG_IMAGE_MIN_TOKENS") && !std::getenv("LLAMA_ARG_IMAGE_MAX_TOKENS") &&
+            (same_name || merge_27b) && gguf_architecture(o.model) == "qwen35" &&
             gguf_architecture(o.mmproj) == "clip" && gguf_string_meta(o.mmproj, "general.type") == "mmproj" &&
             gguf_int(o.mmproj, "clip.vision.patch_size") == 16 &&
             gguf_int(o.mmproj, "clip.vision.spatial_merge_size") == 2 &&
             gguf_int(o.mmproj, "clip.vision.image_min_pixels") < 0 &&
-            gguf_int(o.mmproj, "clip.vision.image_max_pixels") < 0 &&
-            gguf_architecture(o.model) == "qwen35" && gguf_string_meta(o.model, "general.name") == projector_name)
+            gguf_int(o.mmproj, "clip.vision.image_max_pixels") < 0)
             argv.insert(argv.end(), {"--image-min-tokens", "64"});
     }
     if (!o.loras.empty()) {

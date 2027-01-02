@@ -2867,7 +2867,8 @@ embeddings with the corresponding pooling mode.
 | `FastFlowLM/BGE-Base-EN-v1.5-NPU2` | [926485ff8628](https://huggingface.co/FastFlowLM/BGE-Base-EN-v1.5-NPU2/tree/926485ff86282f391be6626ef8b0c142c96812ec) | 12 | 768 | CLS |
 | `FastFlowLM/BGE-Small-EN-v1.5-NPU2` | [e557afc7eebc](https://huggingface.co/FastFlowLM/BGE-Small-EN-v1.5-NPU2/tree/e557afc7eebc82a65950d40ca8fa5575fcbccfba) | 12 | 384 | CLS |
 
-The watcher records these answers by repository and revision in
+The maintainer accepted these three gaps for the engine#5029 census review.
+Native support remains open under engine#3847. The watcher records the answers by repository and revision in
 `registry/flm_answers.json`. New BERT packs and changed or unknown revisions
 still trigger the NPU gap alert.
 

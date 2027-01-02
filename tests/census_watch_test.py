@@ -476,7 +476,6 @@ check("no committed registry entry has a class with no backend field",
 
 # 13. Newly reviewed non-alias classes stay out of the runtime registry and are documented.
 reviewed_gaps = {
-    "DumontForCausalLM": ("dumont", "Pororoca hybrid SSM, associative delta and sparse graph attention"),
     "Needle3ForCausalLM": ("needle3", "Sakura Needle-3 (ONNX export)"),
     "SepiaCharMLP": ("sepia-char-mlp", "SEPIA character-level MLP"),
     "Qwen3_5MLAForConditionalGeneration": (
@@ -507,6 +506,20 @@ check(f"every one of the {len(sig)} reviewed classes is cited in docs/arch-gaps.
       len(sig) >= 30 and not undocumented)
 
 # 14. A reviewed class marked `"watch": "report"` is listed but does not alert (engine#381).
+dumont = "DumontForCausalLM"
+pororoca = "joaovjo/Pororoca-0.1.0-1B"
+entry = sig.get(dumont, {})
+check("Dumont remains a documented gap after the #5029 decision",
+      entry.get("model_type") == "dumont" and entry.get("watch") == "report"
+      and entry.get("family") == "Pororoca hybrid SSM, associative delta and sparse graph attention"
+      and dumont not in archs and dumont in gap_docs)
+rc, res = rc_of([model(pororoca, dumont)], archs, sig)
+check("Pororoca stays uncovered and visible without a new alert",
+      rc == 0 and res["reviewed_report"] == [dumont] and res["significant"] == []
+      and res[cw.UNCOVERED] == [pororoca])
+_, out = text_of([model(pororoca, dumont)], archs, sig)
+check("Dumont is printed as reviewed", ". REVIEWED DumontForCausalLM" in out)
+
 check("GrugMoeForCausalLM is reviewed as report-only",
       sig.get("GrugMoeForCausalLM", {}).get("watch") == "report"
       and sig["GrugMoeForCausalLM"].get("model_type") == "grug_moe"

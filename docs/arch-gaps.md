@@ -2385,6 +2385,8 @@ label in the config covers two distinct recurrent operations. Substituting a
 single linear-attention graph would discard that distinction.
 
 The HRX llama.cpp pin `6654fad85d7d` contains no Dumont converter or runtime
-architecture. The NPU forward has no Dumont route. Keep this class uncovered
-until a converter and the recurrent and attention state handling have been
-implemented and tested against the author's reference for prefill and decode.
+architecture. The NPU forward has no Dumont route. On 2027-01-02 the maintainer
+declined a port for now. The census counts Dumont as declined and the watcher
+reports future sightings without raising an alert. Revisit support when a
+converter and the recurrent and attention state handling have been tested
+against the author's reference for prefill and decode.

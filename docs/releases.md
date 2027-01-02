@@ -695,7 +695,7 @@ for is the HSA runtime: `stage_package` resolves the pinned toolchain itself wit
    installs over its own test build.
 4. **release**: `tools/weekly_changes.py` lists, for every pin that moved since the last release,
    the upstream commits (authors, PRs) and releases in between; that becomes the release notes and
-   `changes.json`, and `gh release create` publishes it all — **only with `WEEKLY_PUBLISH=1`**: naming the
+   `changes.json`, and `gh release create` publishes it all **only after a signed [security review](#security-review-before-publication) and explicit opt-in with `WEEKLY_PUBLISH=1`**: naming the
    `release` stage writes the notes and `SHA256SUMS` and then refuses, because a bare `weekly.sh` runs every
    stage and nothing about typing `release` says "and put it on the internet".
    Tags ending in `-rc<N>` publish as GitHub pre-releases and leave the latest stable release in place.
@@ -762,6 +762,37 @@ Before the build, every bump also checks that each pin it moves is on the branch
 names for that submodule (GitHub's compare API: the branch equals or contains the pin). A pin off
 its branch is held: the shallow clones follow the branch and cannot fetch it, and GitHub may drop
 an unreferenced commit.
+
+## Security review before publication
+
+Both stable and prerelease tags require a completed Daybreak review. Dry runs still work while a review is pending. The weekly publisher verifies a private, signed owner decision offline. It does not contact Daybreak. For a manual release, run the verifier below before uploading anything. The check covers source review. Artifact signatures, build provenance, tests and other release approvals remain separate requirements.
+
+1. Freeze the tag and full engine commit. Confirm the completed Daybreak repository run covers that exact revision and the intended scope. Check dependency and submodule changes separately. A running, failed, cancelled or partial run cannot establish clearance.
+2. In a private directory at `$W/security-review` beside the weekly output directory, keep `evidence.md` with the run reference, scope, dependency review, dispositions, fix commits, regression results and owner decisions on deferred items. Follow [SECURITY.md](../SECURITY.md) for private reporting. Never put this directory inside the checkout or upload directory.
+3. Resolve release blockers and repeat the review on any new commit. The release owner creates `review.json` only after approval. Fill in every field with the actual values. Use the SHA-256 of the exact evidence file (up to 1 MiB). Keep review files private.
+
+```json
+{
+  "schema": "1bit-daybreak-v1",
+  "repository": "1bit-MONSTER/engine",
+  "tag": "<exact tag>",
+  "target_commit_sha": "<40 lowercase hex characters>",
+  "status": "completed",
+  "run_id": "<Daybreak run ID>",
+  "reviewer": "<maintainer>",
+  "decision": "approved",
+  "unresolved_blockers": 0,
+  "evidence_sha256": "<64 lowercase hex characters>"
+}
+```
+
+Sign in the trusted release environment with the existing release-v3 key. Keep the key out of CI. Verify against the intended tag and checkout commit. Archive the review, signature, evidence and verifier output privately with the release ledger.
+
+```sh
+review="$W/security-review"
+python3 -IB tools/release_sign.py sign "$review/review.json" --domain security-review --key-id release-v3 --key "$KEY_FILE"
+python3 -IB tools/release_review.py "$review" 1bit-MONSTER/engine "$TAG" "$(git rev-parse HEAD)"
+```
 
 ## The announcement
 

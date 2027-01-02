@@ -24,8 +24,22 @@ SRC=$W OUT=$W/out TAG_FILE=$W/tag REPO=fixture DRY=0
 mkdir "$OUT"
 touch "$OUT/package"
 say() { :; }
-git() { echo 0123456789abcdef; }
-python3() { :; }
+fixture_commit=
+git() {
+    case "$3" in
+        show-ref) test -n "$fixture_commit" ;;
+        rev-parse) if [ "$4" = --verify ]; then echo "$fixture_commit"; else echo 0123456789abcdef; fi ;;
+        *) echo 0123456789abcdef ;;
+    esac
+}
+review_rc=1
+python3() {
+    if [[ $* == *release_review.py* ]]; then
+        test "$*" = "-IB $SRC/tools/release_review.py $W/security-review $REPO $(cat "$TAG_FILE") 0123456789abcdef" || return 2
+        return "$review_rc"
+    fi
+    return 0
+}
 gh() {
     case "$1 $2" in
         'release list') echo v2026.51 ;;
@@ -42,6 +56,13 @@ DRY=1
 stage_release
 test ! -e "$W/args"
 DRY=0
+if stage_release; then exit 1; fi
+test ! -e "$W/args"
+review_rc=0
+fixture_commit=deadbeef
+if stage_release; then exit 1; fi
+test ! -e "$W/args"
+fixture_commit=
 for tag in v2026.53-rc1 v2026.53-rc12; do
     echo "$tag" > "$TAG_FILE"
     stage_release
@@ -49,6 +70,7 @@ for tag in v2026.53-rc1 v2026.53-rc12; do
     grep -Fxq -- --prerelease "$W/args"
     grep -Fxq -- --latest=false "$W/args"
 done
+fixture_commit=0123456789abcdef
 for tag in v2026.53 v2026.53.1; do
     echo "$tag" > "$TAG_FILE"
     stage_release

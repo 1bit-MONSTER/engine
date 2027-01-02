@@ -330,11 +330,14 @@ and CUDA backends, MLX and the rest) are Lemonade's own and unchanged.
 
 ## Which catalogue entries load
 
-Lemonade's `server_models.json` advertises models on our stack (`loom`, `llamacpp-hrx` and the
-`llamacpp` rows), and whether one loads is one fact in the GGUF: `general.architecture`.
-`tools/lemonade_coverage.py` resolves every entry to the file it actually serves, reads that key with a
-Range GET of the header (64 KiB, grown only when a file's KV block is larger -- never a model download),
-and classifies it against `registry/architectures.json`:
+For GGUF recipes in Lemonade's `server_models.json`, `tools/lemonade_coverage.py` resolves the main
+file and reads `general.architecture` from its header. The tool checks that key against
+`registry/architectures.json`. A native load, working auxiliary files and numerical accuracy each
+require separate evidence.
+
+The table's `QUALITY` column shows `warning` for a recorded quality issue and `pending` for a
+measurement within one standard error of the 95% threshold awaiting a decision. A dash means
+neither annotation is present. Use `--json` to read the warning details.
 
 | status | meaning |
 |---|---|
@@ -366,8 +369,18 @@ python3 tools/lemonade_coverage.py --refresh --write-snapshot --write-baseline  
 `.github/workflows/lemonade-coverage.yml` runs the refresh daily against the baseline, so an entry Lemonade
 adds that we cannot load is a named red row the day it appears.
 
-At catalogue pin `6866c959` (2026-11-30) all 185 GGUF entries resolve and all 185 are `supported`: 104
-`llamacpp`, 29 `llamacpp-hrx`, 52 `loom`. The three `prism-ml/Bonsai-*` `Q1_0` checkpoints declare
+To check the exact Lemonade submodule catalogue for a release, initialize the pinned submodule and run
+
+```sh
+python3 tools/lemonade_coverage.py \
+  --models-file third_party/lemonade/src/cpp/resources/server_models.json \
+  --pin "$(git rev-parse HEAD:third_party/lemonade)" --check-against-baseline
+```
+
+This reads the local catalogue and resolves the model files via the cache or network.
+`--check` alone compares the committed snapshot with the baseline.
+
+The three `prism-ml/Bonsai-*` `Q1_0` checkpoints declare
 `general.architecture = qwen3` and `general.file_type = 40` (`LLAMA_FTYPE_MOSTLY_Q1_0`) with the weight
 tensors at ggml type 41, so they are accepted at the architecture and the quant both; the tool's
 `--tensors` pass is what records that, and it is implied for a 1/2-bit file name.

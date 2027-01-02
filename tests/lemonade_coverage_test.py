@@ -37,6 +37,8 @@ only worth having if it fires, so this drives it the way a reviewer would want i
      makes the same predicate fail (engine#3847); AT-THE-BAR rows stay separate;
   9. Flint-Loom keeps its model labels without `dflash`: the official RecursiveSI/flint release has no
      drafter/DFlash companion, and the row file is main-only.
+ 10. A local server_models.json must participate in baseline checks.
+ 11. Quality caveats stay visible beside the architecture status and filename.
 
 The tool's own arms (`--self-test`) are arm 0: GGUF parsing, file picking, card resolution and the diff are
 ours to get wrong, and they are unit-testable without the network.
@@ -368,6 +370,37 @@ def main():
                f"arm 9: Flint-Loom keeps its non-draft labels (got {flint_loom_labels})")
     flint_gguf_labels = (models.get("Flint-GGUF") or {}).get("labels") or []
     check_that("dflash" not in flint_gguf_labels, "arm 9: Flint-GGUF is not labelled dflash")
+
+    # A local server_models.json comes from the pinned fork during release qualification.
+    # It must be checked against the baseline even when the committed snapshot is green.
+    with tempfile.TemporaryDirectory() as tmp:
+        local = os.path.join(tmp, "server_models.json")
+        with open(local, "w", encoding="utf-8") as f:
+            json.dump({"Missing-GGUF": {"recipe": "llamacpp"}}, f)
+        args = ["--offline", "--models-file", local, "--check-against-baseline"]
+        r = run(args)
+        check_that(r.returncode == 1 and "new-unloadable" in r.stdout and "Missing-GGUF" in r.stdout,
+                   "arm 10: a local catalogue regression fails the baseline check by name")
+        r = run(args + ["--baseline", os.path.join(tmp, "absent.json")])
+        check_that(r.returncode == 2, "arm 10: a local check without a baseline cannot pass")
+        r = run(["--offline", "--models-file", local, "--check"])
+        check_that(r.returncode == 2, "arm 10: --check cannot silently ignore a local catalogue")
+        with open(local, "w", encoding="utf-8") as f:
+            json.dump({"New-Image": {"recipe": "sd-cpp"}}, f)
+        r = run(args)
+        check_that(r.returncode == 0 and "no regressions" in r.stdout,
+                   "arm 10: a local catalogue uses the same non-text exemption as --refresh")
+        with open(local, "w", encoding="utf-8") as f:
+            json.dump({}, f)
+        check_that(run(args).returncode == 2, "arm 10: an empty local catalogue cannot pass")
+
+    # The FILE column takes precedence over detail. A warning still needs to be visible.
+    r = run(["--offline", "--only", "Qwen4-35B-A3B-Gufo", "--only", "Llama-3.2-3B-NPU"])
+    check_that(r.returncode == 0 and any(line.startswith("Qwen4-35B-A3B-Gufo") and "warning" in line
+                                         and "UD-Q4_K_XL" in line for line in r.stdout.splitlines()),
+               "arm 11: architecture support and a measured quality warning can coexist")
+    check_that(any(line.startswith("Llama-3.2-3B-NPU ") and "pending" in line and "warning" not in line
+                   for line in r.stdout.splitlines()), "arm 11: at-the-bar rows remain distinct")
 
     # arm 2: one regression is rc 1 and is named
     with tempfile.TemporaryDirectory() as tmp:

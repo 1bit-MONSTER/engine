@@ -2551,10 +2551,19 @@ def summary_lines(entries, gates=None):
     return lines
 
 
+def quality_label(model_id):
+    """Show existing row caveats even when the table displays a filename instead of detail."""
+    if model_id in ENTRY_QUALITY_NOTES:
+        return "warning"
+    if model_id in AT_THE_BAR_ROWS:
+        return "pending"
+    return "-"
+
+
 def table(entries, gates=None):
     gates = loom_gates() if gates is None else gates
-    head = ("ENTRY", "RECIPE", "STATUS", "ARCH", "FILE")
-    rows = [head] + [(e["id"][:38], e["recipe"], status_label(e, gates), e["arch"] or "-",
+    head = ("ENTRY", "RECIPE", "STATUS", "QUALITY", "ARCH", "FILE")
+    rows = [head] + [(e["id"][:38], e["recipe"], status_label(e, gates), quality_label(e["id"]), e["arch"] or "-",
                       (e["file"] or e.get("detail") or "")[:70]) for e in entries]
     widths = tuple(max(len(str(r[i])) for r in rows) for i in range(len(head)))
     out = []
@@ -2709,12 +2718,16 @@ def cmd_refresh(args, fetcher):
             json.dumps(baseline_of(pin, entries, acc, prev_entries), indent=1, sort_keys=True) + "\n")
         print(f"wrote {args.baseline} ({len(entries)} entries)", file=sys.stderr)
     if args.check_against_baseline:
-        base, err = load_json(args.baseline)
-        if err:
-            print(f"lemonade_coverage: {err}", file=sys.stderr)
-            return 2
-        return report_diff(diff(snapshot_of(models, pin, entries), base), args)
+        return check_resolved(models, pin, entries, args)
     return 0
+
+
+def check_resolved(models, pin, entries, args):
+    base, err = load_json(args.baseline)
+    if err or not isinstance(base, dict) or not isinstance(base.get("entries"), dict):
+        print(f"lemonade_coverage: {err or 'baseline has no entries object'}", file=sys.stderr)
+        return 2
+    return report_diff(diff(snapshot_of(models, pin, entries), base), args)
 
 
 def report_diff(rows, args):
@@ -3467,13 +3480,20 @@ def main(argv=None):
         return self_test()
 
     if args.check:
+        if args.models_file:
+            ap.error("--check reads the snapshot. Use --models-file with --check-against-baseline.")
         return cmd_check(args)
+    if args.check_against_baseline and not (args.models_file or args.refresh):
+        ap.error("--check-against-baseline requires --models-file or --refresh")
 
     fetcher = Fetcher(cache=pathlib.Path(args.cache), offline=args.offline, min_interval=args.min_interval,
                       verbose=args.verbose)
     try:
         if args.models_file:
-            models = json.loads(pathlib.Path(args.models_file).read_text())
+            models, err = load_json(args.models_file)
+            if err or not isinstance(models, dict) or not models or not all(isinstance(v, dict) for v in models.values()):
+                print(f"lemonade_coverage: {err or 'expected a nonempty catalogue of model objects'}", file=sys.stderr)
+                return 2
             pin = args.pin or "local"
             accepted, gguf_of = accepted_archs(args.registry)
             entries = run(models, fetcher, accepted, gguf_of, only=args.only, recipes=args.recipe)
@@ -3503,6 +3523,8 @@ def main(argv=None):
             print(line)
         if args.json:
             print(json.dumps({"pin": pin, "summary": summarise(entries), "entries": entries}, indent=1))
+        if args.check_against_baseline:
+            return check_resolved(models, pin, entries, args)
         return 0
     except FetchError as e:
         print(f"lemonade_coverage: {e.why()} ({e.url})", file=sys.stderr)

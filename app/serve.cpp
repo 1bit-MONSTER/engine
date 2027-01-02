@@ -2991,6 +2991,18 @@ Launch launch_for(const Options& o, const std::string& device, int child_port) {
         // an image is decoded as one ubatch: models that attend to it bidirectionally (ZAYA1-VL,
         // Gemma 3) need all of it in one, and Qwen2.5-VL towers cap an image at 4096 tokens
         argv.insert(argv.end(), {"--mmproj", o.mmproj, "-b", "4096", "-ub", "4096"});
+        // engine#4975: DT-OCR's processor requires 65536 pixels, but the original projector
+        // omits the floor. With 16px patches and 2x2 merging that is 64 image tokens.
+        // Keep caller limits and newer projector metadata authoritative.
+        if (!std::getenv("LLAMA_ARG_IMAGE_MIN_TOKENS") && !std::getenv("LLAMA_ARG_IMAGE_MAX_TOKENS") &&
+            gguf_string_meta(o.mmproj, "general.name") == "DT-OCR-1.0" &&
+            gguf_architecture(o.mmproj) == "clip" && gguf_string_meta(o.mmproj, "general.type") == "mmproj" &&
+            gguf_int(o.mmproj, "clip.vision.patch_size") == 16 &&
+            gguf_int(o.mmproj, "clip.vision.spatial_merge_size") == 2 &&
+            gguf_int(o.mmproj, "clip.vision.image_min_pixels") < 0 &&
+            gguf_int(o.mmproj, "clip.vision.image_max_pixels") < 0 &&
+            gguf_architecture(o.model) == "qwen35" && gguf_string_meta(o.model, "general.name") == "DT-OCR-1.0")
+            argv.insert(argv.end(), {"--image-min-tokens", "64"});
     }
     if (!o.loras.empty()) {
         // engine#3969: the adapter is checked against THIS base before the child spawns, so a wrong adapter is named

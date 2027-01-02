@@ -49,10 +49,14 @@ def plan(config):
         ):
             name = f"blk.{layer}.{fused}.weight"
             tensor = tensors.pop(name, None)
-            if not tensor or tensor["shape"] != [hidden, sum(rows for _, rows in parts)]:
+            # Some GGUF writers pad matrices to four dimensions.
+            matrix = [hidden, sum(rows for _, rows in parts)]
+            if not tensor or tensor["shape"] not in (matrix, matrix + [1, 1]):
                 raise ValueError(f"missing or incorrect merged shape for {name}")
             fmt = tensor["type"]
             layout = {"q8_0": (32, 34), "q4_k": (256, 144), "q6_k": (256, 210)}.get(fmt)
+            if fused == "ssm_beta_alpha" and fmt == "bf16":
+                layout = (1, 2)
             if not layout or hidden % layout[0]:
                 raise ValueError(f"unsupported format or row alignment for {name}: {fmt}")
             stride = hidden // layout[0] * layout[1]

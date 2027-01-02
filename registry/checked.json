@@ -265,6 +265,46 @@
    "date": "2026-12-28",
    "engine": "2f4b37a27924",
    "note": "Default strict-device path (GGML_HRX_STRICT=1) refuses 10/5680 nodes off HRX (CPY x4, CONT x4, GET_ROWS x2; PLE conv1d views). With --no-strict-device, serve_e2e and known-answer probe PASS (Paris/4/Berlin; 34 SSE chunks); Q4_K_M method-B same-top-1 90.025 ± 0.469 % vs BF16 reference (engine#4959 comment 8150894865). Official Q4_K_M/Q8_0 get no catalogue row."
+  },
+  {
+   "backend": "hrx",
+   "model": "Uni-Merge-Qwen3.5-0.8B-DomainMix-24in1-BF16.gguf",
+   "arch": "qwen35",
+   "passed": true,
+   "said": "Paris",
+   "failed": [],
+   "date": "2027-01-02",
+   "engine": "a2330baa44f4"
+  },
+  {
+   "backend": "hrx",
+   "model": "Uni-Merge-Qwen3.5-0.8B-DomainMix-24in1-Q8_0.gguf",
+   "arch": "qwen35",
+   "passed": true,
+   "said": "Paris",
+   "failed": [],
+   "date": "2027-01-02",
+   "engine": "a2330baa44f4"
+  },
+  {
+   "backend": "hrx",
+   "model": "Uni-Merge-Qwen3.5-0.8B-DomainMix-32in1-BF16.gguf",
+   "arch": "qwen35",
+   "passed": true,
+   "said": "Paris",
+   "failed": [],
+   "date": "2027-01-02",
+   "engine": "a2330baa44f4"
+  },
+  {
+   "backend": "hrx",
+   "model": "Uni-Merge-Qwen3.5-0.8B-DomainMix-32in1-Q8_0.gguf",
+   "arch": "qwen35",
+   "passed": true,
+   "said": "Paris",
+   "failed": [],
+   "date": "2027-01-02",
+   "engine": "a2330baa44f4"
   }
  ]
 }

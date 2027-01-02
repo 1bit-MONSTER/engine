@@ -59,6 +59,8 @@ class ReviewTest(unittest.TestCase):
     def test_refuse(self):
         for fields in [dict(status="running"), dict(status="failed"), dict(decision="pending"),
                        dict(unresolved_blockers=1), dict(unresolved_blockers=False),
+                       dict(unresolved_blockers=0.0), dict(unresolved_blockers="0"),
+                       dict(unresolved_blockers=None),
                        dict(tag="v2026.53"), dict(target_commit_sha="b"*40), dict(repository="other"),
                        dict(run_id=""), dict(reviewer=" "), dict(domain="release"), dict(extra=1)]:
             with self.subTest(fields=fields):

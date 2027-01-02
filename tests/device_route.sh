@@ -77,6 +77,13 @@ for size in (24, 32, 48):
     model = f"Uni-Merge-Qwen3.5-0.8B-DomainMix-{size}in1"
     fixture(f"mix{size}", {"general.architecture": "qwen35", "general.name": model})
     fixture(f"proj{size}", {**vision, "general.name": model})
+fixture("merge27", {"general.architecture": "qwen35", "general.name": "Uni-Merge-Qwen3.8-27B-General-10in1"})
+# #5025's publisher names its tower Champ_Dl, not the text model.
+p27 = {**vision, "general.name": "Champ_Dl", "clip.projector_type": "qwen3vl_merger", "clip.vision.projection_dim": 5120}
+fixture("proj27", p27)
+fixture("wrong-width", {**p27, "clip.vision.projection_dim": 4096})
+fixture("wrong-kind", {**p27, "clip.projector_type": "other"})
+fixture("limited27", {**p27, "clip.vision.image_min_pixels": 32768})
 fixture("named-limit", {**vision, "clip.vision.image_min_pixels": 32768})
 fixture("named-cap", {**vision, "clip.vision.image_max_pixels": 32768})
 fixture("other-grid", {**vision, "clip.vision.patch_size": 14})
@@ -146,6 +153,15 @@ for pair in "24 32" "32 24" "48 48"; do
     run "$scratch/mix-$model-$tower.json" "mix$model" --device cpu --mmproj "$scratch/proj$tower.gguf"
     check "no override on DomainMix model $model and projector $tower" '[ "$(after "$scratch/mix-$model-$tower.json" --image-min-tokens)" = None ]'
 done
+run "$scratch/27.json" merge27 --device cpu --mmproj "$scratch/proj27.gguf"
+check "Uni-Merge 27B uses its processor's 64-token minimum" '[ "$(after "$scratch/27.json" --image-min-tokens)" = 64 ]'
+for pair in "merge27 wrong-width" "merge27 wrong-kind" "merge27 limited27" "merge27 proj24" "mix24 proj27" "delta proj27"; do
+    read -r model tower <<< "$pair"
+    run "$scratch/test-$model-$tower.json" "$model" --device cpu --mmproj "$scratch/$tower.gguf"
+    check "no override on $model with $tower" '[ "$(after "$scratch/test-$model-$tower.json" --image-min-tokens)" = None ]'
+done
+LLAMA_ARG_IMAGE_MAX_TOKENS=32 run "$scratch/limit27.json" merge27 --device cpu --mmproj "$scratch/proj27.gguf"
+check "Uni-Merge 27B respects caller limits" '[ "$(after "$scratch/limit27.json" --image-min-tokens)" = None ]'
 for tower in named-limit named-cap other-grid other-tower; do
     run "$scratch/$tower.json" reader --device cpu --mmproj "$scratch/$tower.gguf"
     check "DT-OCR leaves $tower alone" '[ "$(after "$scratch/$tower.json" --image-min-tokens)" = None ]'

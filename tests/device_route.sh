@@ -62,6 +62,21 @@ for name, arch, extra in (("plain", "llama", b""), ("ctx8k", "llama", ctx8k), ("
                           ("h32", "qwen35", s("onebit.hadamard_q4_0") + struct.pack("<I", 5) + struct.pack("<i", 32))):
     kv = s("general.architecture") + struct.pack("<I", 8) + s(arch) + extra
     open(f"{sys.argv[1]}/{name}.gguf", "wb").write(b"GGUF" + struct.pack("<IQQ", 3, 0, 2 if extra else 1) + kv)
+
+def fixture(name, metadata):
+    kv = b"".join(s(k) + (struct.pack("<I", 8) + s(v) if isinstance(v, str) else struct.pack("<II", 4, v))
+                  for k, v in metadata.items())
+    with open(f"{sys.argv[1]}/{name}.gguf", "wb") as out:
+        out.write(b"GGUF" + struct.pack("<IQQ", 3, 0, len(metadata)) + kv)
+
+fixture("reader", {"general.architecture": "qwen35", "general.name": "DT-OCR-1.0"})
+vision = {"general.architecture": "clip", "general.type": "mmproj", "general.name": "DT-OCR-1.0",
+          "clip.vision.patch_size": 16, "clip.vision.spatial_merge_size": 2}
+fixture("tower", vision)
+fixture("named-limit", {**vision, "clip.vision.image_min_pixels": 32768})
+fixture("named-cap", {**vision, "clip.vision.image_max_pixels": 32768})
+fixture("other-grid", {**vision, "clip.vision.patch_size": 14})
+fixture("other-tower", {**vision, "general.name": "Other"})
 PY
 : > "$scratch/head.gguf"
 
@@ -112,6 +127,21 @@ check "  and explicitly excludes every offload device" '[ "$(after "$scratch/cpu
 check "  and disables operation offload" '[ "$(field "$scratch/cpu.json" "\"--no-op-offload\" in r[\"argv\"]")" = True ]'
 run "$scratch/cpu-mmproj.json" plain --device cpu --mmproj "$scratch/head.gguf"
 check "  and keeps a projector on CPU" '[ "$(field "$scratch/cpu-mmproj.json" "\"--no-mmproj-offload\" in r[\"argv\"]")" = True ]'
+
+# engine#4975: the DT-OCR floor belongs to the matching pair, independent of filenames.
+unset LLAMA_ARG_IMAGE_MIN_TOKENS LLAMA_ARG_IMAGE_MAX_TOKENS
+run "$scratch/ocr.json" reader --device cpu --mmproj "$scratch/tower.gguf"
+check "DT-OCR uses the processor's 64-token minimum" '[ "$(after "$scratch/ocr.json" --image-min-tokens)" = 64 ]'
+for tower in named-limit named-cap other-grid other-tower; do
+    run "$scratch/$tower.json" reader --device cpu --mmproj "$scratch/$tower.gguf"
+    check "DT-OCR leaves $tower alone" '[ "$(after "$scratch/$tower.json" --image-min-tokens)" = None ]'
+done
+run "$scratch/other-reader.json" delta --device cpu --mmproj "$scratch/tower.gguf"
+check "other qwen35 models retain their defaults" '[ "$(after "$scratch/other-reader.json" --image-min-tokens)" = None ]'
+LLAMA_ARG_IMAGE_MIN_TOKENS=32 run "$scratch/explicit.json" reader --device cpu --mmproj "$scratch/tower.gguf"
+check "explicit image minimum wins" '[ "$(after "$scratch/explicit.json" --image-min-tokens)" = None ]'
+LLAMA_ARG_IMAGE_MAX_TOKENS=32 run "$scratch/capped.json" reader --device cpu --mmproj "$scratch/tower.gguf"
+check "avoid conflicting with an explicit image cap" '[ "$(after "$scratch/capped.json" --image-min-tokens)" = None ]'
 
 hrx=0
 if grep -q "^ONEBIT_HRX:BOOL=ON" "$(dirname "$bin")/CMakeCache.txt" 2>/dev/null; then hrx=1; fi

@@ -3,7 +3,8 @@
   "classes": {
     "DumontForCausalLM": {
       "model_type": "dumont",
-      "family": "Pororoca hybrid SSM, associative delta and sparse graph attention"
+      "family": "Pororoca hybrid SSM, associative delta and sparse graph attention",
+      "watch": "report"
     },
     "BagelForConditionalGeneration": {
       "model_type": "bagel",
